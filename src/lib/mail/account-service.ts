@@ -30,12 +30,14 @@ const providerSchema = z.enum([
 ]);
 const badgeColorSchema = z.enum(["emerald", "coral", "sky", "amber", "violet", "cyan", "slate"]);
 
+const noControlChars = (val: string) => !/[\r\n\0]/.test(val);
+
 export const createAccountSchema = z.object({
   provider: providerSchema,
   email: z.string().trim().email("请输入有效的邮箱地址").max(254),
-  displayName: z.string().trim().max(100).optional(),
-  username: z.string().trim().max(254).optional(),
-  secret: z.string().min(1, "请输入邮箱授权码或密码").max(512),
+  displayName: z.string().trim().max(100).refine(noControlChars, "显示名称包含非法控制字符").optional(),
+  username: z.string().trim().max(254).refine(noControlChars, "用户名包含非法控制字符").optional(),
+  secret: z.string().min(1, "请输入邮箱授权码或密码").max(512).refine(noControlChars, "授权码包含非法控制字符"),
   badgeColor: badgeColorSchema.optional(),
   imapHost: z.string().trim().max(255).optional(),
   imapPort: z.coerce.number().int().min(1).max(65535).optional(),
@@ -47,9 +49,9 @@ export const createAccountSchema = z.object({
 });
 
 export const updateAccountSchema = z.object({
-  displayName: z.string().trim().min(1).max(100).optional(),
-  username: z.string().trim().min(1).max(254).optional(),
-  secret: z.string().min(1).max(512).optional(),
+  displayName: z.string().trim().min(1).max(100).refine(noControlChars, "显示名称包含非法控制字符").optional(),
+  username: z.string().trim().min(1).max(254).refine(noControlChars, "用户名包含非法控制字符").optional(),
+  secret: z.string().min(1).max(512).refine(noControlChars, "授权码包含非法控制字符").optional(),
   badgeColor: badgeColorSchema.optional(),
   imapHost: z.string().trim().min(1).max(255).optional(),
   imapPort: z.coerce.number().int().min(1).max(65535).optional(),

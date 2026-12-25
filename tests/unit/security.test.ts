@@ -2,7 +2,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
+import nextConfig from "../../next.config";
+import { GET as getCsrfRoute } from "@/app/api/csrf/route";
 import { redactString, redactValue } from "@/lib/logger";
+import { buildImapTransportOptions, formatSafeImapError } from "@/lib/mail/imap-sync";
+import { createAccount } from "@/lib/mail/account-service";
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_COUNT,
@@ -99,6 +103,10 @@ describe("Security Layer", () => {
       "2130706433",
       "0x7f000001",
       "0177.0.0.1",
+      "127.1",
+      "192.168.1",
+      "127.0x0.0.1",
+      "0177.1",
       "db.internal",
       "printer.local",
     ];
@@ -240,7 +248,7 @@ describe("Security Layer", () => {
     expect(validateBatchAttachments(manyFiles).ok).toBe(false);
   });
 
-  it("enforces local-only Host/Origin checks and double-submit HMAC CSRF tokens", () => {
+  it("enforces local-only Host/Origin checks and double-submit HMAC CSRF tokens", async () => {
     const evilHostReq = new NextRequest("http://127.0.0.1:3000/api/accounts", {
       headers: { host: "evil.attacker.com:3000" },
     });
@@ -286,6 +294,76 @@ describe("Security Layer", () => {
       },
     });
     expect(verifyCsrfRequest(validReq).ok).toBe(true);
+
+    // Low-1: Strict Host regex blocks userinfo@ / invalid port / suffix spoofing
+    for (const badHost of [
+      "localhost:3000@evil.com",
+      "127.0.0.1.evil.com",
+      "localhost:99999",
+      "localhost:0",
+    ]) {
+      const badReq = new NextRequest("http://127.0.0.1:3000/api/health", {
+        headers: { host: badHost },
+      });
+      expect(validateLocalHostAndOrigin(badReq).ok).toBe(false);
+    }
+
+    // Low-1: Malformed percent-encoded cookie does not throw 500
+    const malformedCookieReq = new NextRequest("http://127.0.0.1:3000/api/csrf", {
+      headers: {
+        host: "127.0.0.1:3000",
+        cookie: `${CSRF_COOKIE_NAME}=%E0%A4%A`,
+      },
+    });
+    const csrfRes = await getCsrfRoute(malformedCookieReq);
+    expect(csrfRes.status).toBe(200);
+  });
+
+  it("enforces STARTTLS doSTARTTLS, rejects plain in production, blocks CRLF in credentials, and excludes body route from XFO DENY", async () => {
+    // Medium-1
+    expect(buildImapTransportOptions("starttls", false)).toEqual({
+      secure: false,
+      doSTARTTLS: true,
+    });
+    expect(buildImapTransportOptions("tls", false)).toEqual({ secure: true });
+    expect(buildImapTransportOptions("plain", true)).toEqual({
+      secure: false,
+      doSTARTTLS: false,
+    });
+    expect(() => buildImapTransportOptions("plain", false)).toThrow(SecurityConfigError);
+
+    // Medium-2: Verify next.config.ts headers matcher skips /api/messages/:id/body
+    const headersList = await nextConfig.headers!();
+    const globalRule = headersList[0]!;
+    const matcherRe = new RegExp(`^${globalRule.source}$`);
+    expect(matcherRe.test("/")).toBe(true);
+    expect(matcherRe.test("/api/messages")).toBe(true);
+    expect(matcherRe.test("/api/messages/msg-123/body")).toBe(false);
+    expect(matcherRe.test("/api/messages/msg-123/body/")).toBe(false);
+
+    // Low-2: validateBatchAttachments normalizes MIME
+    const batchRes = validateBatchAttachments([
+      {
+        filename: "note.txt",
+        mimeType: "text/plain; charset=utf-8",
+        size: 5,
+        content: Buffer.from("hello"),
+      },
+    ]);
+    expect(batchRes.ok).toBe(true);
+    expect(batchRes.items[0]?.normalizedMime).toBe("text/plain");
+
+    // Low-3: Control characters rejected in credentials & error redaction strips secrets
+    expect(() =>
+      createAccount({
+        provider: "163",
+        email: "crlf@163.com",
+        secret: "abc\r\ndef",
+      })
+    ).toThrow();
+    expect(formatSafeImapError(new Error("FAIL PASS supersecret123 v1:aa:bb:cc"))).not.toContain(
+      "supersecret123"
+    );
   });
 
   it("redacts sensitive credentials and ciphertext envelopes from log output", () => {

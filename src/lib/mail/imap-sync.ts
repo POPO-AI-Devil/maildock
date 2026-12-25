@@ -7,8 +7,8 @@ import { ImapFlow } from "imapflow";
 import { getDbContext, type DbContext } from "@/db";
 import { accounts, attachments, folders, messages, type AccountRow } from "@/db/schema";
 import { deleteMessageFts, updateMessageFtsFolderRole, upsertMessageFts } from "@/db/search";
-import { logger } from "@/lib/logger";
-import { getStoragePaths } from "@/lib/security/config-isolation";
+import { logger, redactString } from "@/lib/logger";
+import { getStoragePaths, SecurityConfigError } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
 import { parseRawEmail } from "./parser";
@@ -111,8 +111,8 @@ export function isRetryableImapError(err: unknown): boolean {
 }
 
 export function formatSafeImapError(err: unknown): string {
-  if (err instanceof SsrfBlockedError) {
-    return err.message;
+  if (err instanceof SsrfBlockedError || err instanceof SecurityConfigError) {
+    return redactString(err.message);
   }
   const anyErr = err as {
     authenticationFailed?: boolean;
@@ -120,7 +120,7 @@ export function formatSafeImapError(err: unknown): string {
     code?: string;
     message?: string;
   };
-  const combined = `${anyErr?.message || ""} ${anyErr?.responseText || ""}`;
+  const combined = redactString(`${anyErr?.message || ""} ${anyErr?.responseText || ""}`);
 
   if (/unsafe login/i.test(combined)) {
     return "网易邮箱拒绝登录（Unsafe Login）：请确认已发送 IMAP ID 且已使用客户端授权码。";
@@ -134,7 +134,32 @@ export function formatSafeImapError(err: unknown): string {
   if (anyErr?.code === "ECONNREFUSED") {
     return "邮件服务器拒绝连接，请检查端口与加密方式设置。";
   }
+  if (/starttls/i.test(combined)) {
+    return "IMAP 服务器不支持 STARTTLS 安全升级，已拒绝明文降级连接。";
+  }
   return combined.trim().slice(0, 200) || "同步邮件时发生未知网络或协议错误。";
+}
+
+export function buildImapTransportOptions(
+  imapSecurity: string,
+  allowLoopbackMock: boolean
+): { secure: boolean; doSTARTTLS?: boolean } {
+  if (imapSecurity === "tls") {
+    return { secure: true };
+  }
+  if (imapSecurity === "starttls") {
+    return { secure: false, doSTARTTLS: true };
+  }
+  if (imapSecurity === "plain") {
+    if (!allowLoopbackMock) {
+      throw new SecurityConfigError(
+        "INSECURE_TRANSPORT",
+        "非本地模拟模式下禁止使用明文 IMAP 连接，请改用 TLS 或 STARTTLS。"
+      );
+    }
+    return { secure: false, doSTARTTLS: false };
+  }
+  throw new SecurityConfigError("INSECURE_TRANSPORT", `不支持的 IMAP 加密方式：${imapSecurity}`);
 }
 
 async function sleep(ms: number): Promise<void> {
@@ -177,6 +202,11 @@ export async function createConfiguredImapClientWithSecret(
   },
   options: { allowLoopbackMock?: boolean; tlsExtraCa?: string; verifyOnly?: boolean } = {}
 ): Promise<ImapFlow> {
+  const allowMock = Boolean(
+    options.allowLoopbackMock || process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL === "1"
+  );
+  const transportOpts = buildImapTransportOptions(params.imapSecurity, allowMock);
+
   const pinned = await resolveAndPinHost(params.imapHost, params.imapPort, {
     allowLoopbackMock: options.allowLoopbackMock,
     purpose: "imap",
@@ -187,7 +217,7 @@ export async function createConfiguredImapClientWithSecret(
   const client = new ImapFlow({
     host: pinned.addresses[0]!.address,
     port: params.imapPort,
-    secure: params.imapSecurity === "tls",
+    ...transportOpts,
     ...(servername ? { servername } : {}),
     auth: {
       user: params.username,
@@ -467,6 +497,7 @@ async function syncSingleFolder(
       uidsToFetch = (candidateUids || []).filter((uid) => uid > lastUid).sort((a, b) => a - b);
     }
 
+    const MAX_IMAP_MESSAGE_BYTES = 50 * 1024 * 1024; // 50 MiB safety cap per RFC822 body
     const batchSize = 20;
     for (let i = 0; i < uidsToFetch.length; i += batchSize) {
       const batch = uidsToFetch.slice(i, i + batchSize);
@@ -477,14 +508,54 @@ async function syncSingleFolder(
         parsed: Awaited<ReturnType<typeof parseRawEmail>>;
       }> = [];
 
-      for await (const msg of client.fetch(rangeStr, { uid: true, flags: true, source: true }, { uid: true })) {
-        if (!msg.source) continue;
-        const parsed = await parseRawEmail(msg.source);
-        batchRecords.push({
-          uid: msg.uid,
-          flags: msg.flags ?? new Set<string>(),
-          parsed,
-        });
+      // Pre-check message size when server provides RFC822.SIZE to avoid buffering huge blobs
+      const oversizedUids = new Set<number>();
+      let highestSkippedUid = 0;
+      try {
+        for await (const meta of client.fetch(rangeStr, { uid: true, size: true }, { uid: true })) {
+          const msgSize = Number((meta as { size?: number }).size ?? 0);
+          if (msgSize > MAX_IMAP_MESSAGE_BYTES) {
+            oversizedUids.add(meta.uid);
+            highestSkippedUid = Math.max(highestSkippedUid, meta.uid);
+            logger.warn("Skipped oversized IMAP message", {
+              accountId: account.id,
+              uid: meta.uid,
+              size: msgSize,
+            });
+          }
+        }
+      } catch {
+        // Fallback to direct source fetch if server omits size metadata
+      }
+
+      const fetchableBatch = batch.filter((u) => !oversizedUids.has(u));
+      if (fetchableBatch.length > 0) {
+        for await (const msg of client.fetch(
+          fetchableBatch.join(","),
+          { uid: true, flags: true, source: true },
+          { uid: true }
+        )) {
+          if (!msg.source) continue;
+          if (msg.source.length > MAX_IMAP_MESSAGE_BYTES) {
+            highestSkippedUid = Math.max(highestSkippedUid, msg.uid);
+            logger.warn("Skipped oversized IMAP source payload", {
+              accountId: account.id,
+              uid: msg.uid,
+              size: msg.source.length,
+            });
+            continue;
+          }
+          const parsed = await parseRawEmail(msg.source);
+          batchRecords.push({
+            uid: msg.uid,
+            flags: msg.flags ?? new Set<string>(),
+            parsed,
+          });
+        }
+      }
+      if (highestSkippedUid > lastUid && batchRecords.length === 0) {
+        lastUid = highestSkippedUid;
+        ctx.db.update(folders).set({ lastUid }).where(eq(folders.id, folderRow.id)).run();
       }
 
       ctx.sqlite.transaction(() => {
@@ -814,6 +885,42 @@ export async function syncAccount(
   return task;
 }
 
+async function resolveMovedDestinationUid(
+  client: ImapFlow,
+  moveResult: unknown,
+  sourceUid: number,
+  destPath: string,
+  messageIdHeader: string | null
+): Promise<number | null> {
+  if (
+    moveResult &&
+    typeof moveResult === "object" &&
+    "uidMap" in moveResult &&
+    moveResult.uidMap instanceof Map
+  ) {
+    const mapped = moveResult.uidMap.get(sourceUid);
+    if (typeof mapped === "number" && Number.isInteger(mapped) && mapped > 0) {
+      return mapped;
+    }
+  }
+
+  if (!messageIdHeader) return null;
+  try {
+    const destLock = await client.getMailboxLock(destPath);
+    try {
+      const hits = await client.search({ header: { "message-id": messageIdHeader } }, { uid: true });
+      if (Array.isArray(hits) && hits.length > 0) {
+        return Math.max(...hits);
+      }
+    } finally {
+      destLock.release();
+    }
+  } catch {
+    // Non-fatal if server fails Message-ID search
+  }
+  return null;
+}
+
 /**
  * Updates message flags (read/starred) or performs Archive / Trash semantics both locally
  * and on the remote IMAP server (including Gmail Archive = move/remove from INBOX to [Gmail]/All Mail).
@@ -822,7 +929,7 @@ export async function updateMessageState(
   messageId: string,
   action: { isRead?: boolean; isStarred?: boolean; archive?: boolean; moveToTrash?: boolean },
   options: { allowLoopbackMock?: boolean; tlsExtraCa?: string } = {}
-): Promise<{ ok: boolean; remoteSynced: boolean }> {
+): Promise<{ ok: boolean; remoteSynced: boolean; note?: string }> {
   const ctx = getDbContext();
   const msg = ctx.db.select().from(messages).where(eq(messages.id, messageId)).get();
   if (!msg) throw new Error("邮件不存在");
@@ -835,6 +942,7 @@ export async function updateMessageState(
   let nextRole = msg.folderRole;
   let nextRemoteFolder = msg.remoteFolder;
   let nextArchived = msg.isArchived;
+  let nextImapUid: number | null = msg.imapUid;
 
   if (action.archive) {
     nextRole = "archive";
@@ -846,7 +954,12 @@ export async function updateMessageState(
   }
 
   let remoteSynced = false;
+  let note: string | undefined;
+
   if (msg.imapUid !== null) {
+    let movedToDestPath: string | null = null;
+    let moveResultObj: unknown = null;
+
     try {
       const client = await createConfiguredImapClient(account, {
         allowLoopbackMock: options.allowLoopbackMock,
@@ -856,56 +969,139 @@ export async function updateMessageState(
         await client.connect();
         await ensurePostAuthImapId(client, account);
 
-        const accountFolders = ctx.db
+        let accountFolders = ctx.db
           .select()
           .from(folders)
           .where(eq(folders.accountId, account.id))
           .all();
 
+        const isGmail = isGmailAccount(account.provider, account.imapHost, account.email);
+
+        // If archive requested for non-Gmail and no archive folder exists yet, attempt safe discovery/creation
+        let archiveFolder = isGmail
+          ? accountFolders.find((f) => f.role === "all") ||
+            accountFolders.find((f) => f.role === "archive")
+          : accountFolders.find((f) => f.role === "archive");
+
+        if (action.archive && !archiveFolder) {
+          const remoteList = await client.list();
+          for (const mb of remoteList) {
+            const mapping = mapRemoteFolderToRole({
+              provider: account.provider,
+              remotePath: mb.path,
+              specialUse: mb.specialUse,
+            });
+            upsertFolderRecord(ctx, account.id, mapping, mb.delimiter || "/");
+          }
+          accountFolders = ctx.db
+            .select()
+            .from(folders)
+            .where(eq(folders.accountId, account.id))
+            .all();
+          archiveFolder = isGmail
+            ? accountFolders.find((f) => f.role === "all") ||
+              accountFolders.find((f) => f.role === "archive")
+            : accountFolders.find((f) => f.role === "archive");
+
+          if (!archiveFolder && !isGmail) {
+            try {
+              const created = await client.mailboxCreate("Archive");
+              const createdPath =
+                (created && typeof created === "object" && "path" in created && String(created.path)) ||
+                "Archive";
+              const mapping = mapRemoteFolderToRole({
+                provider: account.provider,
+                remotePath: createdPath,
+                specialUse: "\\Archive",
+              });
+              archiveFolder = upsertFolderRecord(ctx, account.id, mapping, "/");
+            } catch {
+              // Provider disallows creating Archive mailbox (common on 163/QQ)
+            }
+          }
+        }
+
         const lock = await client.getMailboxLock(msg.remoteFolder);
+        let needsRemoteMove = false;
+        let trashTargetPath: string | null = null;
+        let localOnlyArchive = false;
+
         try {
           if (action.isRead !== undefined) {
-            if (action.isRead) {
-              await client.messageFlagsAdd(msg.imapUid, ["\\Seen"], { uid: true });
-            } else {
-              await client.messageFlagsRemove(msg.imapUid, ["\\Seen"], { uid: true });
-            }
+            const ok = action.isRead
+              ? await client.messageFlagsAdd(msg.imapUid, ["\\Seen"], { uid: true })
+              : await client.messageFlagsRemove(msg.imapUid, ["\\Seen"], { uid: true });
+            if (!ok) throw new Error("远端更新已读状态失败。");
           }
           if (action.isStarred !== undefined) {
-            if (action.isStarred) {
-              await client.messageFlagsAdd(msg.imapUid, ["\\Flagged"], { uid: true });
-            } else {
-              await client.messageFlagsRemove(msg.imapUid, ["\\Flagged"], { uid: true });
-            }
+            const ok = action.isStarred
+              ? await client.messageFlagsAdd(msg.imapUid, ["\\Flagged"], { uid: true })
+              : await client.messageFlagsRemove(msg.imapUid, ["\\Flagged"], { uid: true });
+            if (!ok) throw new Error("远端更新星标状态失败。");
           }
           if (action.archive) {
-            const isGmail = isGmailAccount(account.provider, account.imapHost, account.email);
-            const targetArchive = isGmail
-              ? accountFolders.find((f) => f.role === "all") ||
-                accountFolders.find((f) => f.role === "archive")
-              : accountFolders.find((f) => f.role === "archive");
-
-            if (targetArchive) {
-              await client.messageMove(msg.imapUid, targetArchive.remotePath, { uid: true });
-              nextRemoteFolder = targetArchive.remotePath;
+            if (archiveFolder) {
+              if (archiveFolder.remotePath === msg.remoteFolder) {
+                nextRemoteFolder = archiveFolder.remotePath;
+              } else {
+                moveResultObj = await client.messageMove(msg.imapUid, archiveFolder.remotePath, {
+                  uid: true,
+                });
+                if (!moveResultObj) {
+                  throw new Error("远端归档移动失败，已保留原邮件状态。");
+                }
+                movedToDestPath = archiveFolder.remotePath;
+                nextRemoteFolder = archiveFolder.remotePath;
+                needsRemoteMove = true;
+              }
             } else if (isGmail && msg.remoteFolder.toUpperCase() === "INBOX") {
-              // On Gmail IMAP, deleting from INBOX removes the \Inbox label while preserving [Gmail]/All Mail
-              await client.messageDelete(msg.imapUid, { uid: true });
+              const deleted = await client.messageDelete(msg.imapUid, { uid: true });
+              if (!deleted) throw new Error("Gmail 移除收件箱标签失败。");
+              nextImapUid = null;
+            } else {
+              // Non-Gmail without Archive folder: mark local archive while keeping remoteFolder & imapUid intact
+              localOnlyArchive = true;
+              note = "该邮箱服务商未提供远端归档文件夹，已在本地归档并保留原远端同步标识。";
             }
           }
           if (action.moveToTrash) {
             const trashFolder = accountFolders.find((f) => f.role === "trash");
-            if (trashFolder) {
-              await client.messageMove(msg.imapUid, trashFolder.remotePath, { uid: true });
+            if (trashFolder && trashFolder.remotePath !== msg.remoteFolder) {
+              moveResultObj = await client.messageMove(msg.imapUid, trashFolder.remotePath, {
+                uid: true,
+              });
+              if (!moveResultObj) {
+                throw new Error("远端移至回收站失败，已保留原邮件状态。");
+              }
+              movedToDestPath = trashFolder.remotePath;
+              trashTargetPath = trashFolder.remotePath;
               nextRemoteFolder = trashFolder.remotePath;
+              needsRemoteMove = true;
             } else {
-              await client.messageDelete(msg.imapUid, { uid: true });
+              const deleted = await client.messageDelete(msg.imapUid, { uid: true });
+              if (!deleted) throw new Error("远端删除邮件失败。");
+              nextImapUid = null;
             }
           }
-          remoteSynced = true;
         } finally {
           lock.release();
         }
+
+        // Resolve the new UID in destination mailbox AFTER releasing source mailbox lock
+        if (needsRemoteMove && movedToDestPath) {
+          nextImapUid = await resolveMovedDestinationUid(
+            client,
+            moveResultObj,
+            msg.imapUid,
+            movedToDestPath,
+            msg.messageId
+          );
+          if (trashTargetPath) {
+            nextRemoteFolder = trashTargetPath;
+          }
+        }
+
+        remoteSynced = !localOnlyArchive;
       } finally {
         try {
           await client.logout();
@@ -914,10 +1110,12 @@ export async function updateMessageState(
         }
       }
     } catch (err) {
-      logger.warn("Remote IMAP state update failed; applying local fallback", {
+      const safeReason = formatSafeImapError(err);
+      logger.warn("Remote IMAP state update failed; aborting local state change", {
         messageId,
-        reason: formatSafeImapError(err),
+        reason: safeReason,
       });
+      throw new Error(safeReason);
     }
   }
 
@@ -930,8 +1128,7 @@ export async function updateMessageState(
         folderRole: nextRole,
         remoteFolder: nextRemoteFolder,
         isArchived: nextArchived,
-        // Clear stale IMAP UID if moved remotely so next folder sync assigns destination UID cleanly
-        imapUid: action.archive || action.moveToTrash ? null : msg.imapUid,
+        imapUid: nextImapUid,
         updatedAt: Date.now(),
       })
       .where(eq(messages.id, messageId))
@@ -942,5 +1139,5 @@ export async function updateMessageState(
     }
   })();
 
-  return { ok: true, remoteSynced };
+  return { ok: true, remoteSynced, ...(note ? { note } : {}) };
 }

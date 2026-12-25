@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
+import { redactString } from "@/lib/logger";
 import { updateMessageState } from "@/lib/mail/imap-sync";
 import { getMessageDetail, permanentlyDeleteMessage } from "@/lib/mail/message-service";
 import { guardMutatingRequest } from "@/lib/security/http-guard";
@@ -44,7 +45,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (err instanceof ZodError) {
       return NextResponse.json({ error: "批量操作参数无效" }, { status: 400 });
     }
-    const msg = err instanceof Error ? err.message : "批量操作失败";
+    const msg = err instanceof Error ? redactString(err.message) : "批量操作失败";
     return NextResponse.json({ error: msg }, { status: 400 });
   }
 }

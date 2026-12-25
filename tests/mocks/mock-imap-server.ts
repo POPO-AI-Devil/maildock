@@ -24,6 +24,10 @@ export interface MockImapServerOptions {
   requireIdBeforeSelect?: boolean;
   requirePostAuthId?: boolean;
   failNextConnectCount?: number;
+  allowCreateMailbox?: boolean;
+  emitCopyUid?: boolean;
+  failStore?: boolean;
+  failMove?: boolean;
 }
 
 interface PendingLiteralCommand {
@@ -263,6 +267,18 @@ export class MockImapServer {
         return;
       }
 
+      if (cmd === "CREATE") {
+        const args = parseImapTokens(rest);
+        const mbName = args[0] ?? "";
+        if (!this.options.allowCreateMailbox || !mbName) {
+          socket.write(`${tag} NO Cannot create mailbox\r\n`);
+          return;
+        }
+        this.addMailbox(mbName, ["\\HasNoChildren"]);
+        socket.write(`${tag} OK CREATE completed\r\n`);
+        return;
+      }
+
       if (cmd === "SELECT" || cmd === "EXAMINE") {
         if (this.options.requireIdBeforeSelect && !receivedPreOrPostId) {
           socket.write(`${tag} NO Unsafe Login. Please send IMAP ID.\r\n`);
@@ -312,6 +328,13 @@ export class MockImapServer {
             const end = uidRangeMatch[2] === "*" ? Number.MAX_SAFE_INTEGER : Number(uidRangeMatch[2]);
             matched = matched.filter((m) => m.uid >= start && m.uid <= end);
           }
+          const headerMatch = subRest.match(/HEADER\s+MESSAGE-ID\s+"?([^"\s]+)"?/i);
+          if (headerMatch) {
+            const targetMsgId = headerMatch[1]!.toLowerCase();
+            matched = matched.filter((m) =>
+              m.raw.toString("utf8").toLowerCase().includes(targetMsgId)
+            );
+          }
           const uids = matched.map((m) => m.uid).join(" ");
           socket.write(`* SEARCH${uids ? ` ${uids}` : ""}\r\n`);
           socket.write(`${tag} OK UID SEARCH completed\r\n`);
@@ -331,12 +354,20 @@ export class MockImapServer {
           for (const m of targetMsgs) {
             const seq = selectedMailbox.messages.indexOf(m) + 1;
             const flagList = Array.from(m.flags).join(" ");
-            if (what.includes("BODY[]") || what.includes("BODY.PEEK[]") || what.includes("RFC822")) {
+            const wantsBody =
+              what.includes("BODY[]") ||
+              what.includes("BODY.PEEK[]") ||
+              /\bRFC822\b(?!\.SIZE)/.test(what);
+            if (wantsBody) {
               socket.write(
                 `* ${seq} FETCH (UID ${m.uid} FLAGS (${flagList}) BODY[] {${m.raw.length}}\r\n`
               );
               socket.write(m.raw);
               socket.write(")\r\n");
+            } else if (what.includes("RFC822.SIZE")) {
+              socket.write(
+                `* ${seq} FETCH (UID ${m.uid} RFC822.SIZE ${m.raw.length})\r\n`
+              );
             } else {
               socket.write(`* ${seq} FETCH (UID ${m.uid} FLAGS (${flagList}))\r\n`);
             }
@@ -346,6 +377,10 @@ export class MockImapServer {
         }
 
         if (subCmd === "STORE") {
+          if (this.options.failStore) {
+            socket.write(`${tag} NO Store rejected by server\r\n`);
+            return;
+          }
           const storeMatch = subRest.match(/^([^\s]+)\s+([+-]?FLAGS(?:\.SILENT)?)\s+\(([^)]*)\)/i);
           if (!storeMatch) {
             socket.write(`${tag} BAD Invalid UID STORE\r\n`);
@@ -376,6 +411,10 @@ export class MockImapServer {
         }
 
         if (subCmd === "MOVE") {
+          if (this.options.failMove) {
+            socket.write(`${tag} NO Move rejected by server\r\n`);
+            return;
+          }
           const spaceIdx = subRest.indexOf(" ");
           if (spaceIdx < 0) {
             socket.write(`${tag} BAD Invalid UID MOVE\r\n`);
@@ -390,12 +429,21 @@ export class MockImapServer {
             return;
           }
           const toMove = filterByUidSet(selectedMailbox.messages, setStr);
+          const srcUids: number[] = [];
+          const destUids: number[] = [];
           for (const m of toMove) {
             const seq = selectedMailbox.messages.indexOf(m) + 1;
             const newUid = destMb.nextUid++;
+            srcUids.push(m.uid);
+            destUids.push(newUid);
             destMb.messages.push({ uid: newUid, flags: new Set(m.flags), raw: m.raw });
             selectedMailbox.messages = selectedMailbox.messages.filter((item) => item.uid !== m.uid);
             socket.write(`* ${seq} EXPUNGE\r\n`);
+          }
+          if (this.options.emitCopyUid !== false && srcUids.length > 0) {
+            socket.write(
+              `* OK [COPYUID ${destMb.uidValidity} ${srcUids.join(",")} ${destUids.join(",")}] Moved\r\n`
+            );
           }
           socket.write(`${tag} OK UID MOVE completed\r\n`);
           return;

@@ -74,7 +74,40 @@ function ComposeModalContent({
   const [draftStatus, setDraftStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [savingDraft, setSavingDraft] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleSaveDraftAndClose = async () => {
+    if (!accountId || (!to.trim() && !subject.trim() && !textBody.trim())) {
+      onClose();
+      return;
+    }
+    setSavingDraft(true);
+    try {
+      await saveDraftApi({
+        draftId,
+        accountId,
+        to: to
+          .split(/[,;，；\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        cc: cc
+          .split(/[,;，；\s]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+        subject,
+        textBody,
+        inReplyTo,
+        references,
+      });
+      await onDraftSaved();
+      onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "保存草稿失败");
+    } finally {
+      setSavingDraft(false);
+    }
+  };
 
   // Debounced auto-save local draft
   useEffect(() => {
@@ -385,10 +418,11 @@ function ComposeModalContent({
           <div className="flex items-center gap-2">
             <button
               type="button"
-              onClick={onClose}
-              className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] hover:bg-[var(--md-surface-subtle)]"
+              disabled={sending || savingDraft}
+              onClick={() => void handleSaveDraftAndClose()}
+              className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] hover:bg-[var(--md-surface-subtle)] disabled:opacity-50"
             >
-              存为草稿并关闭
+              {savingDraft ? "保存草稿中..." : "存为草稿并关闭"}
             </button>
             <button
               type="button"

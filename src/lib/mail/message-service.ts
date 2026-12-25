@@ -451,9 +451,18 @@ export function saveLocalDraft(input: {
   return { id, updatedAt: now };
 }
 
-export function permanentlyDeleteMessage(messageId: string): { deleted: boolean } {
+export function permanentlyDeleteMessage(
+  messageId: string,
+  options: { requireDraft?: boolean } = {}
+): { deleted: boolean } {
   const ctx = getDbContext();
-  const row = ctx.db.select().from(messages).where(eq(messages.id, messageId)).get();
+  const row = options.requireDraft
+    ? ctx.db
+        .select()
+        .from(messages)
+        .where(and(eq(messages.id, messageId), eq(messages.folderRole, "drafts")))
+        .get()
+    : ctx.db.select().from(messages).where(eq(messages.id, messageId)).get();
   if (!row) return { deleted: false };
 
   const attRows = ctx.db

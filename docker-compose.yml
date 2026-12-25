@@ -5,6 +5,9 @@ services:
       dockerfile: Dockerfile
     container_name: maildock
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
     # 仅绑定宿主机回环地址，防止局域网或公网未授权访问
     ports:
       - "127.0.0.1:${MAILDOCK_PORT:-3000}:3000"

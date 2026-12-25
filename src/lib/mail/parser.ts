@@ -140,7 +140,7 @@ export async function parseRawEmail(rawSource: Buffer): Promise<ParsedEmailMessa
     const safeFilename = sanitizeFilename(rawFilename);
     const mimeType = (att.contentType || "application/octet-stream").toLowerCase();
     const contentBuf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content || "");
-    const size = att.size || contentBuf.length;
+    const size = contentBuf.length;
     const contentId = att.cid ? att.cid.replace(/^<|>$/g, "").trim() : null;
     const isInline = att.contentDisposition === "inline" || Boolean(contentId);
 

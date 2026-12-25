@@ -11,11 +11,11 @@ import { guardMutatingRequest } from "@/lib/security/http-guard";
 import { SsrfBlockedError } from "@/lib/security/ssrf";
 
 const jsonSendSchema = z.object({
-  accountId: z.string().min(1, "请选择发件账号"),
-  draftId: z.string().optional(),
-  to: z.array(z.string().trim().min(1)).min(1, "请填写至少一个收件人"),
-  cc: z.array(z.string().trim().min(1)).optional(),
-  bcc: z.array(z.string().trim().min(1)).optional(),
+  accountId: z.string().min(1, "请选择发件账号").max(128),
+  draftId: z.string().max(128).optional(),
+  to: z.array(z.string().trim().min(1).max(254)).min(1, "请填写至少一个收件人").max(50),
+  cc: z.array(z.string().trim().min(1).max(254)).max(50).optional(),
+  bcc: z.array(z.string().trim().min(1).max(254)).max(50).optional(),
   subject: z.string().max(500).default(""),
   textBody: z.string().max(2_000_000).default(""),
   htmlBody: z.string().max(2_000_000).optional(),
@@ -61,7 +61,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
     if (contentType.includes("multipart/form-data")) {
       const form = await req.formData();
-      const accountId = String(form.get("accountId") ?? "");
+      const accountId = String(form.get("accountId") ?? "").trim();
       const draftIdRaw = form.get("draftId");
       const to = splitAddressString(form.get("to"));
       const cc = splitAddressString(form.get("cc"));
@@ -69,8 +69,28 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       const subject = String(form.get("subject") ?? "");
       const textBody = String(form.get("textBody") ?? "");
       const htmlBodyRaw = form.get("htmlBody");
+      const htmlBody = typeof htmlBodyRaw === "string" && htmlBodyRaw ? htmlBodyRaw : undefined;
       const inReplyToRaw = form.get("inReplyTo");
+      const inReplyTo = typeof inReplyToRaw === "string" && inReplyToRaw ? inReplyToRaw : undefined;
       const referencesRaw = form.get("references");
+      const references =
+        typeof referencesRaw === "string" && referencesRaw ? referencesRaw : undefined;
+
+      if (!accountId || accountId.length > 128) {
+        return NextResponse.json({ error: "发件账号参数无效" }, { status: 400 });
+      }
+      if (to.length === 0 || to.length > 50 || cc.length > 50 || bcc.length > 50) {
+        return NextResponse.json({ error: "收件人/抄送/密送数量必须在有效范围内（1~50）" }, { status: 400 });
+      }
+      if (to.some((a) => a.length > 254) || cc.some((a) => a.length > 254) || bcc.some((a) => a.length > 254)) {
+        return NextResponse.json({ error: "邮箱地址长度超出上限" }, { status: 400 });
+      }
+      if (subject.length > 500 || textBody.length > 2_000_000 || (htmlBody && htmlBody.length > 2_000_000)) {
+        return NextResponse.json({ error: "邮件主题或正文超出大小限制" }, { status: 400 });
+      }
+      if ((inReplyTo && inReplyTo.length > 500) || (references && references.length > 2000)) {
+        return NextResponse.json({ error: "邮件回复线程头长度超出限制" }, { status: 400 });
+      }
 
       const fileEntries = form.getAll("attachments");
       if (fileEntries.length > MAX_ATTACHMENT_COUNT) {
@@ -112,14 +132,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         bcc,
         subject,
         textBody,
-        htmlBody: typeof htmlBodyRaw === "string" && htmlBodyRaw ? htmlBodyRaw : undefined,
-        inReplyTo: typeof inReplyToRaw === "string" && inReplyToRaw ? inReplyToRaw : undefined,
-        references: typeof referencesRaw === "string" && referencesRaw ? referencesRaw : undefined,
+        htmlBody,
+        inReplyTo,
+        references,
         attachments,
       });
 
-      if (typeof draftIdRaw === "string" && draftIdRaw) {
-        permanentlyDeleteMessage(draftIdRaw);
+      if (typeof draftIdRaw === "string" && draftIdRaw && draftIdRaw.length <= 128) {
+        permanentlyDeleteMessage(draftIdRaw, { requireDraft: true });
       }
 
       return NextResponse.json({ ok: true, ...result }, { status: 201 });
@@ -146,7 +166,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     });
 
     if (parsed.draftId) {
-      permanentlyDeleteMessage(parsed.draftId);
+      permanentlyDeleteMessage(parsed.draftId, { requireDraft: true });
     }
 
     return NextResponse.json({ ok: true, ...result }, { status: 201 });

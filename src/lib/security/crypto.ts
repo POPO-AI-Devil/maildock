@@ -39,6 +39,11 @@ function readOrInitKeyFile(keyFilePath: string): Buffer {
     if (stat.isDirectory()) {
       throw new SecurityConfigError("INVALID_KEY_FILE", "密钥路径指向了目录而非文件。");
     }
+    try {
+      fs.chmodSync(keyFilePath, 0o600);
+    } catch {
+      // Ignore on filesystems without POSIX chmod support
+    }
     const content = fs.readFileSync(keyFilePath, "utf8");
     return parseKeyMaterial(content);
   }

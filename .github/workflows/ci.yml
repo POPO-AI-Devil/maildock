@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [main]
 
+permissions:
+  contents: read
+
 jobs:
   verify:
     name: Typecheck, Lint, Vitest & Build
@@ -60,14 +63,22 @@ jobs:
       - name: Build single-container image
         run: docker build -t maildock:ci .
 
-      - name: Smoke test container loopback health & host-header guard
+      - name: Smoke test read-only container loopback health, CSRF init & host-header guard
         run: |
+          docker volume create maildock_smoke_data
+          docker volume create maildock_smoke_keys
           docker run -d --name maildock-smoke \
+            --read-only \
+            --tmpfs /tmp \
+            --security-opt no-new-privileges:true \
+            --cap-drop ALL \
             -p 127.0.0.1:3000:3000 \
+            -v maildock_smoke_data:/var/lib/maildock/data \
+            -v maildock_smoke_keys:/var/lib/maildock/keys \
             -e MAILDOCK_DATA_DIR=/var/lib/maildock/data \
             -e MAILDOCK_KEY_FILE=/var/lib/maildock/keys/master.key \
             maildock:ci
-          trap 'docker logs maildock-smoke || true; docker rm -f maildock-smoke || true' EXIT
+          trap 'docker logs maildock-smoke || true; docker rm -f maildock-smoke || true; docker volume rm -f maildock_smoke_data maildock_smoke_keys || true' EXIT
 
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/api/health; then
@@ -78,6 +89,8 @@ jobs:
           done
 
           curl -fsS http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'
+          curl -fsS http://127.0.0.1:3000/api/csrf | grep -q '"csrfToken"'
+          curl -fsS http://127.0.0.1:3000/ | grep -q 'Maildock'
           status_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.attacker.com:3000" http://127.0.0.1:3000/api/health)
           test "$status_code" = "403"
           xff_code=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:3000/api/health)

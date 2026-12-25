@@ -237,13 +237,19 @@ export function validateMailPort(port: number, options?: SsrfValidationOptions):
   }
 }
 
+const NUMERIC_OR_OBFUSCATED_IPV4_RE = /^(?:(?:\d+|0x[0-9a-f]+)\.)*(?:\d+|0x[0-9a-f]+)$/i;
+
 export function assertSafeHostLiteral(rawHost: string, options?: SsrfValidationOptions): string {
   const host = normalizeHostInput(rawHost);
   const allowLoopback = isLocalMockAllowed(options);
 
-  // Block integer/hex/octal obfuscated IPv4 literals (e.g. 2130706433, 0x7f000001, 0177.0.0.1)
-  if (/^\d+$/.test(host) || /^0x[0-9a-f]+/i.test(host) || /(^|\.)0\d+(\.|$)/.test(host)) {
-    throw new SsrfBlockedError("安全策略禁止使用非常规数字/八进制/十六进制 IP 地址。");
+  // Block shortened IPv4 (e.g. 127.1, 192.168.1), single-integer IPv4 (2130706433),
+  // and any octal/hex IPv4 segment (e.g. 0x7f000001, 127.0x0.0.1, 0177.0.0.1, 0177.1)
+  if (
+    NUMERIC_OR_OBFUSCATED_IPV4_RE.test(host) &&
+    (!net.isIPv4(host) || /(^|\.)0[0-9]+/i.test(host) || /0x/i.test(host))
+  ) {
+    throw new SsrfBlockedError("安全策略禁止使用短缩、八进制或十六进制混淆 IP 地址。");
   }
 
   if (net.isIP(host)) {

@@ -55,7 +55,7 @@ function escapeFtsTerm(term: string): string {
 }
 
 export function buildFtsMatchQuery(rawQuery: string): string | null {
-  const trimmed = rawQuery.trim().normalize("NFKC").toLowerCase();
+  const trimmed = rawQuery.trim().slice(0, 500).normalize("NFKC").toLowerCase();
   if (!trimmed) return null;
 
   const whitespaceGroups = trimmed.split(/\s+/).filter(Boolean);

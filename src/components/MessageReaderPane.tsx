@@ -280,7 +280,9 @@ export function MessageReaderPane({
               key={`${detail.id}-${detail.allowRemoteImages ? "remote" : "safe"}`}
               title="安全沙箱邮件正文"
               sandbox="allow-popups allow-popups-to-escape-sandbox"
-              srcDoc={detail.sandboxedHtml}
+              src={`/api/messages/${encodeURIComponent(detail.id)}/body?allowRemote=${
+                detail.allowRemoteImages ? "1" : "0"
+              }`}
               className="h-full min-h-[280px] w-full border-0 bg-white"
             />
           </div>

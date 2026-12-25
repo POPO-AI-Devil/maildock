@@ -277,23 +277,27 @@ export function validateAttachmentPolicy(input: AttachmentValidationInput): Atta
 export function validateBatchAttachments(items: AttachmentValidationInput[]): {
   ok: boolean;
   error?: string;
+  items: AttachmentValidationResult[];
 } {
   if (items.length > MAX_ATTACHMENT_COUNT) {
-    return { ok: false, error: `单封邮件最多允许 ${MAX_ATTACHMENT_COUNT} 个附件。` };
+    return { ok: false, error: `单封邮件最多允许 ${MAX_ATTACHMENT_COUNT} 个附件。`, items: [] };
   }
   let totalBytes = 0;
+  const results: AttachmentValidationResult[] = [];
   for (const item of items) {
     totalBytes += item.size;
     const res = validateAttachmentPolicy(item);
     if (!res.allowed) {
-      return { ok: false, error: `${res.safeFilename}: ${res.reason}` };
+      return { ok: false, error: `${res.safeFilename}: ${res.reason}`, items: [] };
     }
+    results.push(res);
   }
   if (totalBytes > MAX_TOTAL_ATTACHMENTS_BYTES) {
     return {
       ok: false,
       error: `所有附件总大小超过 ${Math.round(MAX_TOTAL_ATTACHMENTS_BYTES / (1024 * 1024))}MB 限制。`,
+      items: [],
     };
   }
-  return { ok: true };
+  return { ok: true, items: results };
 }

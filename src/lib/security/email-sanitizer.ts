@@ -261,12 +261,10 @@ export function sanitizeEmailHtml(rawHtml: string, options: SanitizeEmailOptions
   };
 }
 
-export function buildSandboxedEmailDocument(
-  sanitizedHtml: string,
-  options: { allowRemoteImages?: boolean } = {}
-): string {
+export function buildEmailBodyCsp(options: { allowRemoteImages?: boolean; includeSandbox?: boolean } = {}): string {
   const imgSrc = options.allowRemoteImages ? "https: http: data:" : "data:";
-  const csp = [
+  const directives = [
+    ...(options.includeSandbox ? ["sandbox allow-popups allow-popups-to-escape-sandbox"] : []),
     "default-src 'none'",
     `img-src ${imgSrc}`,
     "style-src 'unsafe-inline'",
@@ -278,7 +276,16 @@ export function buildSandboxedEmailDocument(
     "form-action 'none'",
     "font-src 'none'",
     "media-src 'none'",
-  ].join("; ");
+    ...(options.includeSandbox ? ["frame-ancestors 'self'"] : []),
+  ];
+  return directives.join("; ");
+}
+
+export function buildSandboxedEmailDocument(
+  sanitizedHtml: string,
+  options: { allowRemoteImages?: boolean } = {}
+): string {
+  const csp = buildEmailBodyCsp({ allowRemoteImages: options.allowRemoteImages, includeSandbox: false });
 
   return `<!DOCTYPE html>
 <html lang="zh-CN">

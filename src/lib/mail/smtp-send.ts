@@ -164,6 +164,12 @@ export async function sendMailViaAccount(
   );
 
   assertNoHeaderInjection(input.subject, "主题");
+  if (input.subject.length > 500) {
+    throw new Error("邮件主题长度不能超过 500 字符。");
+  }
+  if (input.textBody.length > 2_000_000 || (input.htmlBody && input.htmlBody.length > 2_000_000)) {
+    throw new Error("邮件正文大小超出 2MB 限制。");
+  }
   if (input.inReplyTo) assertNoHeaderInjection(input.inReplyTo, "In-Reply-To");
   if (input.references) assertNoHeaderInjection(input.references, "References");
 
@@ -172,6 +178,9 @@ export async function sendMailViaAccount(
   const bccEntries = validateEmailList(input.bcc ?? [], "密送", allowMock);
   if (toEntries.length === 0) {
     throw new Error("请至少填写一位有效收件人。");
+  }
+  if (toEntries.length > 50 || ccEntries.length > 50 || bccEntries.length > 50) {
+    throw new Error("单次发送的收件人、抄送或密送地址数量均不得超过 50 个。");
   }
 
   const rawAttachments = input.attachments ?? [];
@@ -219,18 +228,18 @@ export async function sendMailViaAccount(
     },
   });
 
-  const mailAttachments = rawAttachments.map((a) => ({
-    filename: sanitizeFilename(a.filename),
+  const normalizedAttachments = rawAttachments.map((a, idx) => ({
+    filename: policyCheck.items[idx]?.safeFilename ?? sanitizeFilename(a.filename),
     content: a.content,
-    contentType: a.mimeType,
+    contentType: policyCheck.items[idx]?.normalizedMime ?? "application/octet-stream",
   }));
+
+  const safeDisplayName = account.displayName.replace(/[\r\n\0\\"]/g, "").trim();
 
   let info: { messageId?: string };
   try {
     info = await transporter.sendMail({
-      from: account.displayName
-        ? `"${account.displayName.replace(/["\r\n]/g, "")}" <${account.email}>`
-        : account.email,
+      from: safeDisplayName ? `"${safeDisplayName}" <${account.email}>` : account.email,
       to: toEntries.map((t) => t.address),
       cc: ccEntries.length > 0 ? ccEntries.map((c) => c.address) : undefined,
       bcc: bccEntries.length > 0 ? bccEntries.map((b) => b.address) : undefined,
@@ -239,7 +248,7 @@ export async function sendMailViaAccount(
       html: input.htmlBody,
       inReplyTo: input.inReplyTo,
       references: input.references,
-      attachments: mailAttachments,
+      attachments: normalizedAttachments,
     });
   } catch (err) {
     if (err instanceof SsrfBlockedError) throw err;
@@ -291,8 +300,7 @@ export async function sendMailViaAccount(
       })
       .run();
 
-    for (const att of rawAttachments) {
-      const safeName = sanitizeFilename(att.filename);
+    for (const att of normalizedAttachments) {
       const storageKey = saveOutboundAttachmentFile(att.content);
       ctx.db
         .insert(attachments)
@@ -300,8 +308,8 @@ export async function sendMailViaAccount(
           id: crypto.randomUUID(),
           messageId: localMessageId,
           accountId: account.id,
-          filename: safeName,
-          mimeType: att.mimeType,
+          filename: att.filename,
+          mimeType: att.contentType,
           size: att.content.length,
           contentId: null,
           isInline: false,

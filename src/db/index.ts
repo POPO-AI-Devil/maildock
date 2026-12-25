@@ -142,8 +142,19 @@ export function getDbContext(): DbContext {
 
   fs.mkdirSync(paths.dataDir, { recursive: true, mode: 0o700 });
   fs.mkdirSync(paths.attachmentsDir, { recursive: true, mode: 0o700 });
+  try {
+    fs.chmodSync(paths.dataDir, 0o700);
+    fs.chmodSync(paths.attachmentsDir, 0o700);
+  } catch {
+    // Ignore on filesystems without POSIX chmod support
+  }
 
   const sqlite = new Database(paths.dbPath);
+  try {
+    fs.chmodSync(paths.dbPath, 0o600);
+  } catch {
+    // Ignore on filesystems without POSIX chmod support
+  }
   bootstrapSchema(sqlite);
   const db = drizzle(sqlite, { schema });
 

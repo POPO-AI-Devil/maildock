@@ -142,7 +142,7 @@ function AccountWizardContent({
 
     try {
       if (editingId) {
-        await updateAccountApi(editingId, {
+        const candidatePayload = {
           displayName: displayName.trim() || email.split("@")[0],
           username: username.trim() || email.trim(),
           ...(secret.trim() ? { secret: secret.trim() } : {}),
@@ -153,11 +153,14 @@ function AccountWizardContent({
           smtpHost: smtpHost.trim(),
           smtpPort: Number(smtpPort),
           smtpSecurity,
-        });
+        };
         if (verifyBeforeSave) {
-          await testAccountApi(editingId);
+          // Test candidate credentials/settings BEFORE overwriting saved account
+          await testAccountApi(editingId, candidatePayload);
+          await updateAccountApi(editingId, candidatePayload);
           setNotice("连接测试通过，账号设置已更新。");
         } else {
+          await updateAccountApi(editingId, candidatePayload);
           setNotice("账号设置已保存。");
         }
         await onSaved();
@@ -193,7 +196,7 @@ function AccountWizardContent({
     setBusy("test");
     try {
       const res = await testAccountApi(id);
-      setNotice(`连接成功！IMAP 发现 ${res.foldersCount ?? 0} 个文件夹，SMTP 验证通过。`);
+      setNotice(`连接成功！IMAP 发现 ${res.imap?.foldersCount ?? 0} 个文件夹，SMTP 验证通过。`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "连接测试失败");
     } finally {

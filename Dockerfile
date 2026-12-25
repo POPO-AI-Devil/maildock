@@ -29,11 +29,12 @@ ENV NODE_ENV=production \
     MAILDOCK_ALLOW_LOCAL_MOCK_MAIL=0
 
 RUN mkdir -p /var/lib/maildock/data /var/lib/maildock/keys \
-  && chown -R node:node /var/lib/maildock /app \
+  && chown -R node:node /var/lib/maildock \
   && chmod 700 /var/lib/maildock/data /var/lib/maildock/keys
 
-COPY --from=builder --chown=node:node /app/.next/standalone ./
-COPY --from=builder --chown=node:node /app/.next/static ./.next/static
+COPY --from=builder /app/.next/standalone ./
+COPY --from=builder /app/.next/static ./.next/static
+RUN chmod -R a+rX /app
 
 USER node
 EXPOSE 3000

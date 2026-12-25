@@ -160,8 +160,19 @@ export async function deleteAccountApi(id: string): Promise<void> {
   await apiRequest(`/api/accounts/${id}`, { method: "DELETE" });
 }
 
-export async function testAccountApi(id: string): Promise<{ ok: boolean; foldersCount?: number }> {
-  return apiRequest(`/api/accounts/${id}/test`, { method: "POST" });
+export async function testAccountApi(
+  id: string,
+  candidate?: Record<string, unknown>
+): Promise<{ ok: boolean; imap?: { foldersCount?: number } }> {
+  return apiRequest(`/api/accounts/${id}/test`, {
+    method: "POST",
+    ...(candidate
+      ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(candidate),
+        }
+      : {}),
+  });
 }
 
 export async function syncAccountApi(id: string): Promise<void> {

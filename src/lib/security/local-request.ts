@@ -1,19 +1,18 @@
-const ALLOWED_LOCAL_HOSTNAMES = new Set(["localhost", "127.0.0.1", "[::1]", "::1"]);
-
-function extractHostnameFromHostHeader(hostHeader: string): string {
-  const trimmed = hostHeader.trim().toLowerCase();
-  if (trimmed.startsWith("[")) {
-    const endBracket = trimmed.indexOf("]");
-    return endBracket >= 0 ? trimmed.slice(0, endBracket + 1) : trimmed;
-  }
-  const colonIdx = trimmed.indexOf(":");
-  return colonIdx >= 0 ? trimmed.slice(0, colonIdx) : trimmed;
-}
+const STRICT_LOCAL_HOST_RE = /^(localhost|127\.0\.0\.1|\[::1\])(?::(\d{1,5}))?$/i;
 
 export function isAllowedLocalHostHeader(hostHeader: string | null): boolean {
   if (!hostHeader) return false;
-  const hostname = extractHostnameFromHostHeader(hostHeader);
-  return ALLOWED_LOCAL_HOSTNAMES.has(hostname);
+  const trimmed = hostHeader.trim();
+  const match = STRICT_LOCAL_HOST_RE.exec(trimmed);
+  if (!match) return false;
+
+  if (match[2] !== undefined) {
+    const port = Number(match[2]);
+    if (!Number.isInteger(port) || port < 1 || port > 65535) {
+      return false;
+    }
+  }
+  return true;
 }
 
 function isLoopbackAddress(rawIp: string): boolean {

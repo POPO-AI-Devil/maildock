@@ -20,11 +20,8 @@ import { POST as postSyncAllRoute } from "@/app/api/sync/route";
 import { GET as getMessagesRoute } from "@/app/api/messages/route";
 import { POST as batchMessagesRoute } from "@/app/api/messages/batch/route";
 import { POST as saveDraftRoute, DELETE as deleteDraftRoute } from "@/app/api/drafts/route";
-import {
-  GET as getMessageDetailRoute,
-  PATCH as patchMessageRoute,
-  DELETE as deleteMessageRoute,
-} from "@/app/api/messages/[id]/route";
+import { GET as getMessageDetailRoute, PATCH as patchMessageRoute, DELETE as deleteMessageRoute } from "@/app/api/messages/[id]/route";
+import { GET as getMessageBodyRoute } from "@/app/api/messages/[id]/body/route";
 import { GET as downloadAttachmentRoute } from "@/app/api/messages/[id]/attachments/[attId]/route";
 import { POST as sendMessageRoute } from "@/app/api/messages/send/route";
 import { createIsolatedTestEnv, type IsolatedTestEnv } from "../helpers/test-env";
@@ -308,12 +305,13 @@ describe("Mock Mail Server Integration Tests (163 / QQ / Gmail + API Routes)", (
     }
   });
 
-  it("handles Gmail special folders, deduplicates All Mail, and supports Gmail Archive semantics", async () => {
+  it("handles Gmail special folders, deduplicates All Mail, supports Archive + subsequent Star/Trash without COPYUID, and handles missing archive/remote failures", async () => {
     const imap = new MockImapServer({
       cert: env.tlsCert,
       key: env.tlsKey,
       expectedUser: "carol@gmail.com",
       expectedPass: "app-pass-16-chars",
+      emitCopyUid: false, // Force Message-ID fallback UID resolution after MOVE
     });
     imap.addMailbox("[Gmail]/Sent Mail", ["\\HasNoChildren", "\\Sent"]);
     imap.addMailbox("[Gmail]/Trash", ["\\HasNoChildren", "\\Trash"]);
@@ -359,7 +357,7 @@ describe("Mock Mail Server Integration Tests (163 / QQ / Gmail + API Routes)", (
       const msg = allLocal[0]!;
       expect(msg.folderRole).toBe("inbox");
 
-      // Archive removes message from INBOX and moves/retains in [Gmail]/All Mail (not Trash)
+      // Archive removes message from INBOX, moves/retains in [Gmail]/All Mail, and resolves new imapUid
       const archiveRes = await updateMessageState(
         msg.id,
         { archive: true },
@@ -375,6 +373,94 @@ describe("Mock Mail Server Integration Tests (163 / QQ / Gmail + API Routes)", (
       const updatedLocal = ctx.db.select().from(messages).where(eq(messages.id, msg.id)).get()!;
       expect(updatedLocal.folderRole).toBe("archive");
       expect(updatedLocal.isArchived).toBe(true);
+      expect(updatedLocal.imapUid).not.toBeNull();
+
+      // Subsequent Star on archived message syncs back to [Gmail]/All Mail on server!
+      const starAfterArchive = await updateMessageState(
+        msg.id,
+        { isStarred: true },
+        { allowLoopbackMock: true, tlsExtraCa: env.tlsCert }
+      );
+      expect(starAfterArchive.remoteSynced).toBe(true);
+      const serverCopy = imap.mailboxes
+        .get("[Gmail]/All Mail")!
+        .messages.find((m) => m.uid === updatedLocal.imapUid);
+      expect(serverCopy?.flags.has("\\Flagged")).toBe(true);
+
+      // Subsequent Move-to-Trash moves archived message to [Gmail]/Trash
+      const trashAfterArchive = await updateMessageState(
+        msg.id,
+        { moveToTrash: true },
+        { allowLoopbackMock: true, tlsExtraCa: env.tlsCert }
+      );
+      expect(trashAfterArchive.remoteSynced).toBe(true);
+      expect(imap.mailboxes.get("[Gmail]/Trash")!.messages.length).toBe(1);
+    } finally {
+      await imap.stop();
+    }
+  });
+
+  it("handles 163/QQ without remote Archive folder and aborts local mutation when remote IMAP fails", async () => {
+    const imap = new MockImapServer({
+      cert: env.tlsCert,
+      key: env.tlsKey,
+      expectedUser: "eve@qq.com",
+      expectedPass: "eve-auth-code",
+      allowCreateMailbox: false, // Provider forbids creating Archive mailbox
+    });
+    imap.addMailbox("Sent Messages");
+    imap.appendMessage(
+      "INBOX",
+      makeMimeMessage({
+        from: "sender@163.com",
+        to: "eve@qq.com",
+        subject: "无归档目录测试",
+        text: "测试内容",
+        messageId: "<qq-no-archive-1@163.com>",
+      })
+    );
+    const imapPort = await imap.start();
+    try {
+      const account = createAccount({
+        provider: "qq",
+        email: "eve@qq.com",
+        secret: "eve-auth-code",
+        imapHost: "127.0.0.1",
+        imapPort,
+        imapSecurity: "tls",
+        smtpHost: "127.0.0.1",
+        smtpPort: 465,
+        smtpSecurity: "tls",
+      });
+      await syncAccount(account.id, { allowLoopbackMock: true, tlsExtraCa: env.tlsCert });
+      const ctx = getDbContext();
+      const msg = ctx.db.select().from(messages).where(eq(messages.accountId, account.id)).get()!;
+
+      // Non-Gmail without Archive folder: local archive only, remoteSynced=false, preserves imapUid
+      const res = await updateMessageState(
+        msg.id,
+        { archive: true },
+        { allowLoopbackMock: true, tlsExtraCa: env.tlsCert }
+      );
+      expect(res.ok).toBe(true);
+      expect(res.remoteSynced).toBe(false);
+      const afterArchive = ctx.db.select().from(messages).where(eq(messages.id, msg.id)).get()!;
+      expect(afterArchive.folderRole).toBe("archive");
+      expect(afterArchive.imapUid).toBe(msg.imapUid);
+      expect(afterArchive.remoteFolder).toBe("INBOX");
+
+      // Remote failure must throw and preserve local state intact
+      (imap as unknown as { options: { failStore: boolean } }).options.failStore = true;
+      await expect(
+        updateMessageState(
+          msg.id,
+          { isStarred: true },
+          { allowLoopbackMock: true, tlsExtraCa: env.tlsCert }
+        )
+      ).rejects.toThrow();
+      const afterFail = ctx.db.select().from(messages).where(eq(messages.id, msg.id)).get()!;
+      expect(afterFail.isStarred).toBe(false);
+      expect(afterFail.imapUid).toBe(msg.imapUid);
     } finally {
       await imap.stop();
     }
@@ -558,6 +644,57 @@ describe("Mock Mail Server Integration Tests (163 / QQ / Gmail + API Routes)", (
       expect(detailData.message.sanitizedHtml).not.toContain("<script");
       expect(detailData.message.sandboxedHtml).toContain("script-src 'none'");
 
+      // 7b. Medium-2: Dedicated sandboxed body route with allowRemote=0 vs allowRemote=1 CSP
+      const bodySafeRes = await getMessageBodyRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${msgId}/body?allowRemote=0`, {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ id: msgId }) }
+      );
+      expect(bodySafeRes.status).toBe(200);
+      expect(bodySafeRes.headers.get("x-frame-options")).toBe("SAMEORIGIN");
+      expect(bodySafeRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(bodySafeRes.headers.get("content-security-policy")).toContain("img-src data:");
+      const bodySafeHtml = await bodySafeRes.text();
+      expect(bodySafeHtml).not.toContain("tracker.bad.test");
+
+      const bodyRemoteRes = await getMessageBodyRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${msgId}/body?allowRemote=1`, {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ id: msgId }) }
+      );
+      expect(bodyRemoteRes.status).toBe(200);
+      expect(bodyRemoteRes.headers.get("content-security-policy")).toContain(
+        "img-src https: http: data:"
+      );
+      const bodyRemoteHtml = await bodyRemoteRes.text();
+      expect(bodyRemoteHtml).toContain("https://tracker.bad.test/px.png");
+
+      // Low-1: Invalid pagination or >500 search query rejected with 400
+      const badPageRes = await getMessagesRoute(
+        new NextRequest("http://127.0.0.1:3000/api/messages?limit=1.5", {
+          headers: { host: "127.0.0.1:3000" },
+        })
+      );
+      expect(badPageRes.status).toBe(400);
+
+      const longQueryRes = await getMessagesRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages?q=${"a".repeat(501)}`, {
+          headers: { host: "127.0.0.1:3000" },
+        })
+      );
+      expect(longQueryRes.status).toBe(400);
+
+      // Low-2: DELETE /api/drafts refuses non-draft message id
+      const badDraftDelRes = await deleteDraftRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/drafts?id=${msgId}`, {
+          method: "DELETE",
+          headers: mutatingHeaders,
+        })
+      );
+      expect(badDraftDelRes.status).toBe(404);
+
       const safeAtt = detailData.message.attachments.find((a) => a.filename === "合同.pdf")!;
       const blockedAtt = detailData.message.attachments.find((a) => a.filename === "malware.bat")!;
       expect(safeAtt.isBlocked).toBe(false);
@@ -623,7 +760,17 @@ describe("Mock Mail Server Integration Tests (163 / QQ / Gmail + API Routes)", (
       expect(sentParsed.attachments).toHaveLength(1);
       expect(sentParsed.attachments[0]?.filename).toBe("回执.txt");
 
-      // 10. Test connection endpoint (IMAP + SMTP)
+      // 10. Test connection endpoint (IMAP + SMTP), including Low-4 candidate override rejection
+      const badTestConnRes = await testAccountRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/accounts/${accountId}/test`, {
+          method: "POST",
+          headers: { ...mutatingHeaders, "content-type": "application/json" },
+          body: JSON.stringify({ secret: "wrong-override-secret" }),
+        }),
+        { params: Promise.resolve({ id: accountId }) }
+      );
+      expect(badTestConnRes.status).toBe(400);
+
       const testConnRes = await testAccountRoute(
         new NextRequest(`http://127.0.0.1:3000/api/accounts/${accountId}/test`, {
           method: "POST",
