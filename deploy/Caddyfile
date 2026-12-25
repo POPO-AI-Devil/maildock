@@ -1,0 +1,25 @@
+{
+	email {$CADDY_ACME_EMAIL}
+}
+
+{$MAILDOCK_DOMAIN} {
+	encode zstd gzip
+
+	request_body {
+		max_size 35MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	# 注意：若前端替换为 Nginx/Cloudflare 等非本配置 Caddy 的反向代理，
+	# 务必在最外层反代强制剥离或覆写客户端传入的 X-Real-IP，并将真实客户端 IP 追加到 X-Forwarded-For 末尾。
+	reverse_proxy maildock:3000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {hostport}
+		header_up -Forwarded
+	}
+}

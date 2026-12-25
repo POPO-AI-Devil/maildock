@@ -28,7 +28,7 @@ jobs:
 
       - name: Check repository hygiene (no secrets or runtime DB files)
         run: |
-          if git ls-files | grep -E '^(secrets/|data/|\.env(\..*)?$)' | grep -v '^\.env\.example$'; then
+          if git ls-files | grep -E '^(secrets/|data/|\.env(\..*)?$)' | grep -v -E '^\.env(\.online)?\.example$'; then
             echo "Sensitive files or runtime data committed to git!"
             exit 1
           fi
@@ -57,13 +57,28 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Validate docker-compose.yml
-        run: docker compose config --quiet
+      - name: Validate docker-compose.yml & docker-compose.online.yml
+        run: |
+          docker compose config --quiet
+          docker compose -f docker-compose.online.yml --env-file .env.online.example config --quiet
+          CADDYFILE_PATH=./deploy/Caddyfile.ip MAILDOCK_DOMAIN=203.0.113.10 CADDY_ACME_EMAIL= docker compose -f docker-compose.online.yml --env-file .env.online.example config --quiet
+
+      - name: Validate deploy/Caddyfile and deploy/Caddyfile.ip with Caddy
+        run: |
+          docker run --rm \
+            -e MAILDOCK_DOMAIN=mail.example.com \
+            -e CADDY_ACME_EMAIL=admin@example.com \
+            -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
+          docker run --rm \
+            -e MAILDOCK_DOMAIN=203.0.113.10 \
+            -v "$PWD/deploy/Caddyfile.ip:/etc/caddy/Caddyfile:ro" \
+            caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile
 
       - name: Build single-container image
         run: docker build -t maildock:ci .
 
-      - name: Smoke test read-only container loopback health, CSRF init & host-header guard
+      - name: Smoke test local mode read-only container
         run: |
           docker volume create maildock_smoke_data
           docker volume create maildock_smoke_keys
@@ -95,3 +110,192 @@ jobs:
           test "$status_code" = "403"
           xff_code=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:3000/api/health)
           test "$xff_code" = "403"
+
+      - name: Smoke test online mode read-only container (Fail-Closed, Auth, Cookie Revocation, Host Guard)
+        run: |
+          # Verify Fail-Closed startup when MAILDOCK_MODE=online lacks required config
+          set +e
+          timeout 15 docker run --rm -e MAILDOCK_MODE=online maildock:ci
+          fail_rc=$?
+          set -e
+          test "$fail_rc" -ne 0 -a "$fail_rc" -ne 124
+
+          ONLINE_PW='MaildockSmokePass#2026'
+          ONLINE_HASH=$(printf '%s\n' "$ONLINE_PW" | node scripts/hash-password.mjs)
+          CSRF_HDR=$(mktemp)
+          LOGIN_HDR=$(mktemp)
+
+          docker volume create maildock_online_smoke_data
+          docker volume create maildock_online_smoke_keys
+          docker run -d --name maildock-online-smoke \
+            --read-only \
+            --tmpfs /tmp \
+            --security-opt no-new-privileges:true \
+            --cap-drop ALL \
+            -p 127.0.0.1:3001:3000 \
+            -v maildock_online_smoke_data:/var/lib/maildock/data \
+            -v maildock_online_smoke_keys:/var/lib/maildock/keys \
+            -e MAILDOCK_DATA_DIR=/var/lib/maildock/data \
+            -e MAILDOCK_KEY_FILE=/var/lib/maildock/keys/master.key \
+            -e MAILDOCK_MODE=online \
+            -e MAILDOCK_TRUST_PROXY=true \
+            -e MAILDOCK_PUBLIC_ORIGIN=https://mail.example.com \
+            -e MAILDOCK_AUTH_USERNAME=admin \
+            -e "MAILDOCK_AUTH_PASSWORD_HASH=$ONLINE_HASH" \
+            maildock:ci
+          trap 'rm -f "$CSRF_HDR" "$LOGIN_HDR"; docker logs maildock-online-smoke || true; docker rm -f maildock-online-smoke || true; docker volume rm -f maildock_online_smoke_data maildock_online_smoke_keys || true' EXIT
+
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3001/api/health | grep -q '"status":"ok"'; then
+              echo ""
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Loopback health check failed to become ready in online mode!"
+            exit 1
+          fi
+
+          curl -fsS http://127.0.0.1:3001/api/health | grep -q '"status":"ok"'
+          curl -fsS -H "Host: mail.example.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/health | grep -q '"status":"ok"'
+
+          # Unauthenticated business APIs must return 401
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: mail.example.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/accounts)" = "401"
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: mail.example.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/messages/nonexistent/body)" = "401"
+          root_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: mail.example.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/)
+          test "$root_code" = "307" -o "$root_code" = "302"
+
+          # Host / userinfo / proto bypass attempts must return 403
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.attacker.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/health)" = "403"
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: mail.example.com@evil.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/accounts)" = "403"
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: mail.example.com" -H "X-Forwarded-Proto: http" http://127.0.0.1:3001/api/accounts)" = "403"
+
+          # Obtain CSRF token & cookie
+          CSRF_BODY=$(curl -fsS -D "$CSRF_HDR" -H "Host: mail.example.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3001/api/csrf)
+          CSRF_TOKEN=$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.csrfToken);' "$CSRF_BODY")
+          CSRF_COOKIE=$(node -e 'const fs = require("fs"); const hdr = fs.readFileSync(process.argv[1], "utf8"); const m = hdr.match(/^set-cookie:\s*(maildock_csrf_nonce=[^;\r\n]+)/im); if (!m) process.exit(1); console.log(m[1]);' "$CSRF_HDR")
+
+          # Wrong password returns 401
+          bad_login=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Host: mail.example.com" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Origin: https://mail.example.com" \
+            -H "Content-Type: application/json" \
+            -H "Cookie: $CSRF_COOKIE" \
+            -H "X-Maildock-CSRF: $CSRF_TOKEN" \
+            -d '{"username":"admin","password":"wrong-password-123"}' \
+            http://127.0.0.1:3001/api/auth/login)
+          test "$bad_login" = "401"
+
+          # Valid login returns 200 and Secure HttpOnly SameSite=Lax cookie
+          login_code=$(curl -s -o /dev/null -w "%{http_code}" -D "$LOGIN_HDR" -X POST \
+            -H "Host: mail.example.com" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Origin: https://mail.example.com" \
+            -H "Content-Type: application/json" \
+            -H "Cookie: $CSRF_COOKIE" \
+            -H "X-Maildock-CSRF: $CSRF_TOKEN" \
+            -d "{\"username\":\"admin\",\"password\":\"$ONLINE_PW\"}" \
+            http://127.0.0.1:3001/api/auth/login)
+          test "$login_code" = "200"
+
+          SESSION_COOKIE_LINE=$(grep -i '^set-cookie:.*maildock_session=' "$LOGIN_HDR" | tr -d '\r')
+          echo "$SESSION_COOKIE_LINE" | grep -qi 'HttpOnly'
+          echo "$SESSION_COOKIE_LINE" | grep -qi 'SameSite=Lax'
+          echo "$SESSION_COOKIE_LINE" | grep -qi 'Secure'
+          echo "$SESSION_COOKIE_LINE" | grep -qi 'Path=/'
+          SESSION_COOKIE=$(node -e 'const fs = require("fs"); const hdr = fs.readFileSync(process.argv[1], "utf8"); const m = hdr.match(/^set-cookie:\s*(maildock_session=[^;\r\n]+)/im); if (!m) process.exit(1); console.log(m[1]);' "$LOGIN_HDR")
+
+          # Authenticated API succeeds with 200
+          curl -fsS \
+            -H "Host: mail.example.com" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Cookie: $SESSION_COOKIE" \
+            http://127.0.0.1:3001/api/accounts | grep -q '"accounts"'
+
+          # Logout revokes session; replaying old cookie returns 401
+          logout_code=$(curl -s -o /dev/null -w "%{http_code}" -X POST \
+            -H "Host: mail.example.com" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Origin: https://mail.example.com" \
+            -H "Cookie: $CSRF_COOKIE; $SESSION_COOKIE" \
+            -H "X-Maildock-CSRF: $CSRF_TOKEN" \
+            http://127.0.0.1:3001/api/auth/logout)
+          test "$logout_code" = "200"
+
+          replay_code=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Host: mail.example.com" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Cookie: $SESSION_COOKIE" \
+            http://127.0.0.1:3001/api/accounts)
+          test "$replay_code" = "401"
+
+      - name: Smoke test bare-IP online mode read-only container
+        run: |
+          ONLINE_PW='MaildockIpSmoke#2026'
+          ONLINE_HASH=$(printf '%s\n' "$ONLINE_PW" | node scripts/hash-password.mjs)
+          CSRF_HDR=$(mktemp)
+          LOGIN_HDR=$(mktemp)
+
+          docker volume create maildock_ip_smoke_data
+          docker volume create maildock_ip_smoke_keys
+          docker run -d --name maildock-ip-smoke \
+            --read-only \
+            --tmpfs /tmp \
+            --security-opt no-new-privileges:true \
+            --cap-drop ALL \
+            -p 127.0.0.1:3002:3000 \
+            -v maildock_ip_smoke_data:/var/lib/maildock/data \
+            -v maildock_ip_smoke_keys:/var/lib/maildock/keys \
+            -e MAILDOCK_DATA_DIR=/var/lib/maildock/data \
+            -e MAILDOCK_KEY_FILE=/var/lib/maildock/keys/master.key \
+            -e MAILDOCK_MODE=online \
+            -e MAILDOCK_TRUST_PROXY=true \
+            -e MAILDOCK_PUBLIC_ORIGIN=https://203.0.113.10 \
+            -e MAILDOCK_AUTH_USERNAME=admin \
+            -e "MAILDOCK_AUTH_PASSWORD_HASH=$ONLINE_HASH" \
+            maildock:ci
+          trap 'rm -f "$CSRF_HDR" "$LOGIN_HDR"; docker logs maildock-ip-smoke || true; docker rm -f maildock-ip-smoke || true; docker volume rm -f maildock_ip_smoke_data maildock_ip_smoke_keys || true' EXIT
+
+          ready=0
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3002/api/health | grep -q '"status":"ok"'; then
+              echo ""
+              ready=1
+              break
+            fi
+            sleep 1
+          done
+          if [ "$ready" -ne 1 ]; then
+            echo "Bare-IP container loopback health check failed!"
+            exit 1
+          fi
+
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: 203.0.113.10" -H "X-Forwarded-Proto: https" http://127.0.0.1:3002/api/accounts)" = "401"
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: 198.51.100.1" -H "X-Forwarded-Proto: https" http://127.0.0.1:3002/api/accounts)" = "403"
+          test "$(curl -s -o /dev/null -w "%{http_code}" -H "Host: 203.0.113.10@evil.com" -H "X-Forwarded-Proto: https" http://127.0.0.1:3002/api/accounts)" = "403"
+
+          CSRF_BODY=$(curl -fsS -D "$CSRF_HDR" -H "Host: 203.0.113.10" -H "X-Forwarded-Proto: https" http://127.0.0.1:3002/api/csrf)
+          CSRF_TOKEN=$(node -e 'const d = JSON.parse(process.argv[1]); console.log(d.csrfToken);' "$CSRF_BODY")
+          CSRF_COOKIE=$(node -e 'const fs = require("fs"); const hdr = fs.readFileSync(process.argv[1], "utf8"); const m = hdr.match(/^set-cookie:\s*(maildock_csrf_nonce=[^;\r\n]+)/im); if (!m) process.exit(1); console.log(m[1]);' "$CSRF_HDR")
+
+          login_code=$(curl -s -o /dev/null -w "%{http_code}" -D "$LOGIN_HDR" -X POST \
+            -H "Host: 203.0.113.10" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Origin: https://203.0.113.10" \
+            -H "Content-Type: application/json" \
+            -H "Cookie: $CSRF_COOKIE" \
+            -H "X-Maildock-CSRF: $CSRF_TOKEN" \
+            -d "{\"username\":\"admin\",\"password\":\"$ONLINE_PW\"}" \
+            http://127.0.0.1:3002/api/auth/login)
+          test "$login_code" = "200"
+
+          SESSION_COOKIE=$(node -e 'const fs = require("fs"); const hdr = fs.readFileSync(process.argv[1], "utf8"); const m = hdr.match(/^set-cookie:\s*(maildock_session=[^;\r\n]+)/im); if (!m) process.exit(1); console.log(m[1]);' "$LOGIN_HDR")
+          curl -fsS \
+            -H "Host: 203.0.113.10" \
+            -H "X-Forwarded-Proto: https" \
+            -H "Cookie: $SESSION_COOKIE" \
+            http://127.0.0.1:3002/api/accounts | grep -q '"accounts"'

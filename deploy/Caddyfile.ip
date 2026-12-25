@@ -1,0 +1,23 @@
+# 裸公网 IP 模式：使用 Caddy 内置 CA 自动签发自签名 HTTPS 证书（关闭 Let's Encrypt ACME 申请）
+# 仍保留 80 -> 443 HTTPS 自动跳转；若替换为其它反向代理，请确保覆写/剥离外部 X-Real-IP。
+
+https://{$MAILDOCK_DOMAIN} {
+	tls internal
+	encode zstd gzip
+
+	request_body {
+		max_size 35MB
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	reverse_proxy maildock:3000 {
+		header_up X-Real-IP {remote_host}
+		header_up X-Forwarded-Proto {scheme}
+		header_up X-Forwarded-Host {hostport}
+		header_up -Forwarded
+	}
+}

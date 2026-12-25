@@ -4,6 +4,8 @@ import os from "node:os";
 import path from "node:path";
 import { closeDbContext } from "@/db";
 import { resetMasterKeyCache } from "@/lib/security/crypto";
+import { resetLoginRateLimiter } from "@/lib/security/rate-limit";
+import { resetSessionSecretCache } from "@/lib/security/runtime-config";
 
 export interface IsolatedTestEnv {
   rootDir: string;
@@ -77,8 +79,17 @@ export function createIsolatedTestEnv(prefix = "maildock-test-"): IsolatedTestEn
   process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL = "1";
   process.env.MAILDOCK_EXTRA_CA_CERT = certPath;
   delete process.env.MAILDOCK_MASTER_KEY;
+  delete process.env.MAILDOCK_MODE;
+  delete process.env.MAILDOCK_PUBLIC_ORIGIN;
+  delete process.env.MAILDOCK_TRUST_PROXY;
+  delete process.env.MAILDOCK_AUTH_USERNAME;
+  delete process.env.MAILDOCK_AUTH_PASSWORD_HASH;
+  delete process.env.MAILDOCK_AUTH_PASSWORD;
+  delete process.env.MAILDOCK_SESSION_SECRET;
 
   resetMasterKeyCache();
+  resetSessionSecretCache();
+  resetLoginRateLimiter();
   closeDbContext();
 
   return {
@@ -92,11 +103,20 @@ export function createIsolatedTestEnv(prefix = "maildock-test-"): IsolatedTestEn
     cleanup: () => {
       closeDbContext();
       resetMasterKeyCache();
+      resetSessionSecretCache();
+      resetLoginRateLimiter();
       delete process.env.MAILDOCK_DATA_DIR;
       delete process.env.MAILDOCK_KEY_FILE;
       delete process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL;
       delete process.env.MAILDOCK_EXTRA_CA_CERT;
       delete process.env.MAILDOCK_MASTER_KEY;
+      delete process.env.MAILDOCK_MODE;
+      delete process.env.MAILDOCK_PUBLIC_ORIGIN;
+      delete process.env.MAILDOCK_TRUST_PROXY;
+      delete process.env.MAILDOCK_AUTH_USERNAME;
+      delete process.env.MAILDOCK_AUTH_PASSWORD_HASH;
+      delete process.env.MAILDOCK_AUTH_PASSWORD;
+      delete process.env.MAILDOCK_SESSION_SECRET;
       fs.rmSync(rootDir, { recursive: true, force: true });
     },
   };

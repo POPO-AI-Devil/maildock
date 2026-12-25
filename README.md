@@ -51,13 +51,72 @@ npm run dev
 
 浏览器访问 `http://127.0.0.1:3000`（请勿使用非本机域名访问）。
 
-### Docker Compose 单容器部署
+### Docker Compose 单容器部署（本地单机模式）
 
 ```bash
 docker compose up -d --build
 ```
 
 容器内数据卷（`maildock_data`）与密钥卷（`maildock_keys`）完全隔离，服务仅暴露于宿主机 `http://127.0.0.1:3000`。
+
+### 在线版 Docker Compose 部署（自带 Caddy HTTPS + 登录保护）
+
+适用于部署在自有云服务器（例如 `/opt/maildock`）并通过公网 HTTPS 安全访问单用户邮箱工作台（`MAILDOCK_MODE=online`）。支持**方案 A（绑定域名自动申请 Let's Encrypt HTTPS）**与**方案 B（无域名先用服务器公网裸 IP 自签 HTTPS）**，两方案全程均走 HTTPS 加密传输，绝不通过明文 HTTP 传递登录密码或邮箱授权码。
+
+1. **放行防火墙端口**：
+   - 放行服务器 `80/tcp`、`443/tcp`、`443/udp` 入站端口。
+   - **无需且严禁**将 `3000` 端口暴露到公网；`docker-compose.online.yml` 仅在内部 Docker 网络向 Caddy 暴露 `maildock:3000`。
+
+2. **拉取代码并生成 scrypt 登录密码哈希**：
+   ```bash
+   cd /opt/maildock
+   npm run hash-password
+   ```
+   按提示输入至少 12 位的强密码，工具会输出形如 `MAILDOCK_AUTH_PASSWORD_HASH=scrypt:16384:8:1:...` 的配置行（不含 `$` 符号，避免 Docker Compose 变量转义问题）。（若服务器未预装 Node，也可在本机执行后复制哈希到服务器 `.env.online`。）
+
+3. **选择部署方案并填写 `.env.online`**：
+   ```bash
+   cp .env.online.example .env.online
+   ```
+   - **方案 A：有域名自动申请 Let's Encrypt HTTPS（推荐正式长期使用）**
+     - 提前将域名（如 `mail.example.com`）A / AAAA 记录解析到服务器公网 IP。
+     - 在 `.env.online` 中设置：
+       ```env
+       CADDYFILE_PATH=./deploy/Caddyfile
+       MAILDOCK_DOMAIN=mail.example.com
+       CADDY_ACME_EMAIL=admin@example.com
+       MAILDOCK_AUTH_USERNAME=admin
+       MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
+       ```
+   - **方案 B：暂不绑域名，先用公网裸 IP 部署（`tls internal` 自签名 HTTPS）**
+     - 无需域名与 DNS 解析，直接通过 `https://<公网IP>` 访问，由 Caddy 内置 CA 自动签发自签名证书（关闭 ACME 申请）。
+     - 在 `.env.online` 中设置：
+       ```env
+       CADDYFILE_PATH=./deploy/Caddyfile.ip
+       MAILDOCK_DOMAIN=你的服务器公网IP
+       CADDY_ACME_EMAIL=
+       MAILDOCK_AUTH_USERNAME=admin
+       MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
+       ```
+     - 首次在浏览器访问 `https://<公网IP>` 时点击一次「高级 → 继续访问」确认自签名证书即可；后续购买或绑定域名后，只需把 `.env.online` 改回 `CADDYFILE_PATH=./deploy/Caddyfile` 与真实域名/邮箱并重启容器即可自动平滑切换为 Let's Encrypt 正式证书。
+
+4. **启动在线版服务**：
+   ```bash
+   docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
+   ```
+   访问 `https://<你的域名或公网IP>`，系统将自动跳转至登录页；除 `/login`、`/api/health`、`/api/csrf` 与认证接口外，所有页面与 API（含邮箱正文沙箱与附件下载）均强制要求有效登录会话。
+
+5. **在线安全机制、自定义反代注意事项与备份升级**：
+   - **Fail-Closed 校验**：`MAILDOCK_MODE=online` 下若缺失 `MAILDOCK_PUBLIC_ORIGIN`（必须为 `https://`）、用户名、密码哈希或 `MAILDOCK_MASTER_KEY` 格式无效，服务将直接拒绝启动（`exit 1`）或拒绝放行，绝不降级为免登录。
+   - **防爆破与会话控制**：登录接口内置按 IP 与账号双独立桶的滑动窗口限流（15 分钟内连续失败 5 次返回 `429`）；SQLite 仅存储会话 Token 的 HMAC-SHA256 哈希，支持 7 天绝对过期、24 小时空闲过期与登出立即吊销，`Set-Cookie` 强制设置 `HttpOnly; SameSite=Lax; Secure; Path=/`。
+   - **替换前置反向代理注意**：`MAILDOCK_TRUST_PROXY=true` 模式下程序优先采信直接反代追加的 `X-Forwarded-For` 最右一跳；若你在最外层使用 Nginx / Cloudflare / 负载均衡替代内置 Caddy，务必配置其剥离或覆写客户端传入的外部 `X-Real-IP` 并正确追加 `X-Forwarded-For`。
+   - **升级服务**：
+     ```bash
+     cd /opt/maildock
+     git pull
+     docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
+     ```
+   - **数据与密钥备份**：`maildock_online_data`（SQLite 与附件）与 `maildock_online_keys`（`master.key` 与 `session.key`）分别独立存储，请分别备份两套卷以防凭据无法解密。
 
 ## 测试与质量验证
 

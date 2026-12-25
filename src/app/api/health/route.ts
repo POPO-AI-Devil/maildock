@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getDbContext } from "@/db";
 import { logger } from "@/lib/logger";
-import { guardReadRequest } from "@/lib/security/http-guard";
+import { guardHealthRequest } from "@/lib/security/http-guard";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const denied = guardReadRequest(req);
+  const denied = guardHealthRequest(req);
   if (denied) return denied;
 
   try {
