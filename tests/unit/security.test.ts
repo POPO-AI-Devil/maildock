@@ -246,6 +246,16 @@ describe("Security Layer", () => {
     });
     expect(validateLocalHostAndOrigin(evilHostReq).ok).toBe(false);
 
+    const externalProxyReq = new NextRequest("http://127.0.0.1:3000/api/accounts", {
+      headers: { host: "127.0.0.1:3000", "x-forwarded-for": "8.8.8.8" },
+    });
+    expect(validateLocalHostAndOrigin(externalProxyReq).ok).toBe(false);
+
+    const multiHopReq = new NextRequest("http://127.0.0.1:3000/api/accounts", {
+      headers: { host: "127.0.0.1:3000", "x-forwarded-for": "127.0.0.1, 172.17.0.1" },
+    });
+    expect(validateLocalHostAndOrigin(multiHopReq).ok).toBe(false);
+
     const crossSiteReq = new NextRequest("http://127.0.0.1:3000/api/accounts", {
       method: "POST",
       headers: {

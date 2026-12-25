@@ -23,6 +23,7 @@ ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
     PORT=3000 \
     HOSTNAME=0.0.0.0 \
+    MAILDOCK_CONTAINER=1 \
     MAILDOCK_DATA_DIR=/var/lib/maildock/data \
     MAILDOCK_KEY_FILE=/var/lib/maildock/keys/master.key \
     MAILDOCK_ALLOW_LOCAL_MOCK_MAIL=0

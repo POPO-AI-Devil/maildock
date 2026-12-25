@@ -67,7 +67,7 @@ jobs:
             -e MAILDOCK_DATA_DIR=/var/lib/maildock/data \
             -e MAILDOCK_KEY_FILE=/var/lib/maildock/keys/master.key \
             maildock:ci
-          trap 'docker rm -f maildock-smoke' EXIT
+          trap 'docker logs maildock-smoke || true; docker rm -f maildock-smoke || true' EXIT
 
           for i in $(seq 1 30); do
             if curl -fsS http://127.0.0.1:3000/api/health; then
@@ -80,3 +80,5 @@ jobs:
           curl -fsS http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'
           status_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.attacker.com:3000" http://127.0.0.1:3000/api/health)
           test "$status_code" = "403"
+          xff_code=$(curl -s -o /dev/null -w "%{http_code}" -H "X-Forwarded-For: 8.8.8.8" http://127.0.0.1:3000/api/health)
+          test "$xff_code" = "403"

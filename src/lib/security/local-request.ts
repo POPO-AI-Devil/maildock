@@ -16,6 +16,25 @@ export function isAllowedLocalHostHeader(hostHeader: string | null): boolean {
   return ALLOWED_LOCAL_HOSTNAMES.has(hostname);
 }
 
+function isLoopbackAddress(rawIp: string): boolean {
+  const ip = rawIp.trim().toLowerCase();
+  return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
+}
+
+function isContainerBridgeNatAddress(rawIp: string): boolean {
+  const normalized = rawIp.trim().toLowerCase().replace(/^::ffff:/, "");
+  const parts = normalized.split(".");
+  if (parts.length !== 4) return false;
+  const nums = parts.map((p) => Number(p));
+  if (nums.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return false;
+  const [a, b] = nums as [number, number, number, number];
+  // Docker / Podman / container-desktop bridge NAT ranges
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 10) return true;
+  return false;
+}
+
 export function validateLocalHostAndOrigin(
   req: Pick<Request, "headers" | "method">
 ): { ok: true } | { ok: false; status: number; error: string } {
@@ -33,10 +52,25 @@ export function validateLocalHostAndOrigin(
     return { ok: false, status: 403, error: "检测到非本机代理主机头，请求已被拒绝。" };
   }
 
+  // Reject RFC 7239 Forwarded header from external reverse proxies
+  if (req.headers.get("forwarded")) {
+    return { ok: false, status: 403, error: "禁止通过外部反向代理访问 Maildock。" };
+  }
+
   const forwardedFor = req.headers.get("x-forwarded-for");
   if (forwardedFor) {
-    const firstIp = forwardedFor.split(",")[0]?.trim().toLowerCase() ?? "";
-    if (firstIp !== "127.0.0.1" && firstIp !== "::1" && firstIp !== "::ffff:127.0.0.1") {
+    const hops = forwardedFor
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.length !== 1) {
+      return { ok: false, status: 403, error: "禁止通过多级代理链访问 Maildock。" };
+    }
+    const clientIp = hops[0]!;
+    const inContainer = process.env.MAILDOCK_CONTAINER === "1";
+    const allowedIp =
+      isLoopbackAddress(clientIp) || (inContainer && isContainerBridgeNatAddress(clientIp));
+    if (!allowedIp) {
       return { ok: false, status: 403, error: "仅允许本机回环请求访问。" };
     }
   }
