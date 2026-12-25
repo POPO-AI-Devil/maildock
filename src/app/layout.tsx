@@ -1,10 +1,28 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { PwaRegistrar } from "@/components/PwaRegistrar";
 import { THEME_EARLY_INIT_SCRIPT } from "@/lib/themes";
 import "./globals.css";
 
 export const metadata: Metadata = {
   title: "Maildock - 多邮箱安全工作台",
   description: "单用户多邮箱安全 Web 客户端（支持 163、Gmail、QQ 等邮箱）",
+  applicationName: "Maildock",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "Maildock",
+  },
+  icons: {
+    icon: "/icon.svg",
+    apple: "/icon.svg",
+  },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: "#2563eb",
 };
 
 export default function RootLayout({
@@ -23,7 +41,10 @@ export default function RootLayout({
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_EARLY_INIT_SCRIPT }} />
       </head>
-      <body>{children}</body>
+      <body>
+        <PwaRegistrar />
+        {children}
+      </body>
     </html>
   );
 }
