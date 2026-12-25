@@ -33,6 +33,10 @@ export function MessageListPane({
   checkedIds,
   quickFilter,
   isDark,
+  accountsCount,
+  hasAccountFilter,
+  onClearAccountFilter,
+  onOpenWizard,
   onChangeQuickFilter,
   onSelectMessage,
   onToggleCheck,
@@ -48,6 +52,10 @@ export function MessageListPane({
   checkedIds: Set<string>;
   quickFilter: ListQuickFilter;
   isDark: boolean;
+  accountsCount: number;
+  hasAccountFilter: boolean;
+  onClearAccountFilter: () => void;
+  onOpenWizard: () => void;
   onChangeQuickFilter: (f: ListQuickFilter) => void;
   onSelectMessage: (msg: ClientMessageSummary) => void;
   onToggleCheck: (id: string) => void;
@@ -77,9 +85,20 @@ export function MessageListPane({
             </button>
             <h2 className="truncate text-[13px] font-semibold">{title}</h2>
           </div>
-          <span className="shrink-0 text-[11px] text-[var(--md-text-muted)]">
-            {total} 封
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            {hasAccountFilter && (
+              <button
+                type="button"
+                onClick={onClearAccountFilter}
+                className="rounded px-1.5 py-0.5 text-[11px] text-[var(--md-selected-border)] hover:bg-[var(--md-selected-bg)]"
+              >
+                全部账号
+              </button>
+            )}
+            <span className="text-[11px] text-[var(--md-text-muted)]">
+              {total} 封
+            </span>
+          </div>
         </div>
 
         {checkedIds.size > 0 ? (
@@ -150,13 +169,24 @@ export function MessageListPane({
             正在加载邮件...
           </div>
         ) : messages.length === 0 ? (
-          <div className="p-8 text-center space-y-1.5">
+          <div className="p-8 text-center space-y-2.5">
             <div className="text-[13px] font-medium text-[var(--md-text-secondary)]">
-              当前视图暂无邮件
+              {accountsCount === 0 ? "尚未绑定任何邮箱账号" : "当前视图暂无邮件"}
             </div>
             <p className="text-[11px] text-[var(--md-text-muted)]">
-              可尝试切换筛选条件、点击右上角同步或添加邮箱账号
+              {accountsCount === 0
+                ? "支持网易 163、Gmail、QQ 邮箱一键预设与授权码加密托管"
+                : "可尝试切换筛选条件、点击右上角同步或添加邮箱账号"}
             </p>
+            {accountsCount === 0 && (
+              <button
+                type="button"
+                onClick={onOpenWizard}
+                className="inline-flex items-center rounded-lg bg-[var(--md-primary-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)]"
+              >
+                + 添加第一个邮箱
+              </button>
+            )}
           </div>
         ) : (
           messages.map((msg) => {

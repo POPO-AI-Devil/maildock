@@ -825,6 +825,13 @@ export function MaildockWorkspace() {
           checkedIds={checkedIds}
           quickFilter={quickFilter}
           isDark={isDark}
+          accountsCount={accounts.length}
+          hasAccountFilter={Boolean(activeAccountId)}
+          onClearAccountFilter={() => setActiveAccountId(null)}
+          onOpenWizard={() => {
+            setEditingAccount(null);
+            setWizardOpen(true);
+          }}
           onChangeQuickFilter={setQuickFilter}
           onSelectMessage={(msg) => void openMessage(msg)}
           onToggleCheck={(id) =>
