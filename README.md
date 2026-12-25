@@ -158,6 +158,7 @@ npm run build
 
 ## 文档与开源协议
 
+- 版本更新日志：[CHANGELOG.md](CHANGELOG.md)
 - 详细系统架构、接口矩阵与安全设计：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - 系统架构图源文件：[docs/architecture.svg](docs/architecture.svg)
 - 开源协议：本项目基于 [MIT License](LICENSE) 开源。

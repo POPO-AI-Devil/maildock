@@ -10,6 +10,7 @@ import {
   type ThemeDefinition,
 } from "@/lib/client/theme";
 import type { Density, Locale } from "@/lib/themes";
+import { BrandLogo } from "./BrandLogo";
 import {
   CheckCircleIcon,
   CheckIcon,
@@ -533,9 +534,7 @@ export function SettingsModal({
                 {/* Version & Mode card */}
                 <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
                   <div className="flex items-center gap-2.5">
-                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--md-primary)] text-[var(--md-primary-fg)]">
-                      <MailIcon className="h-4 w-4" />
-                    </div>
+                    <BrandLogo size="md" />
                     <div>
                       <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
                         {tr("settings.system.versionHeading")}
@@ -547,7 +546,7 @@ export function SettingsModal({
                     <div className="flex items-center justify-between py-2">
                       <dt className="text-[var(--md-text-2)]">{tr("settings.system.versionLabel")}</dt>
                       <dd className="font-mono font-medium tabular-nums text-[var(--md-text)]">
-                        Maildock v0.1.0
+                        Maildock v1.0.0
                       </dd>
                     </div>
                     <div className="flex items-center justify-between py-2">

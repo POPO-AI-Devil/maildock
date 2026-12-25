@@ -25,6 +25,7 @@ import { useMaildockTheme } from "@/lib/client/theme";
 import type { MailProviderPreset } from "@/lib/presets";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
+import { BrandLogo } from "./BrandLogo";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
 import {
   ArchiveIcon,
@@ -35,7 +36,6 @@ import {
   KeyboardIcon,
   LockIcon,
   LogOutIcon,
-  MailIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
@@ -645,9 +645,7 @@ export function MaildockWorkspace({
       <header className="md-glass-bar z-30 flex h-13 shrink-0 items-center justify-between gap-4 border-b border-[var(--md-border)] px-4">
         {/* Brand */}
         <div className="flex shrink-0 items-center gap-2.5">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--md-primary)] text-[var(--md-primary-fg)]">
-            <MailIcon className="h-4 w-4" />
-          </div>
+          <BrandLogo size="sm" />
           <span className="text-[15px] font-semibold tracking-apple">Maildock</span>
           <span className="hidden rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)] sm:inline-block">
             {initialAuthMode === "online" ? "ONLINE" : "LOCAL"}
