@@ -85,6 +85,7 @@ export const DANGEROUS_MIME_TYPES = new Set([
 export const ALLOWED_EXTENSION_MIMES: Record<string, Set<string>> = {
   ".pdf": new Set(["application/pdf", "application/octet-stream"]),
   ".txt": new Set(["text/plain", "application/octet-stream"]),
+  ".ics": new Set(["text/calendar", "application/ics", "text/plain", "application/octet-stream"]),
   ".md": new Set(["text/markdown", "text/plain", "application/octet-stream"]),
   ".csv": new Set(["text/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"]),
   ".tsv": new Set(["text/tab-separated-values", "text/plain", "application/octet-stream"]),

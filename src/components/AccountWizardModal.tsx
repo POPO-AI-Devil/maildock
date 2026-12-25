@@ -72,6 +72,9 @@ function AccountWizardContent({
   const [badgeColor, setBadgeColor] = useState<AccountBadgeColorKey>(
     initialEditAccount?.badgeColor ?? initialPreset?.defaultColorKey ?? "emerald"
   );
+  const [syncWindowDays, setSyncWindowDays] = useState<number>(
+    initialEditAccount?.syncWindowDays ?? 90
+  );
   const [imapHost, setImapHost] = useState(
     initialEditAccount?.imapHost ?? initialPreset?.imapHost ?? "imap.163.com"
   );
@@ -119,6 +122,7 @@ function AccountWizardContent({
     setUsername("");
     setSecret("");
     setShowSecret(false);
+    setSyncWindowDays(90);
     setShowAdvanced(false);
     setError(null);
     setNotice(null);
@@ -133,6 +137,7 @@ function AccountWizardContent({
     setUsername(acc.username);
     setSecret("");
     setBadgeColor(acc.badgeColor);
+    setSyncWindowDays(acc.syncWindowDays ?? 90);
     setImapHost(acc.imapHost);
     setImapPort(acc.imapPort);
     setImapSecurity(acc.imapSecurity);
@@ -156,6 +161,7 @@ function AccountWizardContent({
           username: username.trim() || email.trim(),
           ...(secret.trim() ? { secret: secret.trim() } : {}),
           badgeColor,
+          syncWindowDays,
           imapHost: imapHost.trim(),
           imapPort: Number(imapPort),
           imapSecurity,
@@ -180,6 +186,7 @@ function AccountWizardContent({
           username: username.trim() || undefined,
           secret: secret.trim(),
           badgeColor,
+          syncWindowDays,
           imapHost: imapHost.trim(),
           imapPort: Number(imapPort),
           imapSecurity,
@@ -471,6 +478,23 @@ function AccountWizardContent({
                   })}
                 </div>
               </div>
+
+              {/* Initial Sync Window Days */}
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                  {tr("wizard.syncWindowLabel")}
+                </span>
+                <select
+                  value={syncWindowDays}
+                  onChange={(e) => setSyncWindowDays(Number(e.target.value))}
+                  className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                >
+                  <option value={30}>{tr("wizard.syncWindow30")}</option>
+                  <option value={90}>{tr("wizard.syncWindow90")}</option>
+                  <option value={365}>{tr("wizard.syncWindow365")}</option>
+                  <option value={0}>{tr("wizard.syncWindow0")}</option>
+                </select>
+              </label>
 
               {/* Server host/port settings */}
               <div>

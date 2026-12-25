@@ -12,6 +12,8 @@ import { getStoragePaths, SecurityConfigError } from "@/lib/security/config-isol
 import { decryptSecret } from "@/lib/security/crypto";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
 import { parseRawEmail } from "./parser";
+import { evictAttachmentsLruIfNeeded } from "./storage-service";
+import { resolveThreadIdForInsert } from "./threading";
 import {
   buildImapClientInfo,
   isGmailAccount,
@@ -27,6 +29,10 @@ export interface SyncAccountOptions {
   allowLoopbackMock?: boolean;
   tlsExtraCa?: string;
   foldersToSyncRoles?: FolderRole[];
+  syncWindowDays?: number;
+  loadOlder?: boolean;
+  olderWindowDays?: number;
+  olderBatchSize?: number;
 }
 
 export interface SyncFolderReport {
@@ -486,10 +492,49 @@ async function syncSingleFolder(
         .run();
     }
 
-    // Search for UIDs to fetch incrementally
+    // Search for UIDs to fetch (initial window, load-older backfill, or incremental)
     let uidsToFetch: number[] = [];
-    if (lastUid === 0) {
-      const allUids = await client.search({ all: true }, { uid: true });
+    if (options.loadOlder) {
+      const olderLimit = Math.min(Math.max(options.olderBatchSize ?? maxInitial, 1), 200);
+      const minRow = ctx.sqlite
+        .prepare(
+          `SELECT MIN(imap_uid) AS minUid, MIN(date_ms) AS minDateMs
+           FROM messages
+           WHERE account_id = ? AND remote_folder = ? AND imap_uid IS NOT NULL`
+        )
+        .get(account.id, folderRow.remotePath) as
+        | { minUid: number | null; minDateMs: number | null }
+        | undefined;
+
+      if (minRow?.minUid && minRow.minUid > 1) {
+        const searchCriteria: Record<string, unknown> = {
+          uid: `1:${minRow.minUid - 1}`,
+        };
+        if (options.olderWindowDays && options.olderWindowDays > 0) {
+          const anchorMs = minRow.minDateMs ?? Date.now();
+          searchCriteria.since = new Date(anchorMs - options.olderWindowDays * 86_400_000);
+        }
+        const olderUids = await client.search(searchCriteria, { uid: true });
+        const sorted = (olderUids || [])
+          .filter((uid) => uid < minRow.minUid!)
+          .sort((a, b) => a - b);
+        uidsToFetch = sorted.length > olderLimit ? sorted.slice(-olderLimit) : sorted;
+      } else if (!minRow?.minUid) {
+        const searchCriteria: Record<string, unknown> =
+          options.olderWindowDays && options.olderWindowDays > 0
+            ? { since: new Date(Date.now() - options.olderWindowDays * 86_400_000) }
+            : { all: true };
+        const olderUids = await client.search(searchCriteria, { uid: true });
+        const sorted = (olderUids || []).slice().sort((a, b) => a - b);
+        uidsToFetch = sorted.length > olderLimit ? sorted.slice(-olderLimit) : sorted;
+      }
+    } else if (lastUid === 0) {
+      const windowDays = options.syncWindowDays ?? account.syncWindowDays ?? 90;
+      const searchCriteria =
+        windowDays > 0
+          ? { since: new Date(Date.now() - windowDays * 86_400_000) }
+          : { all: true };
+      const allUids = await client.search(searchCriteria, { uid: true });
       const sorted = (allUids || []).slice().sort((a, b) => a - b);
       uidsToFetch = sorted.length > maxInitial ? sorted.slice(-maxInitial) : sorted;
     } else {
@@ -558,6 +603,7 @@ async function syncSingleFolder(
         ctx.db.update(folders).set({ lastUid }).where(eq(folders.id, folderRow.id)).run();
       }
 
+      const writtenAttachmentIds: string[] = [];
       ctx.sqlite.transaction(() => {
         const now = Date.now();
         for (const item of batchRecords) {
@@ -579,6 +625,15 @@ async function syncSingleFolder(
 
           const messageId = existingMsg?.id ?? crypto.randomUUID();
           const hasAtts = item.parsed.attachments.length > 0;
+          const icsJson = item.parsed.ics ? JSON.stringify(item.parsed.ics) : null;
+          const resolvedThreadId = resolveThreadIdForInsert(ctx, {
+            accountId: account.id,
+            messageId: item.parsed.messageId,
+            inReplyTo: item.parsed.inReplyTo,
+            referencesHeader: item.parsed.referencesHeader,
+            subject: item.parsed.subject,
+            fallbackId: messageId,
+          });
 
           if (existingMsg) {
             ctx.db
@@ -588,6 +643,8 @@ async function syncSingleFolder(
                 messageId: item.parsed.messageId,
                 inReplyTo: item.parsed.inReplyTo,
                 referencesHeader: item.parsed.referencesHeader,
+                threadId: existingMsg.threadId || resolvedThreadId,
+                icsJson: icsJson ?? existingMsg.icsJson,
                 subject: item.parsed.subject,
                 fromName: item.parsed.fromName,
                 fromAddress: item.parsed.fromAddress,
@@ -617,6 +674,8 @@ async function syncSingleFolder(
                 messageId: item.parsed.messageId,
                 inReplyTo: item.parsed.inReplyTo,
                 referencesHeader: item.parsed.referencesHeader,
+                threadId: resolvedThreadId,
+                icsJson,
                 subject: item.parsed.subject,
                 fromName: item.parsed.fromName,
                 fromAddress: item.parsed.fromAddress,
@@ -638,10 +697,14 @@ async function syncSingleFolder(
             for (const att of item.parsed.attachments) {
               const storageKey =
                 !att.isBlocked && att.content ? writeAttachmentFile(att.content) : null;
+              const attId = crypto.randomUUID();
+              if (storageKey) {
+                writtenAttachmentIds.push(attId);
+              }
               ctx.db
                 .insert(attachments)
                 .values({
-                  id: crypto.randomUUID(),
+                  id: attId,
                   messageId,
                   accountId: account.id,
                   filename: att.filename,
@@ -652,6 +715,7 @@ async function syncSingleFolder(
                   isBlocked: att.isBlocked,
                   blockReason: att.blockReason,
                   storageKey,
+                  lastAccessedAt: storageKey ? now : null,
                   createdAt: now,
                 })
                 .run();
@@ -688,6 +752,10 @@ async function syncSingleFolder(
           .where(eq(folders.id, folderRow.id))
           .run();
       })();
+
+      if (writtenAttachmentIds.length > 0) {
+        evictAttachmentsLruIfNeeded({ excludeIds: writtenAttachmentIds });
+      }
     }
 
     // Refresh recent flags (\Seen / \Flagged) on up to 50 already-cached UIDs in this folder

@@ -5,6 +5,12 @@ import { isUnsafeRemoteUrl } from "./ssrf";
 export interface SanitizeEmailOptions {
   allowRemoteImages?: boolean;
   inlineCidMap?: Map<string, string>;
+  messageId?: string;
+}
+
+export function buildInlineImageUrl(messageId: string, cid: string): string {
+  const cleanCid = cid.replace(/^<|>$/g, "").trim();
+  return `/api/messages/${encodeURIComponent(messageId)}/inline/${encodeURIComponent(cleanCid)}`;
 }
 
 export interface SanitizedEmailResult {
@@ -54,6 +60,8 @@ const ALLOWED_TAGS = [
 ];
 
 const SAFE_DATA_IMAGE_RE = /^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/i;
+const SAFE_INLINE_IMAGE_PATH_RE = /^\/api\/messages\/[A-Za-z0-9._~%-]+\/inline\/[A-Za-z0-9._~%-]+$/;
+const SAFE_MESSAGE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const SAFE_COLOR_RE = /^(#[0-9a-f]{3,8}|rgb\(\s*\d{1,3}\s*,\s*\d{1,3}\s*,\s*\d{1,3}\s*\)|[a-z]{1,20})$/i;
 const SAFE_LENGTH_RE = /^\d+(?:\.\d+)?(px|em|rem|%|pt)$/;
 const SAFE_ALIGN_RE = /^(left|right|center|justify)$/i;
@@ -114,9 +122,42 @@ function sanitizeInlineStyle(rawStyle: string | undefined, onBlockedRemote: () =
   return safeParts.length > 0 ? safeParts.join("; ") : undefined;
 }
 
+function lookupInlineCidSource(
+  cid: string,
+  inlineCidMap: Map<string, string>,
+  messageId?: string
+): string | null {
+  if (!cid) return null;
+  const direct = inlineCidMap.get(cid);
+  if (direct) return direct;
+
+  const lower = cid.toLowerCase();
+  for (const [k, v] of inlineCidMap.entries()) {
+    if (k.toLowerCase() === lower) return v;
+  }
+
+  if (inlineCidMap.size === 0 && messageId && SAFE_MESSAGE_ID_RE.test(messageId)) {
+    return buildInlineImageUrl(messageId, cid);
+  }
+  return null;
+}
+
+function isSafeInlineImageSrc(resolved: string): boolean {
+  if (SAFE_DATA_IMAGE_RE.test(resolved)) return true;
+  if (
+    SAFE_INLINE_IMAGE_PATH_RE.test(resolved) &&
+    !resolved.includes("..") &&
+    !/%2e%2e|%2f|%5c/i.test(resolved)
+  ) {
+    return true;
+  }
+  return false;
+}
+
 export function sanitizeEmailHtml(rawHtml: string, options: SanitizeEmailOptions = {}): SanitizedEmailResult {
   const allowRemoteImages = Boolean(options.allowRemoteImages);
   const inlineCidMap = options.inlineCidMap ?? new Map<string, string>();
+  const messageId = options.messageId;
   let blockedRemoteCount = 0;
 
   // Count remote URLs inside <style> blocks or background attributes before stripping
@@ -178,11 +219,11 @@ export function sanitizeEmailHtml(rawHtml: string, options: SanitizeEmailOptions
           return { tagName: "img", attribs: baseAttribs };
         }
 
-        // Resolve inline cid: attachments to validated safe raster data URIs
+        // Resolve inline cid: attachments to validated safe inline URLs or raster data URIs
         if (/^cid:/i.test(rawSrc)) {
           const cid = rawSrc.slice(4).replace(/^<|>$/g, "").trim();
-          const resolved = inlineCidMap.get(cid);
-          if (resolved && SAFE_DATA_IMAGE_RE.test(resolved)) {
+          const resolved = lookupInlineCidSource(cid, inlineCidMap, messageId);
+          if (resolved && isSafeInlineImageSrc(resolved)) {
             return {
               tagName: "img",
               attribs: { ...baseAttribs, src: resolved },
@@ -263,7 +304,7 @@ export function sanitizeEmailHtml(rawHtml: string, options: SanitizeEmailOptions
 }
 
 export function buildEmailBodyCsp(options: { allowRemoteImages?: boolean; includeSandbox?: boolean } = {}): string {
-  const imgSrc = options.allowRemoteImages ? "https: http: data:" : "data:";
+  const imgSrc = options.allowRemoteImages ? "https: http: data: 'self'" : "data: 'self'";
   const directives = [
     ...(options.includeSandbox ? ["sandbox allow-popups allow-popups-to-escape-sandbox"] : []),
     "default-src 'none'",
