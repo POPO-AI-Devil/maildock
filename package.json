@@ -2,6 +2,7 @@
   "name": "maildock",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "description": "Local single-user multi-account web email client",
   "scripts": {
     "dev": "HOSTNAME=127.0.0.1 next dev",
