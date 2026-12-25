@@ -30,8 +30,9 @@ import {
   SlidersIcon,
 } from "./Icons";
 import { RulesSettingsPanel } from "./RulesSettingsPanel";
+import { SecurityCenterPanel } from "./SecurityCenterPanel";
 
-type SettingsTab = "appearance" | "language" | "reading" | "rules" | "system";
+type SettingsTab = "appearance" | "language" | "reading" | "rules" | "security" | "system";
 
 export function SettingsModal({
   open,
@@ -78,6 +79,7 @@ export function SettingsModal({
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
     { id: "rules", label: tr("settings.tab.rules"), icon: FilterIcon },
+    { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
     { id: "system", label: tr("settings.tab.system"), icon: InfoCircleIcon },
   ];
 
@@ -569,6 +571,17 @@ export function SettingsModal({
 
             {activeTab === "rules" && (
               <RulesSettingsPanel accounts={accounts} onRulesApplied={onRulesApplied} />
+            )}
+
+            {activeTab === "security" && (
+              <SecurityCenterPanel
+                authMode={authMode}
+                username={username}
+                onOpenAccounts={() => {
+                  onClose();
+                  onOpenAccounts();
+                }}
+              />
             )}
 
             {activeTab === "system" && (

@@ -56,6 +56,7 @@ export function MessageListPane({
   isDark,
   accountsCount,
   hasAccountFilter,
+  mobileVisible = true,
   onClearAccountFilter,
   onOpenWizard,
   onChangeQuickFilter,
@@ -75,6 +76,7 @@ export function MessageListPane({
   isDark: boolean;
   accountsCount: number;
   hasAccountFilter: boolean;
+  mobileVisible?: boolean;
   onClearAccountFilter: () => void;
   onOpenWizard: () => void;
   onChangeQuickFilter: (f: ListQuickFilter) => void;
@@ -89,7 +91,11 @@ export function MessageListPane({
   const allChecked = messages.length > 0 && messages.every((m) => checkedIds.has(m.id));
 
   return (
-    <section className="flex w-[320px] shrink-0 flex-col border-r border-[var(--md-border)] bg-[var(--md-list)] lg:w-[344px]">
+    <section
+      className={`${
+        mobileVisible ? "flex" : "hidden md:flex"
+      } w-full min-w-0 shrink-0 flex-col border-[var(--md-border)] bg-[var(--md-list)] md:w-[300px] md:border-r lg:w-[344px]`}
+    >
       {/* List header + quick filters */}
       <div className="space-y-2 border-b border-[var(--md-border)] px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
@@ -99,7 +105,7 @@ export function MessageListPane({
               onClick={onToggleCheckAll}
               title={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
               aria-label={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
-              className="text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+              className="-ml-2 inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:ml-0 md:min-h-0 md:min-w-0"
             >
               {allChecked ? (
                 <CheckSquareIcon className="h-4 w-4 text-[var(--md-selected-bar)]" />
@@ -116,7 +122,7 @@ export function MessageListPane({
               <button
                 type="button"
                 onClick={onClearAccountFilter}
-                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
+                className="inline-flex min-h-[40px] items-center rounded-md px-2 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)] md:min-h-0 md:px-1.5 md:py-0.5"
               >
                 {tr("list.allAccounts")}
               </button>
@@ -138,7 +144,7 @@ export function MessageListPane({
                 onClick={() => onBatchAction("markRead")}
                 title={tr("list.batchMarkRead")}
                 aria-label={tr("list.batchMarkRead")}
-                className="rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0 md:min-w-0"
               >
                 <MailOpenIcon className="h-3.5 w-3.5" />
               </button>
@@ -147,7 +153,7 @@ export function MessageListPane({
                 onClick={() => onBatchAction("archive")}
                 title={tr("list.batchArchive")}
                 aria-label={tr("list.batchArchive")}
-                className="rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0 md:min-w-0"
               >
                 <ArchiveIcon className="h-3.5 w-3.5" />
               </button>
@@ -157,14 +163,14 @@ export function MessageListPane({
                 title={tr("list.batchTrash")}
                 aria-label={tr("list.batchTrash")}
                 style={{ color: "var(--md-danger-text)" }}
-                className="rounded-md px-1.5 py-0.5 transition hover:bg-[var(--md-danger-bg)]"
+                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md px-1.5 py-0.5 transition hover:bg-[var(--md-danger-bg)] md:min-h-0 md:min-w-0"
               >
                 <TrashIcon className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
         ) : (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 overflow-x-auto">
             {(
               [
                 { id: "all", label: tr("list.filterAll") },
@@ -178,7 +184,7 @@ export function MessageListPane({
                   key={chip.id}
                   type="button"
                   onClick={() => onChangeQuickFilter(chip.id)}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
+                  className={`inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3 text-[11.5px] font-medium transition md:min-h-0 md:px-2.5 md:py-0.5 md:text-[11px] ${
                     active
                       ? "bg-[var(--md-primary)] text-[var(--md-primary-fg)]"
                       : "bg-[var(--md-surface-2)] text-[var(--md-text-2)] hover:text-[var(--md-text)]"
@@ -193,7 +199,7 @@ export function MessageListPane({
       </div>
 
       {/* Scrollable Message Rows */}
-      <div className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto">
+      <div className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto overflow-x-hidden">
         {loading && messages.length === 0 ? (
           <div className="p-6 text-center text-[12px] text-[var(--md-text-3)]">
             {tr("list.loading")}
@@ -214,7 +220,7 @@ export function MessageListPane({
               <button
                 type="button"
                 onClick={onOpenWizard}
-                className="inline-flex items-center gap-1 rounded-lg bg-[var(--md-primary)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)]"
+                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[var(--md-primary)] px-4 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-0 md:px-3.5"
               >
                 <PlusIcon className="h-3.5 w-3.5" />
                 <span>{tr("list.addFirstAccount")}</span>
@@ -250,10 +256,10 @@ export function MessageListPane({
                         e.stopPropagation();
                         onToggleCheck(msg.id);
                       }}
-                      className={`shrink-0 transition ${
+                      className={`-ml-2 inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center transition md:ml-0 md:min-h-0 md:min-w-0 ${
                         checked
                           ? "text-[var(--md-selected-bar)]"
-                          : "text-[var(--md-text-3)] opacity-0 group-hover:opacity-100"
+                          : "text-[var(--md-text-3)] opacity-75 md:opacity-0 md:group-hover:opacity-100"
                       }`}
                       aria-label={tr("list.selectMessage")}
                     >
@@ -314,7 +320,7 @@ export function MessageListPane({
                         e.stopPropagation();
                         onToggleStar(msg);
                       }}
-                      className="rounded-md p-0.5 transition hover:bg-[var(--md-hover)]"
+                      className="-mr-2 inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md p-0.5 transition hover:bg-[var(--md-hover)] md:mr-0 md:min-h-0 md:min-w-0"
                       aria-label={msg.isStarred ? tr("list.unstar") : tr("list.star")}
                     >
                       <StarIcon
@@ -323,7 +329,7 @@ export function MessageListPane({
                         className={`h-3.5 w-3.5 ${
                           msg.isStarred
                             ? ""
-                            : "text-[var(--md-text-3)] opacity-0 group-hover:opacity-100"
+                            : "text-[var(--md-text-3)] opacity-75 md:opacity-0 md:group-hover:opacity-100"
                         }`}
                       />
                     </button>

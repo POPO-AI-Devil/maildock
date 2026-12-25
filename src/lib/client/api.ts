@@ -2,11 +2,14 @@
 
 import type { AccountBadgeColorKey, MailProviderId, MailProviderPreset, SecurityMode } from "@/lib/presets";
 import type {
+  BillCategory,
   ContactRecord,
   MailRuleAction,
   MailRuleCondition,
   MailRuleRecord,
+  OAuthProviderId,
   ScheduledSendRecord,
+  SecurityCenterStatus,
 } from "@/lib/v2-types";
 
 export interface ClientAccount {
@@ -173,15 +176,134 @@ export async function apiRequest<T>(url: string, init: RequestInit = {}): Promis
   return data;
 }
 
-export async function loginApi(
-  username: string,
-  password: string
-): Promise<{ ok: boolean; user: { username: string } }> {
+export type LoginResponse =
+  | {
+      ok: true;
+      user: { username: string };
+      requiresTotp?: false;
+      usedRecoveryCode?: boolean;
+      remainingRecoveryCodes?: number;
+    }
+  | {
+      ok?: false;
+      requiresTotp: true;
+      challengeToken: string;
+    };
+
+export interface ClientSecurityCenterStatus extends SecurityCenterStatus {
+  totpEnabled: boolean;
+  recoveryCodesRemaining: number;
+  hasPasswordOverride: boolean;
+}
+
+export interface ClientOAuthProviderStatus {
+  provider: OAuthProviderId;
+  label: string;
+  configured: boolean;
+  hasClientId: boolean;
+  hasClientSecret: boolean;
+  callbackUrl: string;
+  envVars: {
+    clientId: string;
+    clientSecret: string;
+  };
+  scopes: string[];
+  guideSteps: string[];
+}
+
+export interface ClientConnectedOAuthAccount {
+  id: string;
+  email: string;
+  displayName: string;
+  provider: string;
+  oauthProvider: OAuthProviderId | null;
+  hasOauthTokens: boolean;
+  updatedAt: number;
+}
+
+export interface ClientOAuthStatusResponse {
+  providers: ClientOAuthProviderStatus[];
+  connectedAccounts: ClientConnectedOAuthAccount[];
+}
+
+export async function loginApi(username: string, password: string): Promise<LoginResponse> {
   return apiRequest("/api/auth/login", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ username, password }),
   });
+}
+
+export async function verifyLoginTotpApi(
+  challengeToken: string,
+  code: string
+): Promise<LoginResponse> {
+  return apiRequest("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ challengeToken, code }),
+  });
+}
+
+export async function changePasswordApi(
+  currentPassword: string,
+  newPassword: string
+): Promise<{ ok: boolean; revokedOtherSessions: number }> {
+  return apiRequest("/api/auth/password", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ currentPassword, newPassword }),
+  });
+}
+
+export async function setupTotpApi(): Promise<{
+  ok: boolean;
+  secret: string;
+  otpauthUri: string;
+  qrSvg: string;
+}> {
+  return apiRequest("/api/auth/totp/setup", {
+    method: "POST",
+  });
+}
+
+export async function verifyTotpSetupApi(code: string): Promise<{
+  ok: boolean;
+  totpEnabled: boolean;
+  recoveryCodes: string[];
+}> {
+  return apiRequest("/api/auth/totp/verify", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+}
+
+export async function disableTotpApi(
+  currentPassword: string,
+  code: string
+): Promise<{ ok: boolean; totpEnabled: boolean }> {
+  return apiRequest("/api/auth/totp/disable", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ currentPassword, code }),
+  });
+}
+
+export async function fetchSecurityCenterStatusApi(): Promise<ClientSecurityCenterStatus> {
+  return apiRequest("/api/auth/sessions");
+}
+
+export async function revokeSessionApi(
+  sessionId: string
+): Promise<{ ok: boolean; revokedCount: number }> {
+  return apiRequest(`/api/auth/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function fetchOAuthStatusApi(): Promise<ClientOAuthStatusResponse> {
+  return apiRequest("/api/oauth/status");
 }
 
 export async function logoutApi(): Promise<void> {
@@ -521,4 +643,50 @@ export async function exportBackupApi(): Promise<{ blob: Blob; filename: string 
   const filename = match?.[1] || `maildock-backup-${new Date().toISOString().slice(0, 10)}.json`;
   const blob = await res.blob();
   return { blob, filename };
+}
+
+export type ClientBillingCycle = "monthly" | "yearly" | "quarterly" | "weekly" | "one_time" | null;
+
+export interface ClientBillMetadata {
+  isBill: boolean;
+  category: BillCategory;
+  vendor: string | null;
+  merchant: string | null;
+  amount: number | null;
+  currency: string | null;
+  formattedAmount: string | null;
+  invoiceNumber: string | null;
+  dueDateMs: number | null;
+  billingDateMs: number | null;
+  billingDate: string | null;
+  orderId: string | null;
+  isSubscription: boolean;
+  billingCycle: ClientBillingCycle;
+  confidence: number;
+  extractedAt: number;
+}
+
+export interface ClientBillResponse {
+  messageId: string;
+  bill: ClientBillMetadata;
+  financeTrackerConfigured: boolean;
+  exports: {
+    json: Record<string, unknown>;
+    csv: string;
+  };
+}
+
+export async function fetchMessageBillApi(messageId: string): Promise<ClientBillResponse> {
+  return apiRequest(`/api/messages/${encodeURIComponent(messageId)}/bill`);
+}
+
+export async function pushBillToFinanceTrackerApi(payload: {
+  messageId: string;
+  confirm: true;
+}): Promise<{ ok: boolean; pushed: boolean; messageId: string }> {
+  return apiRequest("/api/integrations/finance-tracker/push", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
 }

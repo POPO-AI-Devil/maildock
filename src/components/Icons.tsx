@@ -399,6 +399,41 @@ export function InfoCircleIcon(props: IconProps) {
   );
 }
 
+export function ChevronLeftIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M12.25 4.75L7 10L12.25 15.25" />
+    </svg>
+  );
+}
+
+export function MenuIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M3.25 5.5H16.75M3.25 10H16.75M3.25 14.5H16.75" />
+    </svg>
+  );
+}
+
+export function ReceiptIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M4.5 3.25H15.5V16.75L13.25 15.25L11.5 16.75L10 15.25L8.5 16.75L6.75 15.25L4.5 16.75V3.25Z" />
+      <path d="M7.25 7.25H12.75M7.25 10.25H12.75M7.25 13H10.25" />
+    </svg>
+  );
+}
+
+export function UploadCloudIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M6.25 15.25H5.25C3.73 15.25 2.5 14.02 2.5 12.5C2.5 11.12 3.51 9.98 4.84 9.78C5.3 7.21 7.55 5.25 10.25 5.25C13.29 5.25 15.75 7.71 15.75 10.75V10.85C16.75 11.16 17.5 12.09 17.5 13.2C17.5 14.45 16.49 15.25 15.25 15.25H13.75" />
+      <path d="M10 17V10.25" />
+      <path d="M7.5 12.5L10 10L12.5 12.5" />
+    </svg>
+  );
+}
+
 export function LoaderIcon({ className = "h-4 w-4", ...props }: IconProps) {
   return (
     <svg

@@ -34,6 +34,7 @@ RUN mkdir -p /var/lib/maildock/data /var/lib/maildock/keys \
 
 COPY --from=builder /app/.next/standalone ./
 COPY --from=builder /app/.next/static ./.next/static
+COPY --from=builder /app/public ./public
 RUN chmod -R a+rX /app
 
 USER node
