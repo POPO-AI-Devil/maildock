@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { THEME_EARLY_INIT_SCRIPT } from "@/lib/themes";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -12,7 +13,16 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="zh-CN" suppressHydrationWarning>
+    <html
+      lang="zh-CN"
+      data-theme="paper-light"
+      data-scheme="light"
+      data-density="comfortable"
+      suppressHydrationWarning
+    >
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_EARLY_INIT_SCRIPT }} />
+      </head>
       <body>{children}</body>
     </html>
   );

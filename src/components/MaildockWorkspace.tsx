@@ -3,27 +3,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
-  Archive,
-  FileEdit,
-  Inbox,
-  Keyboard,
-  Lock,
-  LogOut,
-  Mail,
-  Moon,
-  PenSquare,
-  Plus,
-  RefreshCw,
-  Search,
-  Send,
-  Settings2,
-  Star,
-  Sun,
-  Trash2,
-  User,
-  X,
-} from "lucide-react";
-import {
   batchMessagesApi,
   deleteMessageApi,
   fetchAccounts,
@@ -40,28 +19,51 @@ import {
   type ClientMessageSummary,
   type FolderCounts,
 } from "@/lib/client/api";
+import { getTranslator, type I18nKey } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
 import { useMaildockTheme } from "@/lib/client/theme";
 import type { MailProviderPreset } from "@/lib/presets";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
+import {
+  ArchiveIcon,
+  CloseIcon,
+  ComposeIcon,
+  FileTextIcon,
+  InboxIcon,
+  KeyboardIcon,
+  LockIcon,
+  LogOutIcon,
+  MailIcon,
+  PlusIcon,
+  RefreshIcon,
+  SearchIcon,
+  SendIcon,
+  SettingsIcon,
+  StarIcon,
+  TrashIcon,
+  UserIcon,
+} from "./Icons";
 import { MessageListPane, type ListQuickFilter } from "./MessageListPane";
 import { MessageReaderPane } from "./MessageReaderPane";
+import { SettingsModal } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
+import { ThemePicker } from "./ThemePicker";
 
 type ViewFolder = "inbox" | "starred" | "sent" | "drafts" | "archive" | "trash";
 
 const FOLDER_ITEMS: Array<{
   id: ViewFolder;
-  label: string;
-  icon: typeof Inbox;
+  labelKey: I18nKey;
+  icon: typeof InboxIcon;
 }> = [
-  { id: "inbox", label: "统一收件箱", icon: Inbox },
-  { id: "starred", label: "已加星标", icon: Star },
-  { id: "sent", label: "已发送", icon: Send },
-  { id: "drafts", label: "本地草稿", icon: FileEdit },
-  { id: "archive", label: "归档", icon: Archive },
-  { id: "trash", label: "回收站", icon: Trash2 },
+  { id: "inbox", labelKey: "workspace.folder.inbox", icon: InboxIcon },
+  { id: "starred", labelKey: "workspace.folder.starred", icon: StarIcon },
+  { id: "sent", labelKey: "workspace.folder.sent", icon: SendIcon },
+  { id: "drafts", labelKey: "workspace.folder.drafts", icon: FileTextIcon },
+  { id: "archive", labelKey: "workspace.folder.archive", icon: ArchiveIcon },
+  { id: "trash", labelKey: "workspace.folder.trash", icon: TrashIcon },
 ];
 
 export function MaildockWorkspace({
@@ -71,9 +73,11 @@ export function MaildockWorkspace({
   initialAuthMode?: "local" | "online";
   initialUsername?: string | null;
 } = {}) {
-  // Theme state (Light Paper default + Graphite Dark toggle persisted in localStorage)
   const router = useRouter();
-  const { isDark, toggleTheme } = useMaildockTheme();
+  const { isDark } = useMaildockTheme();
+  const { locale, shortcutsEnabled } = useMaildockPreferences();
+  const tr = getTranslator(locale);
+
   const [loggingOut, setLoggingOut] = useState(false);
 
   // Navigation & filter state
@@ -117,6 +121,7 @@ export function MaildockWorkspace({
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeInitial, setComposeInitial] = useState<ComposeInitialData | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
@@ -152,9 +157,9 @@ export function MaildockWorkspace({
       setPresets(presetList);
       setAccounts(accList);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "加载账号配置失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.loadAccountsFail"), "err");
     }
-  }, [showToast]);
+  }, [showToast, tr]);
 
   const loadMessages = useCallback(async () => {
     try {
@@ -170,11 +175,11 @@ export function MaildockWorkspace({
       setFolderCounts(data.folderCounts);
       setCheckedIds(new Set());
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "加载邮件列表失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
     } finally {
       setListLoading(false);
     }
-  }, [activeAccountId, activeFolder, debouncedQuery, quickFilter, showToast]);
+  }, [activeAccountId, activeFolder, debouncedQuery, quickFilter, showToast, tr]);
 
   useEffect(() => {
     let active = true;
@@ -185,12 +190,13 @@ export function MaildockWorkspace({
         setAccounts(accList);
       })
       .catch((err) => {
-        if (active) showToast(err instanceof Error ? err.message : "加载账号配置失败", "err");
+        if (active)
+          showToast(err instanceof Error ? err.message : tr("workspace.loadAccountsFail"), "err");
       });
     return () => {
       active = false;
     };
-  }, [showToast]);
+  }, [showToast, tr]);
 
   useEffect(() => {
     let active = true;
@@ -209,7 +215,8 @@ export function MaildockWorkspace({
         setCheckedIds(new Set());
       })
       .catch((err) => {
-        if (active) showToast(err instanceof Error ? err.message : "加载邮件列表失败", "err");
+        if (active)
+          showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
       })
       .finally(() => {
         if (active) setListLoading(false);
@@ -217,7 +224,7 @@ export function MaildockWorkspace({
     return () => {
       active = false;
     };
-  }, [activeAccountId, activeFolder, debouncedQuery, quickFilter, showToast]);
+  }, [activeAccountId, activeFolder, debouncedQuery, quickFilter, showToast, tr]);
 
   const openMessage = useCallback(
     async (msg: ClientMessageSummary, allowRemote = false) => {
@@ -234,12 +241,12 @@ export function MaildockWorkspace({
           void loadAccountsAndPresets();
         }
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "读取邮件详情失败", "err");
+        showToast(err instanceof Error ? err.message : tr("workspace.loadDetailFail"), "err");
       } finally {
         setDetailLoading(false);
       }
     },
-    [loadAccountsAndPresets, showToast]
+    [loadAccountsAndPresets, showToast, tr]
   );
 
   const handleSyncAll = useCallback(async () => {
@@ -255,32 +262,40 @@ export function MaildockWorkspace({
       const failed = res.results.filter((r) => !r.ok);
       await Promise.all([loadAccountsAndPresets(), loadMessages()]);
       if (failed.length > 0) {
-        showToast(`部分账号同步失败：${failed[0]?.email} (${failed[0]?.error})`, "err");
+        showToast(
+          `${tr("workspace.syncPartialFail")}${failed[0]?.email} (${failed[0]?.error})`,
+          "err"
+        );
       } else {
-        showToast("所有账号已完成增量同步");
+        showToast(tr("workspace.syncAllDone"));
       }
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "同步失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.syncFail"), "err");
     } finally {
       setSyncing(false);
     }
-  }, [accounts.length, loadAccountsAndPresets, loadMessages, showToast, syncing]);
+  }, [accounts.length, loadAccountsAndPresets, loadMessages, showToast, syncing, tr]);
 
   const handleSyncSingleAccount = async (id: string) => {
     setSyncing(true);
     try {
       await syncAccountApi(id);
       await Promise.all([loadAccountsAndPresets(), loadMessages()]);
-      showToast("账号增量同步完成");
+      showToast(tr("workspace.syncAccountDone"));
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "同步失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.syncFail"), "err");
     } finally {
       setSyncing(false);
     }
   };
 
   const handleDetailAction = useCallback(
-    async (action: { isRead?: boolean; isStarred?: boolean; archive?: boolean; trash?: boolean }) => {
+    async (action: {
+      isRead?: boolean;
+      isStarred?: boolean;
+      archive?: boolean;
+      trash?: boolean;
+    }) => {
       if (!detail) return;
       try {
         if (action.trash) {
@@ -289,8 +304,8 @@ export function MaildockWorkspace({
           setSelectedId(null);
           showToast(
             detail.folderRole === "trash" || detail.folderRole === "drafts"
-              ? "邮件已彻底删除"
-              : "已移至回收站"
+              ? tr("workspace.toastDeletedPermanently")
+              : tr("workspace.toastMovedToTrash")
           );
           await Promise.all([loadMessages(), loadAccountsAndPresets()]);
           return;
@@ -304,7 +319,7 @@ export function MaildockWorkspace({
         if (action.archive) {
           setDetail(null);
           setSelectedId(null);
-          showToast("邮件已归档");
+          showToast(tr("workspace.toastArchived"));
           await Promise.all([loadMessages(), loadAccountsAndPresets()]);
           return;
         }
@@ -331,10 +346,10 @@ export function MaildockWorkspace({
         );
         void loadAccountsAndPresets();
       } catch (err) {
-        showToast(err instanceof Error ? err.message : "操作失败", "err");
+        showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
       }
     },
-    [detail, loadAccountsAndPresets, loadMessages, showToast]
+    [detail, loadAccountsAndPresets, loadMessages, showToast, tr]
   );
 
   const openComposeNew = useCallback(() => {
@@ -358,9 +373,13 @@ export function MaildockWorkspace({
           ].filter((addr) => addr && addr.toLowerCase() !== detail.accountEmail.toLowerCase())
         : [];
       const subj = detail.subject.startsWith("Re:") ? detail.subject : `Re: ${detail.subject}`;
-      const quoted = `\n\n---- 原始邮件 ----\n发件人: ${detail.fromAddress}\n时间: ${new Date(
-        detail.dateMs
-      ).toLocaleString("zh-CN")}\n\n${detail.textBody}`;
+      const formattedOrigDate = new Date(detail.dateMs).toLocaleString(
+        locale === "en" ? "en-US" : "zh-CN"
+      );
+      const quoted =
+        locale === "en"
+          ? `\n\n---- Original Message ----\nFrom: ${detail.fromAddress}\nDate: ${formattedOrigDate}\n\n${detail.textBody}`
+          : `\n\n---- 原始邮件 ----\n发件人: ${detail.fromAddress}\n时间: ${formattedOrigDate}\n\n${detail.textBody}`;
 
       setComposeInitial({
         mode: replyAll ? "replyAll" : "reply",
@@ -377,7 +396,7 @@ export function MaildockWorkspace({
       });
       setComposeOpen(true);
     },
-    [detail]
+    [detail, locale]
   );
 
   const handleContinueDraft = (draftDetail: ClientMessageDetail) => {
@@ -411,10 +430,15 @@ export function MaildockWorkspace({
           : detail.messageId ?? undefined,
       });
       setQuickReplyText("");
-      showToast(`已通过 ${detail.accountEmail} 发送回复`);
+      const suffix = tr("workspace.toastQuickReplySentSuffix");
+      showToast(
+        `${tr("workspace.toastQuickReplySentPrefix")} ${detail.accountEmail}${
+          suffix ? ` ${suffix}` : ""
+        }`
+      );
       void loadMessages();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "快捷回复发送失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.toastQuickReplyFail"), "err");
     } finally {
       setQuickReplySending(false);
     }
@@ -432,9 +456,11 @@ export function MaildockWorkspace({
         setSelectedId(null);
       }
       await Promise.all([loadMessages(), loadAccountsAndPresets()]);
-      showToast(`已批量处理 ${ids.length} 封邮件`);
+      showToast(
+        `${tr("workspace.toastBatchDonePrefix")} ${ids.length} ${tr("workspace.toastBatchDoneSuffix")}`
+      );
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "批量处理失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.toastBatchFail"), "err");
     }
   };
 
@@ -448,7 +474,7 @@ export function MaildockWorkspace({
       }
       void loadMessages();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : "星标操作失败", "err");
+      showToast(err instanceof Error ? err.message : tr("workspace.toastStarFail"), "err");
     }
   };
 
@@ -463,15 +489,21 @@ export function MaildockWorkspace({
         target?.isContentEditable;
 
       if (e.key === "Escape") {
-        if (shortcutsOpen) setShortcutsOpen(false);
+        if (settingsOpen) setSettingsOpen(false);
+        else if (shortcutsOpen) setShortcutsOpen(false);
         else if (composeOpen) setComposeOpen(false);
         else if (wizardOpen) setWizardOpen(false);
         else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         return;
       }
 
-      if (isTyping || wizardOpen || composeOpen) return;
+      if (!shortcutsEnabled || isTyping || wizardOpen || composeOpen || settingsOpen) return;
 
+      if (e.key === ",") {
+        e.preventDefault();
+        setSettingsOpen(true);
+        return;
+      }
       if (e.key === "/") {
         e.preventDefault();
         searchInputRef.current?.focus();
@@ -550,37 +582,41 @@ export function MaildockWorkspace({
     openComposeNew,
     openMessage,
     selectedId,
+    settingsOpen,
+    shortcutsEnabled,
     shortcutsOpen,
     wizardOpen,
   ]);
 
   const listTitle = useMemo(() => {
     if (debouncedQuery.trim()) {
-      return `跨账号搜索：“${debouncedQuery.trim()}”`;
+      return `${tr("workspace.searchResultPrefix")}${debouncedQuery.trim()}`;
     }
-    const folderLabel = FOLDER_ITEMS.find((f) => f.id === activeFolder)?.label ?? "收件箱";
+    const folderItem = FOLDER_ITEMS.find((f) => f.id === activeFolder);
+    const folderLabel = folderItem ? tr(folderItem.labelKey) : tr("workspace.folder.fallback");
     if (activeAccountId) {
       const acc = accounts.find((a) => a.id === activeAccountId);
-      return `${acc?.displayName || acc?.email || "账号"} · ${folderLabel}`;
+      return `${acc?.displayName || acc?.email || tr("workspace.accountFallback")} · ${folderLabel}`;
     }
     return folderLabel;
-  }, [accounts, activeAccountId, activeFolder, debouncedQuery]);
+  }, [accounts, activeAccountId, activeFolder, debouncedQuery, tr]);
 
   const syncSummaryLabel = useMemo(() => {
-    if (syncing) return "同步中...";
+    if (syncing) return tr("workspace.syncing");
     const errAcc = accounts.find((a) => a.syncStatus === "error");
-    if (errAcc) return "同步异常";
+    if (errAcc) return tr("workspace.syncError");
     const latest = accounts.reduce<number | null>(
       (max, a) => (a.lastSyncedAt && (!max || a.lastSyncedAt > max) ? a.lastSyncedAt : max),
       null
     );
-    if (!latest) return "点击同步";
-    return `已同步 ${new Date(latest).toLocaleTimeString("zh-CN", {
+    if (!latest) return tr("workspace.syncClick");
+    const timeStr = new Date(latest).toLocaleTimeString(locale === "en" ? "en-US" : "zh-CN", {
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-    })}`;
-  }, [accounts, syncing]);
+    });
+    return `${tr("workspace.syncedAt")} ${timeStr}`;
+  }, [accounts, locale, syncing, tr]);
 
   const getFolderCount = (id: ViewFolder): number => {
     switch (id) {
@@ -601,93 +637,97 @@ export function MaildockWorkspace({
 
   return (
     <div className="flex h-screen flex-col overflow-hidden bg-[var(--md-bg)] text-[var(--md-text)]">
-      {/* Top Bar */}
-      <header className="flex h-13 shrink-0 items-center justify-between gap-4 border-b border-[var(--md-border)] bg-[var(--md-bg)] px-4">
+      {/* Top Bar (Apple Liquid Glass) */}
+      <header className="md-glass-bar z-30 flex h-13 shrink-0 items-center justify-between gap-4 border-b border-[var(--md-border)] px-4">
         {/* Brand */}
-        <div className="flex items-center gap-2.5 shrink-0">
-          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--md-primary-bg)] text-[var(--md-primary-text)]">
-            <Mail className="h-4 w-4" />
+        <div className="flex shrink-0 items-center gap-2.5">
+          <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--md-primary)] text-[var(--md-primary-fg)]">
+            <MailIcon className="h-4 w-4" />
           </div>
-          <span className="text-[15px] font-semibold tracking-tight">Maildock</span>
-          <span className="hidden rounded-md border border-[var(--md-border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--md-text-muted)] sm:inline-block">
+          <span className="text-[15px] font-semibold tracking-apple">Maildock</span>
+          <span className="hidden rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)] sm:inline-block">
             {initialAuthMode === "online" ? "ONLINE" : "LOCAL"}
           </span>
         </div>
 
         {/* Global Cross-Account FTS5 Search */}
-        <div className="relative flex-1 max-w-xl">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--md-text-muted)]" />
+        <div className="relative max-w-xl flex-1">
+          <SearchIcon className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[var(--md-text-3)]" />
           <input
             ref={searchInputRef}
             type="text"
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
-            placeholder="跨账号全文搜索中文主题、发件人、正文或附件...（按 / 聚焦）"
-            className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-14 text-[12.5px] outline-none transition focus:border-[var(--md-selected-border)]"
+            placeholder={tr("workspace.searchPlaceholder")}
+            className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-14 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
           />
           {searchInput ? (
             <button
               type="button"
               onClick={() => setSearchInput("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--md-text-muted)] hover:text-[var(--md-text)]"
-              aria-label="清除搜索"
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+              aria-label={tr("workspace.clearSearch")}
             >
-              <X className="h-3.5 w-3.5" />
+              <CloseIcon className="h-3.5 w-3.5" />
             </button>
           ) : (
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-[var(--md-border)] px-1.5 py-0.2 text-[10px] font-mono text-[var(--md-text-muted)]">
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 -translate-y-1/2 rounded border border-[var(--md-border)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--md-text-3)]">
               /
             </kbd>
           )}
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex shrink-0 items-center gap-1.5">
           <button
             type="button"
             onClick={() => void handleSyncAll()}
-            className="inline-flex items-center gap-1.5 rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-1 text-[12px] text-[var(--md-text-secondary)] hover:bg-[var(--md-surface-subtle)]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-3 text-[12px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
           >
-            <RefreshCw className={`h-3 w-3 ${syncing ? "animate-spin text-[var(--md-selected-border)]" : ""}`} />
-            <span>{syncSummaryLabel}</span>
+            <RefreshIcon
+              className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-[var(--md-accent)]" : ""}`}
+            />
+            <span className="tabular-nums">{syncSummaryLabel}</span>
           </button>
+
+          <ThemePicker />
 
           <button
             type="button"
-            onClick={toggleTheme}
-            title={isDark ? "切换极简纸感浅色" : "切换护眼石墨深色"}
-            className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] p-1.5 text-[var(--md-text-secondary)] hover:bg-[var(--md-surface-subtle)]"
-            aria-label="切换主题"
+            onClick={() => setSettingsOpen(true)}
+            title={tr("workspace.settingsWithShortcut")}
+            aria-label={tr("workspace.settings")}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
           >
-            {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
+            <SettingsIcon className="h-4 w-4" />
           </button>
 
           <button
             type="button"
             onClick={() => setShortcutsOpen(true)}
-            title="键盘快捷键 (?)"
-            className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] p-1.5 text-[var(--md-text-secondary)] hover:bg-[var(--md-surface-subtle)]"
-            aria-label="快捷键帮助"
+            title={tr("workspace.shortcutsHelp")}
+            aria-label={tr("workspace.shortcutsHelp")}
+            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
           >
-            <Keyboard className="h-4 w-4" />
+            <KeyboardIcon className="h-4 w-4" />
           </button>
 
           <button
             type="button"
             onClick={openComposeNew}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary-bg)] px-3.5 py-1.5 text-[12.5px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)]"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3.5 text-[12.5px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)]"
           >
-            <PenSquare className="h-3.5 w-3.5" />
-            <span>写信 (C)</span>
+            <ComposeIcon className="h-3.5 w-3.5" />
+            <span>{tr("workspace.composeBtn")}</span>
           </button>
 
           {initialAuthMode === "online" && (
-            <div className="flex items-center gap-1.5 border-l border-[var(--md-border)] pl-2">
+            <div className="ml-0.5 flex items-center gap-1.5 border-l border-[var(--md-border)] pl-2">
               <span
-                className="hidden items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text-secondary)] md:inline-flex"
-                title={`当前登录用户：${initialUsername ?? "admin"}`}
+                className="hidden h-8 items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] text-[var(--md-text-2)] md:inline-flex"
+                title={`${tr("workspace.currentUserTitle")}${initialUsername ?? "admin"}`}
               >
-                <User className="h-3.5 w-3.5 text-[var(--md-text-muted)]" />
+                <UserIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
                 <span className="max-w-[110px] truncate font-medium">
                   {initialUsername ?? "admin"}
                 </span>
@@ -705,11 +745,11 @@ export function MaildockWorkspace({
                       router.refresh();
                     });
                 }}
-                title="退出登录"
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text-secondary)] hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-50"
+                title={tr("workspace.logout")}
+                className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] text-[var(--md-text-2)] transition hover:border-[var(--md-danger-border)] hover:text-[var(--md-danger-text)] disabled:opacity-50"
               >
-                <LogOut className="h-3.5 w-3.5" />
-                <span>{loggingOut ? "退出中" : "退出登录"}</span>
+                <LogOutIcon className="h-3.5 w-3.5" />
+                <span>{loggingOut ? tr("workspace.loggingOut") : tr("workspace.logout")}</span>
               </button>
             </div>
           )}
@@ -717,7 +757,7 @@ export function MaildockWorkspace({
       </header>
 
       {/* Main 3-Pane Workbench */}
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         {/* Left Navigation Sidebar (~204px) */}
         <aside className="flex w-[204px] shrink-0 flex-col justify-between border-r border-[var(--md-border)] bg-[var(--md-sidebar)] p-2.5">
           <div className="space-y-4 overflow-y-auto">
@@ -735,18 +775,34 @@ export function MaildockWorkspace({
                       setActiveFolder(item.id);
                       if (item.id === "inbox") setActiveAccountId(null);
                     }}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] transition ${
+                    style={{
+                      paddingTop: "var(--md-nav-py)",
+                      paddingBottom: "var(--md-nav-py)",
+                    }}
+                    className={`flex w-full items-center justify-between rounded-lg px-2.5 text-[12.5px] transition ${
                       active
-                        ? "bg-[var(--md-selected-bg)] font-semibold text-[var(--md-selected-border)]"
-                        : "text-[var(--md-text-secondary)] hover:bg-black/5 dark:hover:bg-white/5"
+                        ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                        : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                     }`}
                   >
                     <span className="flex items-center gap-2 truncate">
-                      <Icon className="h-3.5 w-3.5 shrink-0" />
-                      <span className="truncate">{item.label}</span>
+                      <Icon
+                        className={`h-3.5 w-3.5 shrink-0 ${
+                          active ? "text-[var(--md-selected-bar)]" : ""
+                        }`}
+                      />
+                      <span className="truncate">{tr(item.labelKey)}</span>
                     </span>
                     {count > 0 && (
-                      <span className="text-[11px] tabular-nums opacity-80">{count}</span>
+                      <span
+                        className={`tabular-nums text-[11px] ${
+                          active
+                            ? "font-semibold text-[var(--md-selected-bar)]"
+                            : "text-[var(--md-text-3)]"
+                        }`}
+                      >
+                        {count}
+                      </span>
                     )}
                   </button>
                 );
@@ -756,8 +812,8 @@ export function MaildockWorkspace({
             {/* Accounts Tree */}
             <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
               <div className="flex items-center justify-between px-2">
-                <span className="text-[11px] font-semibold text-[var(--md-text-muted)]">
-                  邮箱账号
+                <span className="text-[11px] font-semibold text-[var(--md-text-3)]">
+                  {tr("workspace.accountsTitle")}
                 </span>
                 <button
                   type="button"
@@ -765,10 +821,10 @@ export function MaildockWorkspace({
                     setEditingAccount(null);
                     setWizardOpen(true);
                   }}
-                  className="inline-flex items-center gap-0.5 rounded px-1.5 py-0.5 text-[11px] font-medium text-[var(--md-selected-border)] hover:bg-[var(--md-selected-bg)]"
+                  className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
                 >
-                  <Plus className="h-3 w-3" />
-                  <span>添加</span>
+                  <PlusIcon className="h-3 w-3" />
+                  <span>{tr("common.add")}</span>
                 </button>
               </div>
 
@@ -779,9 +835,9 @@ export function MaildockWorkspace({
                     setEditingAccount(null);
                     setWizardOpen(true);
                   }}
-                  className="w-full rounded-lg border border-dashed border-[var(--md-border)] p-3 text-left text-[11.5px] text-[var(--md-text-muted)] hover:border-[var(--md-selected-border)]"
+                  className="w-full rounded-xl border border-dashed border-[var(--md-border)] p-3 text-left text-[11.5px] text-[var(--md-text-3)] transition hover:border-[var(--md-accent)] hover:text-[var(--md-text-2)]"
                 >
-                  暂无绑定邮箱，点击添加 163 / Gmail / QQ 邮箱
+                  {tr("workspace.noAccountsCard")}
                 </button>
               ) : (
                 <div className="space-y-0.5">
@@ -792,8 +848,8 @@ export function MaildockWorkspace({
                         key={acc.id}
                         className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-[12px] transition ${
                           selected
-                            ? "bg-[var(--md-selected-bg)] font-semibold text-[var(--md-text)]"
-                            : "text-[var(--md-text-secondary)] hover:bg-black/5 dark:hover:bg-white/5"
+                            ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                            : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                         }`}
                       >
                         <button
@@ -806,19 +862,20 @@ export function MaildockWorkspace({
                           <span className="truncate">{acc.displayName || acc.email}</span>
                         </button>
 
-                        <div className="flex items-center gap-1 shrink-0">
+                        <div className="flex shrink-0 items-center gap-1">
                           {acc.unreadCount > 0 && (
-                            <span className="text-[11px] tabular-nums text-[var(--md-text-muted)]">
+                            <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
                               {acc.unreadCount}
                             </span>
                           )}
                           <button
                             type="button"
                             onClick={() => void handleSyncSingleAccount(acc.id)}
-                            title="同步此账号"
-                            className="hidden rounded p-0.5 text-[var(--md-text-muted)] hover:text-[var(--md-selected-border)] group-hover:inline-flex"
+                            title={tr("workspace.syncThisAccount")}
+                            aria-label={tr("workspace.syncThisAccount")}
+                            className="hidden rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-accent)] group-hover:inline-flex"
                           >
-                            <RefreshCw className="h-3 w-3" />
+                            <RefreshIcon className="h-3 w-3" />
                           </button>
                           <button
                             type="button"
@@ -826,10 +883,11 @@ export function MaildockWorkspace({
                               setEditingAccount(acc);
                               setWizardOpen(true);
                             }}
-                            title="账号设置"
-                            className="hidden rounded p-0.5 text-[var(--md-text-muted)] hover:text-[var(--md-text)] group-hover:inline-flex"
+                            title={tr("workspace.accountSettings")}
+                            aria-label={tr("workspace.accountSettings")}
+                            className="hidden rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-text)] group-hover:inline-flex"
                           >
-                            <Settings2 className="h-3 w-3" />
+                            <SettingsIcon className="h-3 w-3" />
                           </button>
                         </div>
                       </div>
@@ -840,14 +898,33 @@ export function MaildockWorkspace({
             </div>
           </div>
 
-          {/* Local encryption footer */}
-          <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[10.5px] text-[var(--md-text-muted)]">
-            <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-            <span className="leading-tight">
-              {initialAuthMode === "online"
-                ? "凭据 AES-256-GCM 加密 · 密钥隔离 · 会话鉴权保护"
-                : "凭据本地 AES-256-GCM 加密 · 密钥隔离 · 仅本机访问"}
-            </span>
+          {/* Sidebar Bottom: System Settings Entry + Security Footer */}
+          <div className="mt-2 space-y-2 border-t border-[var(--md-border-soft)] pt-2.5">
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            >
+              <span className="flex items-center gap-2">
+                <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+                <span>{tr("workspace.settings")}</span>
+              </span>
+              <kbd className="rounded border border-[var(--md-border)] px-1 py-0.2 font-mono text-[10px] text-[var(--md-text-3)]">
+                ,
+              </kbd>
+            </button>
+
+            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[10.5px] text-[var(--md-text-3)]">
+              <LockIcon
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: "var(--md-ok-icon)" }}
+              />
+              <span className="leading-tight">
+                {initialAuthMode === "online"
+                  ? tr("workspace.securityOnline")
+                  : tr("workspace.securityLocal")}
+              </span>
+            </div>
           </div>
         </aside>
 
@@ -911,11 +988,22 @@ export function MaildockWorkspace({
       {/* Toast Feedback */}
       {toast && (
         <div
-          className={`fixed bottom-5 right-5 z-50 rounded-lg border px-4 py-2.5 text-[12.5px] font-medium shadow-lg ${
+          style={
             toast.type === "err"
-              ? "border-rose-500/40 bg-rose-600 text-white"
-              : "border-[var(--md-border)] bg-[var(--md-primary-bg)] text-[var(--md-primary-text)]"
-          }`}
+              ? {
+                  borderColor: "var(--md-danger-border)",
+                  backgroundColor: "var(--md-danger-solid)",
+                  color: "#ffffff",
+                  boxShadow: "var(--md-shadow-popover)",
+                }
+              : {
+                  borderColor: "var(--md-border)",
+                  backgroundColor: "var(--md-primary)",
+                  color: "var(--md-primary-fg)",
+                  boxShadow: "var(--md-shadow-popover)",
+                }
+          }
+          className="fixed bottom-5 right-5 z-50 rounded-xl border px-4 py-2.5 text-[12.5px] font-medium"
         >
           {toast.text}
         </div>
@@ -941,13 +1029,25 @@ export function MaildockWorkspace({
         initialData={composeInitial}
         isDark={isDark}
         onSent={async () => {
-          showToast("邮件已发送");
+          showToast(tr("workspace.toastSent"));
           await loadMessages();
         }}
         onDraftSaved={loadMessages}
       />
 
       <ShortcutsModal open={shortcutsOpen} onClose={() => setShortcutsOpen(false)} />
+
+      <SettingsModal
+        open={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+        authMode={initialAuthMode}
+        username={initialUsername}
+        onOpenAccounts={() => {
+          setEditingAccount(null);
+          setWizardOpen(true);
+        }}
+        onOpenShortcuts={() => setShortcutsOpen(true)}
+      />
     </div>
   );
 }

@@ -1,0 +1,224 @@
+"use client";
+
+import { useEffect, useId, useRef, useState } from "react";
+import { getTranslator } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
+import {
+  DARK_THEMES,
+  LIGHT_THEMES,
+  useMaildockTheme,
+  type ThemeDefinition,
+  type ThemeId,
+} from "@/lib/client/theme";
+import { CheckIcon, ChevronDownIcon, MoonIcon, PaletteIcon, SunIcon } from "./Icons";
+
+export function ThemePicker({ compact = false }: { compact?: boolean }) {
+  const { themeId, theme, isDark, setTheme, toggleDayNight } = useMaildockTheme();
+  const { locale } = useMaildockPreferences();
+  const tr = getTranslator(locale);
+
+  const [open, setOpen] = useState(false);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const menuId = useId();
+
+  const allOrderedThemes = [...LIGHT_THEMES, ...DARK_THEMES];
+
+  useEffect(() => {
+    if (!open) return;
+
+    const onPointerDown = (e: PointerEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setOpen(false);
+        triggerRef.current?.focus();
+      }
+    };
+
+    document.addEventListener("pointerdown", onPointerDown);
+    document.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("pointerdown", onPointerDown);
+      document.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [open]);
+
+  const handleMenuKeyDown = (e: React.KeyboardEvent, idx: number) => {
+    const count = allOrderedThemes.length;
+    if (e.key === "ArrowDown") {
+      e.preventDefault();
+      itemRefs.current[(idx + 1) % count]?.focus();
+    } else if (e.key === "ArrowUp") {
+      e.preventDefault();
+      itemRefs.current[(idx - 1 + count) % count]?.focus();
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      itemRefs.current[0]?.focus();
+    } else if (e.key === "End") {
+      e.preventDefault();
+      itemRefs.current[count - 1]?.focus();
+    }
+  };
+
+  const handleSelectTheme = (id: ThemeId) => {
+    setTheme(id);
+    setOpen(false);
+    triggerRef.current?.focus();
+  };
+
+  const renderGroup = (label: string, items: ThemeDefinition[], baseOffset: number) => (
+    <div role="group" aria-label={label} className="space-y-1">
+      <div className="px-2 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--md-text-3)]">
+        {label}
+      </div>
+      <div className="space-y-0.5">
+        {items.map((item, localIdx) => {
+          const flatIdx = baseOffset + localIdx;
+          const active = item.id === themeId;
+          const primaryName = locale === "en" ? item.nameEn : item.nameZh;
+          const secondaryName = locale === "en" ? item.nameZh : item.nameEn;
+
+          return (
+            <button
+              key={item.id}
+              ref={(el) => {
+                itemRefs.current[flatIdx] = el;
+              }}
+              type="button"
+              role="menuitemradio"
+              aria-checked={active}
+              onClick={() => handleSelectTheme(item.id)}
+              onKeyDown={(e) => handleMenuKeyDown(e, flatIdx)}
+              className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition ${
+                active
+                  ? "bg-[var(--md-selected)] text-[var(--md-text)]"
+                  : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              }`}
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                {/* 4-swatch preview */}
+                <span
+                  className="grid h-6 w-7 shrink-0 grid-cols-2 grid-rows-2 overflow-hidden rounded-md border border-[var(--md-border)] shadow-xs"
+                  aria-hidden="true"
+                >
+                  {item.previewSwatches.map((color, sIdx) => (
+                    <span key={sIdx} style={{ backgroundColor: color }} />
+                  ))}
+                </span>
+
+                <div className="min-w-0">
+                  <div className="truncate text-[12.5px] font-medium leading-tight text-[var(--md-text)]">
+                    {primaryName}
+                  </div>
+                  <div className="truncate text-[11px] leading-tight text-[var(--md-text-3)]">
+                    {secondaryName}
+                  </div>
+                </div>
+              </div>
+
+              {active && (
+                <CheckIcon className="h-4 w-4 shrink-0 text-[var(--md-selected-bar)]" />
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+
+  const currentLabel = locale === "en" ? theme.nameEn : theme.nameZh;
+
+  return (
+    <div ref={containerRef} className="relative inline-flex items-center gap-1.5">
+      {/* Quick Day / Night switch button */}
+      <button
+        type="button"
+        onClick={toggleDayNight}
+        title={isDark ? tr("theme.quickToggleToLight") : tr("theme.quickToggleToDark")}
+        aria-label={tr("theme.quickDayNightAria")}
+        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+      >
+        {isDark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
+      </button>
+
+      {/* 8-Theme Palette Picker Trigger */}
+      <button
+        ref={triggerRef}
+        type="button"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={tr("theme.pickerAria")}
+        onClick={() => setOpen((prev) => !prev)}
+        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+      >
+        <PaletteIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+        <span className="hidden items-center gap-0.5 sm:inline-flex" aria-hidden="true">
+          <span
+            className="h-2.5 w-2.5 rounded-full border border-[var(--md-border)]"
+            style={{ backgroundColor: theme.tokens.bg }}
+          />
+          <span
+            className="h-2.5 w-2.5 rounded-full border border-[var(--md-border)]"
+            style={{ backgroundColor: theme.tokens.accent }}
+          />
+        </span>
+        {!compact && (
+          <span className="hidden max-w-[92px] truncate text-[var(--md-text)] lg:inline">
+            {currentLabel}
+          </span>
+        )}
+        <ChevronDownIcon
+          className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+            open ? "rotate-180" : ""
+          }`}
+        />
+      </button>
+
+      {/* Liquid Glass Theme Popover */}
+      {open && (
+        <div
+          id={menuId}
+          role="menu"
+          aria-label={tr("theme.menuTitle")}
+          style={{ boxShadow: "var(--md-shadow-popover)" }}
+          className="md-glass-panel absolute right-0 top-full z-50 mt-2 w-[312px] rounded-2xl border border-[var(--md-border)] p-3 sm:w-[340px]"
+        >
+          <div className="mb-2 flex items-center justify-between border-b border-[var(--md-border-soft)] pb-2">
+            <div className="flex items-center gap-1.5">
+              <PaletteIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+              <span className="text-[12.5px] font-semibold tracking-apple text-[var(--md-text)]">
+                {tr("theme.menuTitle")}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={toggleDayNight}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            >
+              {isDark ? <SunIcon className="h-3 w-3" /> : <MoonIcon className="h-3 w-3" />}
+              <span>
+                {isDark ? tr("theme.quickToggleToLight") : tr("theme.quickToggleToDark")}
+              </span>
+            </button>
+          </div>
+
+          <div className="max-h-[70vh] space-y-3 overflow-y-auto pr-0.5">
+            {renderGroup(tr("theme.lightGroup"), LIGHT_THEMES, 0)}
+            <div className="border-t border-[var(--md-border-soft)] pt-2">
+              {renderGroup(tr("theme.darkGroup"), DARK_THEMES, LIGHT_THEMES.length)}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
