@@ -112,6 +112,10 @@ export interface ClientStorageStats {
   attachmentsBytes: number;
   cachedAttachmentsBytes: number;
   cachedAttachmentsCount: number;
+  purgeableCacheBytes: number;
+  purgeableCacheCount: number;
+  localRetainedBytes: number;
+  localRetainedCount: number;
   inlineCachedBytes: number;
   nonInlineCachedBytes: number;
   lruThresholdBytes: number;
@@ -352,10 +356,16 @@ export async function fetchMessagesApi(params: {
 
 export async function fetchMessageDetailApi(
   id: string,
-  allowRemote = false
+  allowRemote = false,
+  theme?: string
 ): Promise<ClientMessageDetail> {
-  const qs = allowRemote ? "?allowRemote=1" : "";
-  const data = await apiRequest<{ message: ClientMessageDetail }>(`/api/messages/${id}${qs}`);
+  const qs = new URLSearchParams();
+  if (allowRemote) qs.set("allowRemote", "1");
+  if (theme) qs.set("theme", theme);
+  const query = qs.toString();
+  const data = await apiRequest<{ message: ClientMessageDetail }>(
+    `/api/messages/${encodeURIComponent(id)}${query ? `?${query}` : ""}`
+  );
   return data.message;
 }
 

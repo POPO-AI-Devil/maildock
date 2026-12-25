@@ -9,7 +9,7 @@ import {
 import { guardMutatingRequest, guardReadRequest } from "@/lib/security/http-guard";
 
 const updateSyncSettingSchema = z.object({
-  syncIntervalMinutes: z.coerce
+  syncIntervalMinutes: z
     .number()
     .int()
     .refine(isValidSyncIntervalMinutes, {

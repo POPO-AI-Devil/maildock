@@ -1,5 +1,12 @@
+import path from "node:path";
 import { simpleParser, type AddressObject, type Attachment, type ParsedMail } from "mailparser";
-import { validateAttachmentPolicy, sanitizeFilename } from "@/lib/security/attachments";
+import {
+  INLINE_RASTER_MIMES,
+  RASTER_MIME_EXTENSION_MAP,
+  normalizeAttachmentMime,
+  sanitizeFilename,
+  validateAttachmentPolicy,
+} from "@/lib/security/attachments";
 import type { IcsEventSummary } from "@/lib/v2-types";
 import { extractIcsFromRawMime, parseIcsCalendar } from "./ics-parser";
 import { computeDeterministicThreadId } from "./threading";
@@ -337,15 +344,28 @@ export async function parseRawEmail(rawSource: Buffer): Promise<ParsedEmailMessa
 
   for (const att of parsed.attachments || []) {
     const rfc2231HeaderName = extractRfc2231FilenameFromHeaders(att);
-    const candidateName = rfc2231HeaderName || att.filename || "attachment.bin";
-    const decodedFilename = decodeMimeFilenameText(candidateName);
-    const safeFilename = sanitizeFilename(decodedFilename || "attachment.bin");
-    const mimeType = (att.contentType || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+    const rawCandidateName = rfc2231HeaderName || att.filename || "";
+    const decodedFilename = rawCandidateName ? decodeMimeFilenameText(rawCandidateName) : "";
+    const mimeType = normalizeAttachmentMime(att.contentType);
     const contentBuf = Buffer.isBuffer(att.content) ? att.content : Buffer.from(att.content || "");
     const size = contentBuf.length;
     const contentId = resolveInlineContentId(att);
     const isInline =
       att.contentDisposition === "inline" || Boolean(att.related) || Boolean(contentId);
+
+    // M1: Synthesize safe raster extension for filename-less inline images before magic-byte check
+    let effectiveFilename = decodedFilename ? sanitizeFilename(decodedFilename) : "";
+    if (!effectiveFilename || (isInline && !path.posix.extname(effectiveFilename))) {
+      if (isInline && INLINE_RASTER_MIMES.has(mimeType)) {
+        const ext = RASTER_MIME_EXTENSION_MAP[mimeType]!;
+        const cidStem = contentId ? contentId.split("@")[0]?.replace(/[.]+/g, "_") : "";
+        const stem = effectiveFilename || (cidStem ? sanitizeFilename(cidStem) : "inline-image");
+        effectiveFilename = stem.toLowerCase().endsWith(ext) ? stem : `${stem}${ext}`;
+      } else if (!effectiveFilename) {
+        effectiveFilename = "attachment.bin";
+      }
+    }
+    const safeFilename = sanitizeFilename(effectiveFilename);
 
     if (
       !parsedIcs &&

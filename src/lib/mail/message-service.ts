@@ -1,27 +1,32 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import path from "node:path";
 import { and, desc, eq, gte, inArray, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { getDbContext } from "@/db";
 import { accounts, attachments, messages, type AccountRow, type MessageRow } from "@/db/schema";
 import { deleteMessageFts, searchMessageIdsFts, upsertMessageFts } from "@/db/search";
 import { getPresetById, type AccountBadgeColorKey } from "@/lib/presets";
-import { INLINE_RASTER_MIMES } from "@/lib/security/attachments";
+import {
+  INLINE_RASTER_MIMES,
+  isValidRasterImageMagicBytes,
+  normalizeAttachmentMime,
+} from "@/lib/security/attachments";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import {
-  buildInlineImageUrl,
   buildSandboxedEmailDocument,
   plainTextToHtml,
   sanitizeEmailHtml,
 } from "@/lib/security/email-sanitizer";
 import type { IcsEventSummary, ThreadParticipant, ThreadSummary } from "@/lib/v2-types";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
-import { touchAttachmentLastAccessed } from "./storage-service";
+import { resolveSafeAttachmentPath, touchAttachmentLastAccessed } from "./storage-service";
 import {
   computeDeterministicThreadId,
   normalizeThreadSubject,
   resolveThreadIdForInsert,
 } from "./threading";
+
+export const MAX_INLINE_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024); // 1.5 MiB per inline image
+export const MAX_TOTAL_INLINE_IMAGES_BYTES = 4 * 1024 * 1024; // 4 MiB total inline images per message
 
 export interface MessageSummaryDto {
   id: string;
@@ -117,6 +122,54 @@ export interface ThreadDetailResult {
   messages: MessageDetailDto[];
 }
 
+interface LightweightMessageSummaryRow {
+  id: string;
+  accountId: string;
+  folderRole: string;
+  remoteFolder: string;
+  threadId: string | null;
+  customFolder: string | null;
+  hasIcs: boolean;
+  messageId: string | null;
+  inReplyTo: string | null;
+  referencesHeader: string | null;
+  subject: string;
+  fromName: string;
+  fromAddress: string;
+  toJson: string;
+  snippet: string;
+  isRead: boolean;
+  isStarred: boolean;
+  isArchived: boolean;
+  hasAttachments: boolean;
+  dateMs: number;
+  createdAt: number;
+}
+
+const SUMMARY_SELECT_FIELDS = {
+  id: messages.id,
+  accountId: messages.accountId,
+  folderRole: messages.folderRole,
+  remoteFolder: messages.remoteFolder,
+  threadId: messages.threadId,
+  customFolder: messages.customFolder,
+  hasIcs: sql<boolean>`CASE WHEN ${messages.icsJson} IS NOT NULL THEN 1 ELSE 0 END`,
+  messageId: messages.messageId,
+  inReplyTo: messages.inReplyTo,
+  referencesHeader: messages.referencesHeader,
+  subject: messages.subject,
+  fromName: messages.fromName,
+  fromAddress: messages.fromAddress,
+  toJson: messages.toJson,
+  snippet: messages.snippet,
+  isRead: messages.isRead,
+  isStarred: messages.isStarred,
+  isArchived: messages.isArchived,
+  hasAttachments: messages.hasAttachments,
+  dateMs: messages.dateMs,
+  createdAt: messages.createdAt,
+};
+
 function safeParseAddresses(rawJson: string): EmailAddressEntry[] {
   try {
     const parsed = JSON.parse(rawJson);
@@ -189,8 +242,65 @@ function buildSqlFilterConditions(params: ListMessagesParams): SQL[] {
   return conditions;
 }
 
+function buildRawSqlWhere(params: ListMessagesParams): {
+  whereSql: string;
+  bindParams: Record<string, string | number>;
+} {
+  const isStarredView = params.folder === "starred" || Boolean(params.starredOnly);
+  const effectiveFolder = params.folder === "starred" ? undefined : params.folder;
+  const clauses: string[] = ["1=1"];
+  const bindParams: Record<string, string | number> = {};
+
+  if (params.accountId) {
+    clauses.push("m.account_id = @accountId");
+    bindParams.accountId = params.accountId;
+  }
+  if (effectiveFolder && effectiveFolder !== "all") {
+    clauses.push("m.folder_role = @folderRole");
+    bindParams.folderRole = effectiveFolder;
+  } else if (!effectiveFolder) {
+    if (isStarredView) {
+      clauses.push("m.folder_role NOT IN ('trash', 'junk')");
+    } else {
+      clauses.push("m.folder_role = 'inbox'");
+    }
+  } else if (effectiveFolder === "all") {
+    clauses.push("m.folder_role NOT IN ('trash', 'junk')");
+  }
+  if (params.unreadOnly) {
+    clauses.push("m.is_read = 0");
+  }
+  if (isStarredView) {
+    clauses.push("m.is_starred = 1");
+  }
+  if (params.hasAttachments) {
+    clauses.push("m.has_attachments = 1");
+  }
+  if (params.from && params.from.trim()) {
+    const escaped = params.from.trim().toLowerCase().replace(/[\\%_]/g, "\\$&");
+    clauses.push(
+      "(LOWER(m.from_address) LIKE @fromLike ESCAPE '\\' OR LOWER(m.from_name) LIKE @fromLike ESCAPE '\\')"
+    );
+    bindParams.fromLike = `%${escaped}%`;
+  }
+  if (typeof params.dateFrom === "number" && Number.isFinite(params.dateFrom)) {
+    clauses.push("m.date_ms >= @dateFrom");
+    bindParams.dateFrom = params.dateFrom;
+  }
+  if (typeof params.dateTo === "number" && Number.isFinite(params.dateTo)) {
+    clauses.push("m.date_ms <= @dateTo");
+    bindParams.dateTo = params.dateTo;
+  }
+  if (params.customFolder && params.customFolder.trim()) {
+    clauses.push("m.custom_folder = @customFolder");
+    bindParams.customFolder = params.customFolder.trim();
+  }
+
+  return { whereSql: clauses.join(" AND "), bindParams };
+}
+
 function toSummaryDto(
-  row: MessageRow,
+  row: LightweightMessageSummaryRow | MessageRow,
   account: AccountRow | undefined,
   extra?: {
     effectiveThreadId?: string;
@@ -202,6 +312,8 @@ function toSummaryDto(
 ): MessageSummaryDto {
   const defaultColor = getPresetById(account?.provider ?? "custom").defaultColorKey;
   const badgeColor = (account?.badgeColor || defaultColor) as AccountBadgeColorKey;
+  const hasIcs = "hasIcs" in row ? Boolean(row.hasIcs) : Boolean(row.icsJson);
+
   return {
     id: row.id,
     accountId: row.accountId,
@@ -213,7 +325,7 @@ function toSummaryDto(
     remoteFolder: row.remoteFolder,
     threadId: extra?.effectiveThreadId ?? row.threadId ?? computeDeterministicThreadId(row),
     customFolder: row.customFolder ?? null,
-    hasIcs: Boolean(row.icsJson),
+    hasIcs,
     ...(extra?.threadCount !== undefined ? { threadCount: extra.threadCount } : {}),
     ...(extra?.threadUnreadCount !== undefined
       ? { threadUnreadCount: extra.threadUnreadCount }
@@ -223,15 +335,18 @@ function toSummaryDto(
     fromAddress: row.fromAddress,
     to: safeParseAddresses(row.toJson),
     snippet: row.snippet,
-    isRead: row.isRead,
-    isStarred: extra?.isStarred ?? row.isStarred,
-    isArchived: row.isArchived,
-    hasAttachments: extra?.hasAttachments ?? row.hasAttachments,
+    isRead: Boolean(row.isRead),
+    isStarred: extra?.isStarred ?? Boolean(row.isStarred),
+    isArchived: Boolean(row.isArchived),
+    hasAttachments: extra?.hasAttachments ?? Boolean(row.hasAttachments),
     dateMs: row.dateMs,
   };
 }
 
-function buildThreadSummary(threadId: string, threadRows: MessageRow[]): ThreadSummary {
+function buildThreadSummary(
+  threadId: string,
+  threadRows: Array<LightweightMessageSummaryRow | MessageRow>
+): ThreadSummary {
   const chronological = threadRows
     .slice()
     .sort((a, b) => a.dateMs - b.dateMs || a.createdAt - b.createdAt);
@@ -255,8 +370,8 @@ function buildThreadSummary(threadId: string, threadRows: MessageRow[]): ThreadS
     subject: normalizedSubj || latest.subject,
     messageCount: chronological.length,
     unreadCount: chronological.filter((r) => !r.isRead).length,
-    hasAttachments: chronological.some((r) => r.hasAttachments),
-    isStarred: chronological.some((r) => r.isStarred),
+    hasAttachments: chronological.some((r) => Boolean(r.hasAttachments)),
+    isStarred: chronological.some((r) => Boolean(r.isStarred)),
     latestDateMs: latest.dateMs,
     earliestDateMs: earliest.dateMs,
     participants,
@@ -294,16 +409,13 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
   };
 
   const unreadInboxCount = folderCounts.inboxUnread;
-
   const accountRows = ctx.db.select().from(accounts).all();
   const accountMap = new Map(accountRows.map((a) => [a.id, a]));
 
   const isStarredView = params.folder === "starred" || Boolean(params.starredOnly);
   const effectiveFolder = params.folder === "starred" ? undefined : params.folder;
 
-  let matchedRows: MessageRow[] = [];
-  let flatTotal = 0;
-
+  // FTS5 search path (both flat and thread mode fetch bounded hit IDs and lightweight columns only)
   if (params.query && params.query.trim()) {
     const ftsLimit = groupBy === "thread" ? 500 : limit;
     const ftsOffset = groupBy === "thread" ? 0 : offset;
@@ -334,92 +446,222 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
     }
 
     const ids = ftsResult.hits.map((h) => h.id);
-    const fetched = ctx.db.select().from(messages).where(inArray(messages.id, ids)).all();
+    const fetched = ctx.db
+      .select(SUMMARY_SELECT_FIELDS)
+      .from(messages)
+      .where(inArray(messages.id, ids))
+      .all() as LightweightMessageSummaryRow[];
     const byId = new Map(fetched.map((m) => [m.id, m]));
-    matchedRows = ids
+    const orderedRows = ids
       .map((id) => byId.get(id))
-      .filter((m): m is NonNullable<typeof m> => Boolean(m));
-    flatTotal = ftsResult.total;
-  } else {
-    const conditions = buildSqlFilterConditions(params);
-    const whereExpr = conditions.length > 0 ? and(...conditions) : ne(messages.id, "");
+      .filter((m): m is LightweightMessageSummaryRow => Boolean(m));
 
     if (groupBy === "message") {
-      const countRow = ctx.db
-        .select({ cnt: sql<number>`COUNT(*)` })
-        .from(messages)
-        .where(whereExpr)
-        .get();
-
-      matchedRows = ctx.db
-        .select()
-        .from(messages)
-        .where(whereExpr)
-        .orderBy(desc(messages.dateMs), desc(messages.createdAt))
-        .limit(limit)
-        .offset(offset)
-        .all();
-      flatTotal = Number(countRow?.cnt ?? 0);
-    } else {
-      matchedRows = ctx.db
-        .select()
-        .from(messages)
-        .where(whereExpr)
-        .orderBy(desc(messages.dateMs), desc(messages.createdAt))
-        .all();
-      flatTotal = matchedRows.length;
+      return {
+        total: ftsResult.total,
+        unreadInboxCount,
+        folderCounts,
+        groupBy: "message",
+        messages: orderedRows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
+      };
     }
-  }
 
-  if (groupBy === "message") {
+    const buckets = new Map<string, LightweightMessageSummaryRow[]>();
+    for (const row of orderedRows) {
+      const tid = row.threadId || computeDeterministicThreadId(row);
+      const list = buckets.get(tid);
+      if (list) list.push(row);
+      else buckets.set(tid, [row]);
+    }
+
+    const groupedThreads = Array.from(buckets.entries())
+      .map(([tid, bucket]) => {
+        const sortedDesc = bucket
+          .slice()
+          .sort((a, b) => b.dateMs - a.dateMs || b.createdAt - a.createdAt);
+        return { summary: buildThreadSummary(tid, bucket), latestRow: sortedDesc[0]! };
+      })
+      .sort((a, b) => b.summary.latestDateMs - a.summary.latestDateMs);
+
+    const paged = groupedThreads.slice(offset, offset + limit);
     return {
-      total: flatTotal,
+      total: groupedThreads.length,
       unreadInboxCount,
       folderCounts,
-      groupBy: "message",
-      messages: matchedRows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
+      groupBy: "thread",
+      threads: paged.map((p) => p.summary),
+      messages: paged.map((p) =>
+        toSummaryDto(p.latestRow, accountMap.get(p.latestRow.accountId), {
+          effectiveThreadId: p.summary.threadId,
+          threadCount: p.summary.messageCount,
+          threadUnreadCount: p.summary.unreadCount,
+          hasAttachments: p.summary.hasAttachments,
+          isStarred: p.summary.isStarred,
+        })
+      ),
     };
   }
 
-  // Group matched rows by canonical threadId (smooth fallback for legacy rows with thread_id IS NULL)
-  const threadBuckets = new Map<string, MessageRow[]>();
-  for (const row of matchedRows) {
-    const tId = computeDeterministicThreadId(row);
-    const bucket = threadBuckets.get(tId);
-    if (bucket) {
-      bucket.push(row);
-    } else {
-      threadBuckets.set(tId, [row]);
-    }
+  // Non-FTS flat mode: SQL pagination with lightweight columns only
+  if (groupBy === "message") {
+    const conditions = buildSqlFilterConditions(params);
+    const whereExpr = conditions.length > 0 ? and(...conditions) : ne(messages.id, "");
+
+    const countRow = ctx.db
+      .select({ cnt: sql<number>`COUNT(*)` })
+      .from(messages)
+      .where(whereExpr)
+      .get();
+
+    const rows = ctx.db
+      .select(SUMMARY_SELECT_FIELDS)
+      .from(messages)
+      .where(whereExpr)
+      .orderBy(desc(messages.dateMs), desc(messages.createdAt))
+      .limit(limit)
+      .offset(offset)
+      .all() as LightweightMessageSummaryRow[];
+
+    return {
+      total: Number(countRow?.cnt ?? 0),
+      unreadInboxCount,
+      folderCounts,
+      groupBy: "message",
+      messages: rows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
+    };
   }
 
-  const allThreads: Array<{ summary: ThreadSummary; latestRow: MessageRow }> = [];
-  for (const [tId, bucket] of threadBuckets.entries()) {
-    const sortedDesc = bucket
-      .slice()
-      .sort((a, b) => b.dateMs - a.dateMs || b.createdAt - a.createdAt);
-    const summary = buildThreadSummary(tId, bucket);
-    allThreads.push({ summary, latestRow: sortedDesc[0]! });
+  // Non-FTS thread mode (H2): SQL-level GROUP BY COALESCE(NULLIF(thread_id, ''), id) + LIMIT/OFFSET
+  const { whereSql, bindParams } = buildRawSqlWhere(params);
+
+  const countRow = ctx.sqlite
+    .prepare(
+      `SELECT COUNT(*) AS cnt FROM (
+         SELECT 1 FROM messages m
+         WHERE ${whereSql}
+         GROUP BY COALESCE(NULLIF(m.thread_id, ''), m.id)
+       )`
+    )
+    .get(bindParams) as { cnt: number } | undefined;
+
+  const totalThreads = Number(countRow?.cnt ?? 0);
+  if (totalThreads === 0) {
+    return {
+      total: 0,
+      unreadInboxCount,
+      folderCounts,
+      groupBy: "thread",
+      messages: [],
+      threads: [],
+    };
   }
 
-  allThreads.sort((a, b) => b.summary.latestDateMs - a.summary.latestDateMs);
-  const paged = allThreads.slice(offset, offset + limit);
+  const pagedGroups = ctx.sqlite
+    .prepare(
+      `WITH filtered AS (
+         SELECT
+           m.id,
+           COALESCE(NULLIF(m.thread_id, ''), m.id) AS tid,
+           m.is_read,
+           m.has_attachments,
+           m.is_starred,
+           m.date_ms,
+           m.created_at,
+           ROW_NUMBER() OVER (
+             PARTITION BY COALESCE(NULLIF(m.thread_id, ''), m.id)
+             ORDER BY m.date_ms DESC, m.created_at DESC, m.id DESC
+           ) AS rn_desc
+         FROM messages m
+         WHERE ${whereSql}
+       ),
+       grouped AS (
+         SELECT
+           tid,
+           COUNT(*) AS messageCount,
+           SUM(CASE WHEN is_read = 0 THEN 1 ELSE 0 END) AS unreadCount,
+           MAX(has_attachments) AS hasAttachments,
+           MAX(is_starred) AS isStarred,
+           MAX(date_ms) AS latestDateMs,
+           MIN(date_ms) AS earliestDateMs,
+           MAX(CASE WHEN rn_desc = 1 THEN id END) AS latestId
+         FROM filtered
+         GROUP BY tid
+       )
+       SELECT tid, messageCount, unreadCount, hasAttachments, isStarred, latestDateMs, earliestDateMs, latestId
+       FROM grouped
+       ORDER BY latestDateMs DESC, latestId DESC
+       LIMIT @limit OFFSET @offset`
+    )
+    .all({ ...bindParams, limit, offset }) as Array<{
+    tid: string;
+    messageCount: number;
+    unreadCount: number;
+    hasAttachments: number;
+    isStarred: number;
+    latestDateMs: number;
+    earliestDateMs: number;
+    latestId: string;
+  }>;
+
+  if (pagedGroups.length === 0) {
+    return {
+      total: totalThreads,
+      unreadInboxCount,
+      folderCounts,
+      groupBy: "thread",
+      messages: [],
+      threads: [],
+    };
+  }
+
+  // Fetch ONLY lightweight summary columns for rows belonging to the current page's threads
+  const pageTids = pagedGroups.map((g) => g.tid);
+  const tidExpr = sql`COALESCE(NULLIF(${messages.threadId}, ''), ${messages.id})`;
+  const conditions = buildSqlFilterConditions(params);
+  const pageRows = ctx.db
+    .select(SUMMARY_SELECT_FIELDS)
+    .from(messages)
+    .where(and(...conditions, inArray(tidExpr, pageTids)))
+    .all() as LightweightMessageSummaryRow[];
+
+  const rowsByTid = new Map<string, LightweightMessageSummaryRow[]>();
+  const rowById = new Map<string, LightweightMessageSummaryRow>();
+  for (const r of pageRows) {
+    rowById.set(r.id, r);
+    const key = r.threadId && r.threadId.trim() ? r.threadId : r.id;
+    const arr = rowsByTid.get(key);
+    if (arr) arr.push(r);
+    else rowsByTid.set(key, [r]);
+  }
+
+  const summaries: ThreadSummary[] = [];
+  const messageDtos: MessageSummaryDto[] = [];
+
+  for (const grp of pagedGroups) {
+    const latestRow = rowById.get(grp.latestId);
+    if (!latestRow) continue;
+    const bucket = rowsByTid.get(grp.tid) ?? [latestRow];
+    const effectiveThreadId = latestRow.threadId || computeDeterministicThreadId(latestRow);
+    const summary = buildThreadSummary(effectiveThreadId, bucket);
+    summaries.push(summary);
+    messageDtos.push(
+      toSummaryDto(latestRow, accountMap.get(latestRow.accountId), {
+        effectiveThreadId,
+        threadCount: Number(grp.messageCount),
+        threadUnreadCount: Number(grp.unreadCount),
+        hasAttachments: Boolean(grp.hasAttachments),
+        isStarred: Boolean(grp.isStarred),
+      })
+    );
+  }
 
   return {
-    total: allThreads.length,
+    total: totalThreads,
     unreadInboxCount,
     folderCounts,
     groupBy: "thread",
-    threads: paged.map((p) => p.summary),
-    messages: paged.map((p) =>
-      toSummaryDto(p.latestRow, accountMap.get(p.latestRow.accountId), {
-        effectiveThreadId: p.summary.threadId,
-        threadCount: p.summary.messageCount,
-        threadUnreadCount: p.summary.unreadCount,
-        hasAttachments: p.summary.hasAttachments,
-        isStarred: p.summary.isStarred,
-      })
-    ),
+    threads: summaries,
+    messages: messageDtos,
   };
 }
 
@@ -430,6 +672,8 @@ function buildMessageDetailFromRow(
   options: { allowRemoteImages?: boolean; theme?: unknown }
 ): MessageDetailDto {
   const inlineCidMap = new Map<string, string>();
+  const { attachmentsDir } = getStoragePaths();
+  let totalInlineBytes = 0;
   let icsAttachmentId: string | null = null;
 
   for (const att of attRows) {
@@ -438,9 +682,29 @@ function buildMessageDetailFromRow(
       !att.isBlocked &&
       att.contentId &&
       att.storageKey &&
-      INLINE_RASTER_MIMES.has(att.mimeType.toLowerCase())
+      att.size > 0 &&
+      att.size <= MAX_INLINE_IMAGE_BYTES
     ) {
-      inlineCidMap.set(att.contentId, buildInlineImageUrl(row.id, att.contentId));
+      const normalizedMime = normalizeAttachmentMime(att.mimeType);
+      if (INLINE_RASTER_MIMES.has(normalizedMime)) {
+        const resolved = resolveSafeAttachmentPath(attachmentsDir, att.storageKey);
+        if (resolved.ok) {
+          try {
+            const bytes = fs.readFileSync(/*turbopackIgnore: true*/ resolved.filePath);
+            if (
+              bytes.length > 0 &&
+              bytes.length <= MAX_INLINE_IMAGE_BYTES &&
+              totalInlineBytes + bytes.length <= MAX_TOTAL_INLINE_IMAGES_BYTES &&
+              isValidRasterImageMagicBytes(normalizedMime, bytes)
+            ) {
+              totalInlineBytes += bytes.length;
+              inlineCidMap.set(att.contentId, `data:${normalizedMime};base64,${bytes.toString("base64")}`);
+            }
+          } catch {
+            // Unreadable inline cache falls back safely to placeholder
+          }
+        }
+      }
     }
 
     if (
@@ -460,7 +724,6 @@ function buildMessageDetailFromRow(
   const sanitized = sanitizeEmailHtml(rawHtml, {
     allowRemoteImages,
     inlineCidMap,
-    messageId: row.id,
   });
   const sandboxedHtml = buildSandboxedEmailDocument(sanitized.html, {
     allowRemoteImages,
@@ -526,13 +789,26 @@ export function getThreadDetail(
     .where(eq(messages.threadId, cleanThreadId))
     .all();
 
-  // Compatibility fallback for legacy rows created before thread_id backfill
-  const legacyRows = ctx.db
-    .select()
+  // H2: Compatibility fallback for legacy rows with thread_id IS NULL queries ONLY lightweight metadata columns
+  const legacyMetaRows = ctx.db
+    .select({
+      id: messages.id,
+      threadId: messages.threadId,
+      messageId: messages.messageId,
+      inReplyTo: messages.inReplyTo,
+      referencesHeader: messages.referencesHeader,
+      subject: messages.subject,
+    })
     .from(messages)
     .where(sql`${messages.threadId} IS NULL`)
     .all()
     .filter((r) => computeDeterministicThreadId(r) === cleanThreadId);
+
+  const matchedLegacyIds = legacyMetaRows.map((r) => r.id);
+  const legacyRows =
+    matchedLegacyIds.length > 0
+      ? ctx.db.select().from(messages).where(inArray(messages.id, matchedLegacyIds)).all()
+      : [];
 
   const combinedById = new Map<string, MessageRow>();
   for (const r of directRows) combinedById.set(r.id, r);
@@ -582,27 +858,16 @@ export function getThreadDetail(
   };
 }
 
-function resolveValidatedAttachmentPath(storageKey: string): string {
+function resolveValidatedAttachmentPathOrThrow(storageKey: string): string {
   const { attachmentsDir } = getStoragePaths();
-  const resolvedDir = path.resolve(attachmentsDir);
-  const baseKey = path.basename(storageKey);
-  if (
-    !baseKey ||
-    baseKey !== storageKey ||
-    storageKey.includes("..") ||
-    storageKey.includes("/") ||
-    storageKey.includes("\\")
-  ) {
-    throw new AttachmentAccessError(403, "非法的附件存储路径。");
+  const resolved = resolveSafeAttachmentPath(attachmentsDir, storageKey);
+  if (!resolved.ok) {
+    if (resolved.reason === "missing") {
+      throw new AttachmentAccessError(404, "附件实体文件缺失或已被清理。");
+    }
+    throw new AttachmentAccessError(403, "非法的附件存储路径或检测到不安全符号链接。");
   }
-  const resolvedFile = path.resolve(resolvedDir, baseKey);
-  if (!resolvedFile.startsWith(`${resolvedDir}${path.sep}`)) {
-    throw new AttachmentAccessError(403, "非法的附件存储路径。");
-  }
-  if (!fs.existsSync(resolvedFile)) {
-    throw new AttachmentAccessError(404, "附件实体文件缺失或已被清理。");
-  }
-  return resolvedFile;
+  return resolved.filePath;
 }
 
 export function getDownloadableAttachment(
@@ -628,7 +893,7 @@ export function getDownloadableAttachment(
     throw new AttachmentAccessError(403, row.blockReason || "该附件已被安全策略拦截，禁止下载。");
   }
 
-  const resolvedFile = resolveValidatedAttachmentPath(row.storageKey);
+  const resolvedFile = resolveValidatedAttachmentPathOrThrow(row.storageKey);
   touchAttachmentLastAccessed(row.id);
 
   return {
@@ -679,7 +944,7 @@ export function getInlineAttachment(
     throw new AttachmentAccessError(403, matched.blockReason || "该内联资源已被安全策略拦截。");
   }
 
-  const normalizedMime = matched.mimeType.split(";")[0]!.trim().toLowerCase();
+  const normalizedMime = normalizeAttachmentMime(matched.mimeType);
   if (!INLINE_RASTER_MIMES.has(normalizedMime)) {
     throw new AttachmentAccessError(403, "内联资源仅允许安全栅格图片类型。");
   }
@@ -687,7 +952,7 @@ export function getInlineAttachment(
     throw new AttachmentAccessError(404, "内联图片缓存不存在或已被清理。");
   }
 
-  const resolvedFile = resolveValidatedAttachmentPath(matched.storageKey);
+  const resolvedFile = resolveValidatedAttachmentPathOrThrow(matched.storageKey);
   touchAttachmentLastAccessed(matched.id);
 
   return {
@@ -844,10 +1109,10 @@ export function permanentlyDeleteMessage(
   const { attachmentsDir } = getStoragePaths();
   for (const att of attRows) {
     if (!att.storageKey) continue;
-    const p = path.join(attachmentsDir, path.basename(att.storageKey));
-    if (fs.existsSync(p)) {
+    const resolved = resolveSafeAttachmentPath(attachmentsDir, att.storageKey);
+    if (resolved.ok) {
       try {
-        fs.unlinkSync(p);
+        fs.unlinkSync(/*turbopackIgnore: true*/ resolved.filePath);
       } catch {
         // Ignore cleanup failure
       }

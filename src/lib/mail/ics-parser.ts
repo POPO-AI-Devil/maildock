@@ -417,12 +417,48 @@ export function extractIcsFromRawMime(rawSource: Buffer): string | null {
   return null;
 }
 
+const ALLOWED_ICS_METHODS = new Set([
+  "PUBLISH",
+  "REQUEST",
+  "REPLY",
+  "ADD",
+  "CANCEL",
+  "REFRESH",
+  "COUNTER",
+  "DECLINECOUNTER",
+]);
+
+const ALLOWED_ICS_STATUSES = new Set(["TENTATIVE", "CONFIRMED", "CANCELLED"]);
+
+const ALLOWED_ICS_PARTSTATS = new Set([
+  "NEEDS-ACTION",
+  "ACCEPTED",
+  "DECLINED",
+  "TENTATIVE",
+  "DELEGATED",
+]);
+
+function stripIcsControlChars(val: string): string {
+  return val.replace(/[\r\n\0]/g, "").trim();
+}
+
 function escapeIcsValue(val: string): string {
   return val
+    .replace(/\0/g, "")
     .replace(/\\/g, "\\\\")
-    .replace(/\r?\n/g, "\\n")
+    .replace(/\r\n/g, "\\n")
+    .replace(/\r/g, "")
+    .replace(/\n/g, "\\n")
     .replace(/,/g, "\\,")
     .replace(/;/g, "\\;");
+}
+
+function sanitizeIcsParamCn(rawCn: string): string {
+  return rawCn.replace(/[\r\n\0"]/g, "").trim();
+}
+
+function sanitizeIcsEmail(rawEmail: string): string {
+  return rawEmail.replace(/[\r\n\0\s<>:;]/g, "").trim();
 }
 
 function formatUtcStamp(ms: number): string {
@@ -442,25 +478,31 @@ function formatAllDayDate(ms: number): string {
 
 export function serializeIcsEvent(event: IcsEventSummary): string {
   const now = Date.now();
+  const rawMethod = stripIcsControlChars(event.method || "").toUpperCase();
+  const safeMethod = ALLOWED_ICS_METHODS.has(rawMethod) ? rawMethod : "PUBLISH";
+  const rawStatus = stripIcsControlChars(event.status || "").toUpperCase();
+  const safeStatus = ALLOWED_ICS_STATUSES.has(rawStatus) ? rawStatus : null;
+  const safeUid = stripIcsControlChars(event.uid || `maildock-${now}@local`) || `maildock-${now}@local`;
+
   const lines: string[] = [
     "BEGIN:VCALENDAR",
     "VERSION:2.0",
     "PRODID:-//Maildock//Calendar Export//EN",
-    `METHOD:${event.method || "PUBLISH"}`,
+    `METHOD:${safeMethod}`,
     "BEGIN:VEVENT",
-    `UID:${escapeIcsValue(event.uid || `maildock-${now}@local`)}`,
+    `UID:${escapeIcsValue(safeUid)}`,
     `DTSTAMP:${formatUtcStamp(now)}`,
-    `SUMMARY:${escapeIcsValue(event.summary)}`,
+    `SUMMARY:${escapeIcsValue(stripIcsControlChars(event.summary || "(日历邀请)") || "(日历邀请)")}`,
   ];
 
-  if (event.startAtMs !== null) {
+  if (event.startAtMs !== null && Number.isFinite(event.startAtMs)) {
     lines.push(
       event.allDay
         ? `DTSTART;VALUE=DATE:${formatAllDayDate(event.startAtMs)}`
         : `DTSTART:${formatUtcStamp(event.startAtMs)}`
     );
   }
-  if (event.endAtMs !== null) {
+  if (event.endAtMs !== null && Number.isFinite(event.endAtMs)) {
     lines.push(
       event.allDay
         ? `DTEND;VALUE=DATE:${formatAllDayDate(event.endAtMs)}`
@@ -468,22 +510,32 @@ export function serializeIcsEvent(event: IcsEventSummary): string {
     );
   }
   if (event.location) {
-    lines.push(`LOCATION:${escapeIcsValue(event.location)}`);
+    const loc = escapeIcsValue(event.location);
+    if (loc) lines.push(`LOCATION:${loc}`);
   }
   if (event.description) {
-    lines.push(`DESCRIPTION:${escapeIcsValue(event.description)}`);
+    const desc = escapeIcsValue(event.description);
+    if (desc) lines.push(`DESCRIPTION:${desc}`);
   }
   if (event.organizerEmail) {
-    const cn = event.organizerName ? `;CN=${escapeIcsValue(event.organizerName)}` : "";
-    lines.push(`ORGANIZER${cn}:mailto:${event.organizerEmail}`);
+    const safeOrgEmail = sanitizeIcsEmail(event.organizerEmail);
+    if (safeOrgEmail) {
+      const safeCn = event.organizerName ? sanitizeIcsParamCn(event.organizerName) : "";
+      const cn = safeCn ? `;CN="${safeCn}"` : "";
+      lines.push(`ORGANIZER${cn}:mailto:${safeOrgEmail}`);
+    }
   }
   for (const att of event.attendees) {
-    const cn = att.name ? `;CN=${escapeIcsValue(att.name)}` : "";
-    const ps = att.status ? `;PARTSTAT=${att.status}` : "";
-    lines.push(`ATTENDEE${cn}${ps}:mailto:${att.email}`);
+    const safeAttEmail = sanitizeIcsEmail(att.email);
+    if (!safeAttEmail) continue;
+    const safeCn = att.name ? sanitizeIcsParamCn(att.name) : "";
+    const cn = safeCn ? `;CN="${safeCn}"` : "";
+    const rawPs = stripIcsControlChars(att.status || "").toUpperCase();
+    const ps = ALLOWED_ICS_PARTSTATS.has(rawPs) ? `;PARTSTAT=${rawPs}` : "";
+    lines.push(`ATTENDEE${cn}${ps}:mailto:${safeAttEmail}`);
   }
-  if (event.status) {
-    lines.push(`STATUS:${event.status}`);
+  if (safeStatus) {
+    lines.push(`STATUS:${safeStatus}`);
   }
 
   lines.push("END:VEVENT", "END:VCALENDAR");

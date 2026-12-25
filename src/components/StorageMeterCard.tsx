@@ -65,9 +65,9 @@ export function StorageMeterCard({
       title={tr("storage.cardTitle")}
     >
       <div className="flex items-center justify-between gap-1.5 text-[11px]">
-        <span className="flex items-center gap-1.5 font-medium text-[var(--md-text-2)]">
+        <span className="flex min-w-0 items-center gap-1.5 font-medium text-[var(--md-text-2)]">
           <HardDriveIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
-          <span>{tr("storage.cardTitle")}</span>
+          <span className="truncate">{tr("storage.cardTitle")}</span>
         </span>
         <span
           style={{
@@ -78,7 +78,7 @@ export function StorageMeterCard({
                   ? "var(--md-warn-text)"
                   : "var(--md-text-3)",
           }}
-          className="tabular-nums text-[10px] font-semibold"
+          className="shrink-0 whitespace-nowrap tabular-nums text-[10px] font-semibold"
         >
           {stats ? `${ratioPct}% · ${alertLabel}` : "..."}
         </span>

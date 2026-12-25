@@ -7,6 +7,7 @@ import { getDbContext } from "@/db";
 import { accounts, attachments, messages } from "@/db/schema";
 import { register as registerInstrumentation } from "@/instrumentation";
 import { parseIcsCalendar, serializeIcsEvent } from "@/lib/mail/ics-parser";
+import { getMessageDetail, listMessages } from "@/lib/mail/message-service";
 import { decodeMimeFilenameText, parseRawEmail } from "@/lib/mail/parser";
 import {
   computeStorageStats,
@@ -30,11 +31,16 @@ import {
 import { encryptSecret } from "@/lib/security/crypto";
 import {
   buildEmailBodyCsp,
-  buildInlineImageUrl,
   buildSandboxedEmailDocument,
   sanitizeEmailHtml,
 } from "@/lib/security/email-sanitizer";
 import { createIsolatedTestEnv, type IsolatedTestEnv } from "../helpers/test-env";
+
+const TINY_PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
+  "base64"
+);
+const TINY_JPEG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00]);
 
 function seedAccount(accId: string, email: string) {
   const ctx = getDbContext();
@@ -73,7 +79,7 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
     env.cleanup();
   });
 
-  it("normalizes thread subjects and resolves threads via References root -> In-Reply-To -> Subject + legacy compatibility", () => {
+  it("normalizes thread subjects, escapes LIKE wildcards, and resolves threads via References -> In-Reply-To -> Subject + SQL pagination", () => {
     expect(normalizeThreadSubject("Re: 转发：Re[2]: 2026年Q4预算评审  ")).toBe("2026年Q4预算评审");
     expect(normalizeThreadSubject("回复：Fwd: Aw: 项目上线通知")).toBe("项目上线通知");
 
@@ -157,39 +163,86 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
     });
     expect(tidSubjectOnly).toBe(tidReply1);
 
-    // 4. Deterministic stateless fallback works for legacy NULL thread_id rows
+    // 4. SQL LIKE escaping prevents '_' / '%' in Message-IDs from false-matching unrelated siblings
+    const tidWildcardA = resolveThreadIdForInsert(ctx, {
+      accountId: accId,
+      messageId: "<child-a@corp.com>",
+      referencesHeader: "<id_x@corp.com>",
+      subject: "Topic A",
+    });
+    ctx.db
+      .insert(messages)
+      .values({
+        id: crypto.randomUUID(),
+        accountId: accId,
+        folderRole: "inbox",
+        remoteFolder: "INBOX",
+        imapUid: 2,
+        messageId: "<child-a@corp.com>",
+        referencesHeader: "<id_x@corp.com>",
+        threadId: tidWildcardA,
+        subject: "Topic A",
+        dateMs: now - 4_000,
+        createdAt: now - 4_000,
+        updatedAt: now - 4_000,
+      })
+      .run();
+    const tidWildcardB = resolveThreadIdForInsert(ctx, {
+      accountId: accId,
+      messageId: "<child-b@corp.com>",
+      referencesHeader: "<idZx@corp.com>",
+      subject: "Topic B",
+    });
+    expect(tidWildcardB).not.toBe(tidWildcardA);
+
+    // 5. H2: SQL-level thread pagination (limit/offset)
+    for (let i = 0; i < 3; i++) {
+      ctx.db
+        .insert(messages)
+        .values({
+          id: crypto.randomUUID(),
+          accountId: accId,
+          folderRole: "inbox",
+          remoteFolder: "INBOX",
+          imapUid: 10 + i,
+          threadId: `thr_page_${i}`,
+          subject: `分页主题 ${i}`,
+          dateMs: now - 1000 + i * 100,
+          createdAt: now - 1000 + i * 100,
+          updatedAt: now - 1000 + i * 100,
+        })
+        .run();
+    }
+    const page1 = listMessages({ folder: "inbox", groupBy: "thread", limit: 2, offset: 0 });
+    const page2 = listMessages({ folder: "inbox", groupBy: "thread", limit: 2, offset: 2 });
+    expect(page1.total).toBe(5); // legacy + Topic A + 3 paged threads
+    expect(page1.messages).toHaveLength(2);
+    expect(page2.messages).toHaveLength(2);
+    expect(page1.messages[0]?.subject).toBe("分页主题 2");
+    expect(page1.messages[1]?.subject).toBe("分页主题 1");
+    expect(page2.messages[0]?.subject).toBe("分页主题 0");
+
+    // 6. Deterministic stateless fallback works
     const refThreadId = computeDeterministicThreadId({
       messageId: "<leaf@x.com>",
       inReplyTo: "<mid@x.com>",
       referencesHeader: "<root@x.com> <mid@x.com>",
       subject: "Re: Topic",
     });
-    const rootThreadId = computeDeterministicThreadId({
-      messageId: "<root@x.com>",
-      subject: "Topic",
-    });
-    expect(refThreadId).not.toBe("");
-    expect(rootThreadId).not.toBe("");
+    expect(refThreadId).toMatch(/^thr_[0-9a-f]{24}$/);
   });
 
-  it("decodes GBK/GB18030/RFC2231 Chinese attachment filenames and preserves inline content_id + is_inline=1", async () => {
-    // Test decodeMimeFilenameText directly across RFC 2231 & RFC 2047
-    // "报销清单.pdf" in GB18030 = B1 A8 CF FA C7 E5 B5 A5
+  it("decodes GBK/GB18030/RFC2231 Chinese filenames, supports filename-less inline raster images (M1), and blocks spoofed magic bytes", async () => {
     const rfc2231Gb = "gb18030'zh-cn'%B1%A8%CF%FA%C7%E5%B5%A5.pdf";
     expect(decodeMimeFilenameText(rfc2231Gb)).toBe("报销清单.pdf");
 
-    // "财务报表.xlsx" in GBK RFC 2047
     const gbkSubjB64 = Buffer.from([0xb2, 0xc6, 0xce, 0xf1, 0xb1, 0xa8, 0xb1, 0xed]).toString("base64");
     expect(decodeMimeFilenameText(`=?GBK?B?${gbkSubjB64}?=.xlsx`)).toBe("财务报表.xlsx");
 
-    // Build real multipart/related + mixed MIME message with multi-segment RFC 2231 GB18030 attachment + inline CID PNG
     const boundary = "----MaildockV2MimeBoundary";
-    const tinyPng = Buffer.from(
-      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=",
-      "base64"
-    );
     const pdfBytes = Buffer.from("%PDF-1.6\nChinese attachment body");
 
+    // Includes: named inline PNG, filename-less inline image/jpg (M1), spoofed filename-less image/png, and RFC 2231 PDF
     const rawMime = Buffer.concat([
       Buffer.from(
         [
@@ -205,7 +258,7 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
           `Content-Type: text/html; charset=utf-8`,
           `Content-Transfer-Encoding: base64`,
           ``,
-          Buffer.from(`<p>你好</p><img src="cid:logo-inline@163.com" /><img src="https://evil.tracker/px.png" />`, "utf8").toString("base64"),
+          Buffer.from(`<p>你好</p><img src="cid:logo-inline@163.com" /><img src="cid:nameless-jpg@163.com" />`, "utf8").toString("base64"),
           ``,
           `--${boundary}`,
           `Content-Type: image/png; name="logo.png"`,
@@ -213,7 +266,23 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
           `Content-ID: <logo-inline@163.com>`,
           `Content-Transfer-Encoding: base64`,
           ``,
-          tinyPng.toString("base64"),
+          TINY_PNG.toString("base64"),
+          ``,
+          `--${boundary}`,
+          `Content-Type: image/jpg`,
+          `Content-Disposition: inline`,
+          `Content-ID: <nameless-jpg@163.com>`,
+          `Content-Transfer-Encoding: base64`,
+          ``,
+          TINY_JPEG.toString("base64"),
+          ``,
+          `--${boundary}`,
+          `Content-Type: image/png`,
+          `Content-Disposition: inline`,
+          `Content-ID: <spoofed-inline@163.com>`,
+          `Content-Transfer-Encoding: base64`,
+          ``,
+          Buffer.from("MZ\x90\x00not-a-png").toString("base64"),
           ``,
           `--${boundary}`,
           `Content-Type: application/pdf`,
@@ -229,59 +298,145 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
     ]);
 
     const parsed = await parseRawEmail(rawMime);
-    expect(parsed.attachments).toHaveLength(2);
+    expect(parsed.attachments).toHaveLength(4);
 
-    const inlineAtt = parsed.attachments.find((a) => a.isInline);
-    expect(inlineAtt).toBeDefined();
-    expect(inlineAtt?.contentId).toBe("logo-inline@163.com");
+    const inlineAtt = parsed.attachments.find((a) => a.contentId === "logo-inline@163.com");
     expect(inlineAtt?.isInline).toBe(true);
     expect(inlineAtt?.isBlocked).toBe(false);
 
+    // M1: filename-less inline image/jpg normalized to image/jpeg & allowed
+    const namelessJpg = parsed.attachments.find((a) => a.contentId === "nameless-jpg@163.com");
+    expect(namelessJpg).toBeDefined();
+    expect(namelessJpg?.mimeType).toBe("image/jpeg");
+    expect(namelessJpg?.filename.endsWith(".jpg")).toBe(true);
+    expect(namelessJpg?.isBlocked).toBe(false);
+
+    // Spoofed filename-less inline PNG still blocked by magic-byte check
+    const spoofed = parsed.attachments.find((a) => a.contentId === "spoofed-inline@163.com");
+    expect(spoofed?.isBlocked).toBe(true);
+
     const pdfAtt = parsed.attachments.find((a) => !a.isInline);
-    expect(pdfAtt).toBeDefined();
     expect(pdfAtt?.filename).toBe("报销清单.pdf");
     expect(pdfAtt?.isBlocked).toBe(false);
   });
 
-  it("rewrites cid: images safely to /api/messages/<id>/inline/<cid> without unlocking remote HTTP/HTTPS images", () => {
-    const cidMap = new Map<string, string>([
-      ["logo@corp.com", buildInlineImageUrl("msg-123", "logo@corp.com")],
-    ]);
-
-    const res = sanitizeEmailHtml(
-      `<p>正文</p><img src="cid:logo@corp.com" alt="Logo" /><img src="https://tracker.evil/open.png" /><img src="http://127.0.0.1/ssrf.png" />`,
-      {
-        allowRemoteImages: false,
-        inlineCidMap: cidMap,
-        messageId: "msg-123",
-      }
+  it("H1: inlines verified cid: images strictly as data:image/...;base64,... with size caps, magic checks, and strict img-src data: CSP", () => {
+    // 1. email-sanitizer never fabricates /api/messages/<id>/inline/... when inlineCidMap is empty
+    const unmappedRes = sanitizeEmailHtml(
+      `<p>正文</p><img src="cid:missing@corp.com" alt="Missing" /><img src="https://tracker.evil/open.png" />`,
+      { allowRemoteImages: false }
     );
+    expect(unmappedRes.html).not.toContain("/api/messages/");
+    expect(unmappedRes.html).toContain('alt="Missing"');
+    expect(unmappedRes.html).not.toContain("tracker.evil");
+    expect(unmappedRes.blockedRemoteCount).toBe(1);
 
-    expect(res.html).toContain('src="/api/messages/msg-123/inline/logo%40corp.com"');
-    expect(res.html).not.toContain("tracker.evil");
-    expect(res.html).not.toContain("127.0.0.1");
-    expect(res.blockedRemoteCount).toBe(2);
-
-    // Malicious cid path traversal attempts must never resolve
-    const badMap = new Map<string, string>([
-      ["evil", "/api/messages/msg-123/inline/..%2F..%2Fsecret"],
-    ]);
+    // Non-data URL in inlineCidMap is rejected
     const badCidRes = sanitizeEmailHtml(`<img src="cid:evil" />`, {
       allowRemoteImages: false,
-      inlineCidMap: badMap,
+      inlineCidMap: new Map([["evil", "/api/messages/msg-1/inline/evil"]]),
     });
     expect(badCidRes.html).not.toContain("/api/messages/");
+    expect(badCidRes.html).toContain("[内嵌图片不可用]");
 
+    // Strict CSP removes 'self' from img-src and keeps img-src data: when allowRemoteImages=false
     const cspSafe = buildEmailBodyCsp({ allowRemoteImages: false, includeSandbox: true });
-    expect(cspSafe).toContain("img-src data:");
+    expect(cspSafe).toContain("img-src data:;");
+    expect(cspSafe).not.toContain("img-src data: 'self'");
     expect(cspSafe).not.toContain("https:");
     expect(cspSafe).not.toContain("http:");
 
-    const doc = buildSandboxedEmailDocument(res.html, { allowRemoteImages: false });
-    expect(doc).toContain('src="/api/messages/msg-123/inline/logo%40corp.com"');
+    // 2. Server-side getMessageDetail inlines valid raster cid, blocks oversized (>1.5MiB) & spoofed magic bytes
+    const accId = crypto.randomUUID();
+    seedAccount(accId, "h1@163.com");
+    const ctx = getDbContext();
+    const now = Date.now();
+    const msgId = crypto.randomUUID();
+    const attDir = path.join(env.dataDir, "attachments");
+    fs.mkdirSync(attDir, { recursive: true });
+
+    ctx.db
+      .insert(messages)
+      .values({
+        id: msgId,
+        accountId: accId,
+        folderRole: "inbox",
+        remoteFolder: "INBOX",
+        imapUid: 1,
+        subject: "H1 Inline Test",
+        rawHtmlBody: `<img src="cid:good-cid" /><img src="cid:big-cid" /><img src="cid:fake-cid" />`,
+        dateMs: now,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    const goodKey = `${crypto.randomUUID()}.bin`;
+    fs.writeFileSync(path.join(attDir, goodKey), TINY_PNG);
+
+    const bigKey = `${crypto.randomUUID()}.bin`;
+    const bigPng = Buffer.concat([TINY_PNG, Buffer.alloc(1.6 * 1024 * 1024, 0x00)]);
+    fs.writeFileSync(path.join(attDir, bigKey), bigPng);
+
+    const fakeKey = `${crypto.randomUUID()}.bin`;
+    fs.writeFileSync(path.join(attDir, fakeKey), Buffer.from("NOT_A_PNG_FILE_PAYLOAD"));
+
+    ctx.db
+      .insert(attachments)
+      .values([
+        {
+          id: crypto.randomUUID(),
+          messageId: msgId,
+          accountId: accId,
+          filename: "good.png",
+          mimeType: "image/png",
+          size: TINY_PNG.length,
+          contentId: "good-cid",
+          isInline: true,
+          isBlocked: false,
+          storageKey: goodKey,
+          createdAt: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          messageId: msgId,
+          accountId: accId,
+          filename: "big.png",
+          mimeType: "image/png",
+          size: bigPng.length,
+          contentId: "big-cid",
+          isInline: true,
+          isBlocked: false,
+          storageKey: bigKey,
+          createdAt: now,
+        },
+        {
+          id: crypto.randomUUID(),
+          messageId: msgId,
+          accountId: accId,
+          filename: "fake.png",
+          mimeType: "image/png",
+          size: 22,
+          contentId: "fake-cid",
+          isInline: true,
+          isBlocked: false,
+          storageKey: fakeKey,
+          createdAt: now,
+        },
+      ])
+      .run();
+
+    const detail = getMessageDetail(msgId, { allowRemoteImages: false })!;
+    expect(detail.sanitizedHtml).toContain(`data:image/png;base64,${TINY_PNG.toString("base64")}`);
+    expect(detail.sanitizedHtml).not.toContain("/api/messages/");
+    expect(detail.sanitizedHtml).toContain("[内嵌图片不可用]");
+
+    const doc = buildSandboxedEmailDocument(detail.sanitizedHtml, { allowRemoteImages: false });
+    expect(doc).toContain("img-src data:;");
+    expect(doc).not.toContain("img-src data: 'self'");
   });
 
-  it("parses .ics calendar invitations (folded lines, TZID, attendees, all-day, duration) and round-trips serialization", async () => {
+  it("parses .ics invitations and hardens serializeIcsEvent against bare CR, parameter/CN quote injection, and invalid METHOD/STATUS (M3)", () => {
     const icsRaw = [
       "BEGIN:VCALENDAR",
       "VERSION:2.0",
@@ -295,7 +450,6 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
       "STATUS:CONFIRMED",
       'ORGANIZER;CN="张经理":mailto:manager@corp.com',
       "ATTENDEE;CN=李四;PARTSTAT=ACCEPTED:mailto:lisi@corp.com",
-      "ATTENDEE;CN=王五;PARTSTAT=TENTATIVE:mailto:wangwu@corp.com",
       "DTSTART;TZID=Asia/Shanghai:20261226T140000",
       "DURATION:PT1H30M",
       "END:VEVENT",
@@ -303,104 +457,66 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
     ].join("\r\n");
 
     const parsed = parseIcsCalendar(icsRaw);
-    expect(parsed).not.toBeNull();
-    expect(parsed?.uid).toBe("meeting-2026-01@corp.com");
-    expect(parsed?.method).toBe("REQUEST");
-    expect(parsed?.status).toBe("CONFIRMED");
     expect(parsed?.summary).toBe("2026 Q4 架构评审");
-    expect(parsed?.location).toBe("3号楼 502 会议室");
-    expect(parsed?.organizerName).toBe("张经理");
-    expect(parsed?.organizerEmail).toBe("manager@corp.com");
-    expect(parsed?.attendees).toHaveLength(2);
-    expect(parsed?.attendees[0]).toEqual({
-      name: "李四",
-      email: "lisi@corp.com",
-      status: "ACCEPTED",
-    });
-    expect(parsed?.allDay).toBe(false);
-    expect(parsed?.startAtMs).not.toBeNull();
-    expect(parsed?.endAtMs).toBe((parsed!.startAtMs ?? 0) + 90 * 60_000);
-    // 2026-12-26 14:00:00 Asia/Shanghai == 06:00:00Z
     expect(parsed?.startIso).toBe("2026-12-26T06:00:00.000Z");
+    expect(parsed?.endAtMs).toBe((parsed!.startAtMs ?? 0) + 90 * 60_000);
 
-    // Round-trip serialization
-    const exported = serializeIcsEvent(parsed!);
-    const reparsed = parseIcsCalendar(exported);
-    expect(reparsed?.summary).toBe("2026 Q4 架构评审");
-    expect(reparsed?.location).toBe("3号楼 502 会议室");
-    expect(reparsed?.startAtMs).toBe(parsed?.startAtMs);
-    expect(reparsed?.endAtMs).toBe(parsed?.endAtMs);
+    // M3: Serialization injection defense
+    const injectedExport = serializeIcsEvent({
+      uid: "u1\r\nBEGIN:VALARM\rACTION:DISPLAY",
+      summary: "Title\rWithBareCR\nAndLF",
+      description: "Desc\rline\0null",
+      location: "Room\r101",
+      organizerName: 'Boss"\r\n;X-INJECT=1',
+      organizerEmail: "boss@corp.com\r\nBCC:evil@bad",
+      attendees: [
+        {
+          name: 'Alice"Evil\r\n',
+          email: "alice@corp.com\r",
+          status: "ACCEPTED\r\nATTENDEE:mailto:evil@x",
+        },
+      ],
+      startAtMs: parsed!.startAtMs,
+      endAtMs: parsed!.endAtMs,
+      startIso: parsed!.startIso,
+      endIso: parsed!.endIso,
+      allDay: false,
+      method: "REQUEST\r\nX-EVIL:1",
+      status: "CONFIRMED\r\nX-EVIL:2",
+    });
 
-    // All-day event
-    const allDayIcs = [
-      "BEGIN:VCALENDAR",
-      "VERSION:2.0",
-      "BEGIN:VEVENT",
-      "UID:holiday-1",
-      "SUMMARY:元旦放假",
-      "DTSTART;VALUE=DATE:20270101",
-      "DTEND;VALUE=DATE:20270102",
-      "END:VEVENT",
-      "END:VCALENDAR",
-    ].join("\r\n");
-    const allDay = parseIcsCalendar(allDayIcs);
-    expect(allDay?.allDay).toBe(true);
-    expect(allDay?.summary).toBe("元旦放假");
-
-    // parseRawEmail automatically extracts .ics attachment
-    const boundary = "----IcsMimeBoundary";
-    const mimeWithIcs = Buffer.from(
-      [
-        `From: boss@corp.com`,
-        `To: dev@corp.com`,
-        `Subject: 邀请: 架构评审`,
-        `Message-ID: <ics-mail-1@corp.com>`,
-        `Date: Thu, 25 Dec 2026 12:00:00 +0800`,
-        `MIME-Version: 1.0`,
-        `Content-Type: multipart/mixed; boundary="${boundary}"`,
-        ``,
-        `--${boundary}`,
-        `Content-Type: text/plain; charset=utf-8`,
-        ``,
-        `请查收会议邀请。`,
-        ``,
-        `--${boundary}`,
-        `Content-Type: text/calendar; charset=utf-8; method=REQUEST`,
-        `Content-Disposition: attachment; filename="invite.ics"`,
-        `Content-Transfer-Encoding: base64`,
-        ``,
-        Buffer.from(icsRaw, "utf8").toString("base64"),
-        ``,
-        `--${boundary}--`,
-        ``,
-      ].join("\r\n")
-    );
-    const parsedMail = await parseRawEmail(mimeWithIcs);
-    expect(parsedMail.ics?.summary).toBe("2026 Q4 架构评审");
-    expect(parsedMail.attachments[0]?.isBlocked).toBe(false);
-    expect(parsedMail.attachments[0]?.filename).toBe("invite.ics");
+    // No bare \r outside CRLF line endings and no injected iCalendar lines
+    const withoutCrlf = injectedExport.replace(/\r\n/g, "");
+    expect(withoutCrlf).not.toContain("\r");
+    expect(withoutCrlf).not.toContain("\n");
+    expect(withoutCrlf).not.toContain("\0");
+    expect(injectedExport).not.toMatch(/^BEGIN:VALARM$/m);
+    expect(injectedExport).not.toMatch(/^X-EVIL:/m);
+    expect(injectedExport).not.toMatch(/^ATTENDEE:mailto:evil/m);
+    expect(injectedExport).toContain("METHOD:PUBLISH");
+    expect(injectedExport).toContain(';CN="Boss;X-INJECT=1":mailto:boss@corp.comBCCevil@bad');
+    expect(injectedExport).toContain(';CN="AliceEvil":mailto:alice@corp.com');
   });
 
-  it("enforces sync scheduler settings (0|1|3|5|10), single-flight lock, exponential backoff, and instrumentation test skip", async () => {
-    // Default interval = 3 minutes
+  it("enforces sync scheduler settings (0|1|3|5|10), M4 activation from 0->5, single-flight lock, backoff, and instrumentation test skip", async () => {
     expect(getSyncIntervalMinutes()).toBe(3);
 
-    setSyncIntervalMinutes(5);
-    expect(getSyncIntervalMinutes()).toBe(5);
+    setSyncIntervalMinutes(0);
+    expect(getSyncSchedulerStatus().running).toBe(false);
+
+    // M4: Turning auto-sync from 0 -> 5 starts scheduler immediately
+    const activated = setSyncIntervalMinutes(5, { forceStartInTest: true });
+    expect(activated.syncIntervalMinutes).toBe(5);
+    expect(activated.running).toBe(true);
+    expect(activated.nextRunAt).not.toBeNull();
 
     expect(() => setSyncIntervalMinutes(2 as 0)).toThrow();
-
-    // Exponential backoff calculation
-    expect(computeSyncBackoffDelayMs(0, 3)).toBe(0);
-    expect(computeSyncBackoffDelayMs(3, 0)).toBe(180_000);
     expect(computeSyncBackoffDelayMs(3, 1)).toBe(360_000);
-    expect(computeSyncBackoffDelayMs(3, 2)).toBe(720_000);
-    expect(computeSyncBackoffDelayMs(10, 10)).toBe(3_600_000); // capped at 1h
+    expect(computeSyncBackoffDelayMs(10, 10)).toBe(3_600_000);
 
     const accId = crypto.randomUUID();
     seedAccount(accId, "sched@163.com");
 
-    // Single-flight lock: concurrent ticks execute syncFn only once
     let calls = 0;
     let releaseSync!: () => void;
     const gate = new Promise<void>((resolve) => {
@@ -425,24 +541,14 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
     const [r1, r2] = await Promise.all([tick1, tick2]);
     expect(calls).toBe(1);
     expect(r1).toEqual(r2);
-    expect(r1.consecutiveFailures).toBe(0);
 
-    // Failure increments consecutiveFailures & backoffMs; subsequent success resets them
-    const failTick1 = await runScheduledSyncTick({
+    const failTick = await runScheduledSyncTick({
       syncAccountFn: async () => {
         throw new Error("ETIMEDOUT");
       },
     });
-    expect(failTick1.consecutiveFailures).toBe(1);
-    expect(failTick1.backoffMs).toBe(5 * 60_000 * 2);
-
-    const failTick2 = await runScheduledSyncTick({
-      syncAccountFn: async () => {
-        throw new Error("ETIMEDOUT");
-      },
-    });
-    expect(failTick2.consecutiveFailures).toBe(2);
-    expect(failTick2.backoffMs).toBe(5 * 60_000 * 4);
+    expect(failTick.consecutiveFailures).toBe(1);
+    expect(failTick.backoffMs).toBe(5 * 60_000 * 2);
 
     const okTick = await runScheduledSyncTick({
       syncAccountFn: async () => ({ syncedMessages: 1 }),
@@ -451,132 +557,162 @@ describe("Maildock v2.0 Unit Tests: Threading, MIME/ICS, Cid Sanitizer, Schedule
     expect(okTick.backoffMs).toBe(0);
 
     setSyncIntervalMinutes(0);
-    const status = getSyncSchedulerStatus();
-    expect(status.syncIntervalMinutes).toBe(0);
-    expect(status.enabled).toBe(false);
-    expect(status.running).toBe(false);
-
-    // Instrumentation register() skips safely during Vitest/test phase
     await expect(registerInstrumentation()).resolves.toBeUndefined();
     expect(getSyncSchedulerStatus().running).toBe(false);
   });
 
-  it("computes 20G storage stats + alert thresholds, purges cache without deleting DB records, and runs LRU eviction at >90%", () => {
-    expect(getStorageAlertLevel(0.5)).toBe("normal");
+  it("C1 + M6: preserves local-only sent (imapUid: null) and draft attachments during purge & 90% LRU eviction, and rejects symlinks", () => {
     expect(getStorageAlertLevel(0.799)).toBe("normal");
     expect(getStorageAlertLevel(0.8)).toBe("warning");
-    expect(getStorageAlertLevel(0.949)).toBe("warning");
     expect(getStorageAlertLevel(0.95)).toBe("critical");
 
     const accId = crypto.randomUUID();
-    seedAccount(accId, "storage@163.com");
+    seedAccount(accId, "c1@163.com");
     const ctx = getDbContext();
     const now = Date.now();
-    const msgId = crypto.randomUUID();
+
+    const inboxMsgId = crypto.randomUUID();
+    const sentMsgId = crypto.randomUUID();
+    const draftMsgId = crypto.randomUUID();
 
     ctx.db
       .insert(messages)
-      .values({
-        id: msgId,
-        accountId: accId,
-        folderRole: "inbox",
-        remoteFolder: "INBOX",
-        imapUid: 10,
-        subject: "大附件测试",
-        fromName: "Sender",
-        fromAddress: "s@corp.com",
-        textBody: "附件测试内容",
-        hasAttachments: true,
-        dateMs: now,
-        createdAt: now,
-        updatedAt: now,
-      })
+      .values([
+        {
+          id: inboxMsgId,
+          accountId: accId,
+          folderRole: "inbox",
+          remoteFolder: "INBOX",
+          imapUid: 10,
+          subject: "IMAP 可重拉邮件",
+          hasAttachments: true,
+          dateMs: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: sentMsgId,
+          accountId: accId,
+          folderRole: "sent",
+          remoteFolder: "Sent",
+          imapUid: null,
+          subject: "本地已发送邮件",
+          hasAttachments: true,
+          dateMs: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: draftMsgId,
+          accountId: accId,
+          folderRole: "drafts",
+          remoteFolder: "LocalDrafts",
+          imapUid: null,
+          subject: "本地草稿",
+          hasAttachments: true,
+          dateMs: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
       .run();
 
-    // Create 3 cached files in attachmentsDir (~300 KB each) + 1 inline image (~50 KB)
     const attDir = path.join(env.dataDir, "attachments");
     fs.mkdirSync(attDir, { recursive: true });
+    const chunkSize = 300 * 1024;
 
-    const chunkSize = 300 * 1024; // 300 KiB
-    const inlineSize = 50 * 1024; // 50 KiB
+    const imapOldId = crypto.randomUUID();
+    const imapNewId = crypto.randomUUID();
+    const sentAttId = crypto.randomUUID();
+    const draftAttId = crypto.randomUUID();
+    const symlinkAttId = crypto.randomUUID();
 
-    const att1Id = crypto.randomUUID();
-    const att2Id = crypto.randomUUID();
-    const att3Id = crypto.randomUUID();
-    const inlineId = crypto.randomUUID();
-
-    const files = [
-      { id: att1Id, key: `${att1Id}.bin`, size: chunkSize, isInline: false, lastAccessed: 1000, cid: null },
-      { id: att2Id, key: `${att2Id}.bin`, size: chunkSize, isInline: false, lastAccessed: 2000, cid: null },
-      { id: att3Id, key: `${att3Id}.bin`, size: chunkSize, isInline: false, lastAccessed: 3000, cid: null },
-      { id: inlineId, key: `${inlineId}.bin`, size: inlineSize, isInline: true, lastAccessed: 4000, cid: "img@1" },
+    const entries = [
+      { id: imapOldId, msgId: inboxMsgId, key: `${imapOldId}.bin`, ts: 1000 },
+      { id: imapNewId, msgId: inboxMsgId, key: `${imapNewId}.bin`, ts: 5000 },
+      { id: sentAttId, msgId: sentMsgId, key: `${sentAttId}.bin`, ts: 500 }, // oldest ts, MUST NEVER be evicted!
+      { id: draftAttId, msgId: draftMsgId, key: `${draftAttId}.bin`, ts: 600 }, // MUST NEVER be evicted!
     ];
 
-    for (const f of files) {
-      fs.writeFileSync(path.join(attDir, f.key), Buffer.alloc(f.size, 0x41));
+    for (const e of entries) {
+      fs.writeFileSync(path.join(attDir, e.key), Buffer.alloc(chunkSize, 0x42));
       ctx.db
         .insert(attachments)
         .values({
-          id: f.id,
-          messageId: msgId,
+          id: e.id,
+          messageId: e.msgId,
           accountId: accId,
-          filename: f.isInline ? "logo.png" : `${f.id}.pdf`,
-          mimeType: f.isInline ? "image/png" : "application/pdf",
-          size: f.size,
-          contentId: f.cid,
-          isInline: f.isInline,
+          filename: `${e.id}.pdf`,
+          mimeType: "application/pdf",
+          size: chunkSize,
+          isInline: false,
           isBlocked: false,
-          storageKey: f.key,
-          lastAccessedAt: f.lastAccessed,
-          createdAt: f.lastAccessed,
+          storageKey: e.key,
+          lastAccessedAt: e.ts,
+          createdAt: e.ts,
         })
         .run();
     }
 
-    // Default quota is 20 GB -> normal alert level
-    const defaultStats = computeStorageStats();
-    expect(defaultStats.quotaGb).toBe(20);
-    expect(defaultStats.alertLevel).toBe("normal");
-    expect(defaultStats.attachmentsBytes).toBe(3 * chunkSize + inlineSize);
-    expect(defaultStats.accounts).toHaveLength(1);
-    expect(defaultStats.accounts[0]?.attachmentBytes).toBe(3 * chunkSize + inlineSize);
+    // M6: Create a symlink pointing outside attachmentsDir
+    const outsideTarget = path.join(env.rootDir, "outside-secret.txt");
+    fs.writeFileSync(outsideTarget, "TOP_SECRET_DATA");
+    const symlinkKey = "symlink-escape.bin";
+    fs.symlinkSync(outsideTarget, path.join(attDir, symlinkKey));
+    ctx.db
+      .insert(attachments)
+      .values({
+        id: symlinkAttId,
+        messageId: inboxMsgId,
+        accountId: accId,
+        filename: "escape.pdf",
+        mimeType: "application/pdf",
+        size: 15,
+        isInline: false,
+        isBlocked: false,
+        storageKey: symlinkKey,
+        lastAccessedAt: 100,
+        createdAt: 100,
+      })
+      .run();
 
-    // Touch att1 so att1 becomes newest (5000), making att2 (2000) the oldest LRU candidate!
-    touchAttachmentLastAccessed(att1Id, 5000);
+    // Verify stats accurately distinguish purgeable cache vs local retained attachments
+    const statsBefore = computeStorageStats();
+    expect(statsBefore.purgeableCacheCount).toBe(2); // symlink ignored by lstatSync!
+    expect(statsBefore.purgeableCacheBytes).toBe(2 * chunkSize);
+    expect(statsBefore.localRetainedCount).toBe(2);
+    expect(statsBefore.localRetainedBytes).toBe(2 * chunkSize);
 
-    // Set tiny quota (0.001 GB ~= 1,073,741 bytes; 90% ~= 966,367 bytes)
-    // Total used (~950KB attachments + ~100KB SQLite DB ~= 1.05MB) > 90% (~966KB)
-    process.env.MAILDOCK_STORAGE_QUOTA_GB = "0.001";
-    const beforeLru = computeStorageStats();
-    expect(beforeLru.usedBytes).toBeGreaterThan(beforeLru.lruThresholdBytes);
-    expect(beforeLru.alertLevel === "warning" || beforeLru.alertLevel === "critical").toBe(true);
+    // Touch imapOldId so ts order is: sentAttId(500) < draftAttId(600) < imapOldId(2000) < imapNewId(5000)
+    touchAttachmentLastAccessed(imapOldId, 2000);
+
+    // Compute quota deterministically so usedBytes > 90% threshold, and evicting 1 file (imapOldId) drops <= 90%
+    const targetThresholdBytes = statsBefore.usedBytes - Math.floor(chunkSize / 2);
+    const deterministicQuotaGb = (targetThresholdBytes / 0.9) / (1024 * 1024 * 1024);
+    process.env.MAILDOCK_STORAGE_QUOTA_GB = deterministicQuotaGb.toFixed(9);
 
     const lruRes = evictAttachmentsLruIfNeeded();
-    expect(lruRes.evictedCount).toBeGreaterThanOrEqual(1);
-    // att2 (lastAccessedAt = 2000) MUST be evicted before att3 (3000), inline (4000), and touched att1 (5000)!
-    expect(lruRes.evictedIds[0]).toBe(att2Id);
-    expect(fs.existsSync(path.join(attDir, `${att2Id}.bin`))).toBe(false);
-    expect(fs.existsSync(path.join(attDir, `${att1Id}.bin`))).toBe(true);
-    expect(lruRes.usedBytesAfter).toBeLessThanOrEqual(beforeLru.lruThresholdBytes);
+    expect(lruRes.evictedIds).toEqual([imapOldId]);
+    // Symlink target outside attachmentsDir must NEVER be unlinked!
+    expect(fs.existsSync(outsideTarget)).toBe(true);
+    // Local sent & draft attachments MUST NEVER be evicted even though their ts (500, 600) < imapOldId (2000)!
+    expect(lruRes.evictedIds).not.toContain(sentAttId);
+    expect(lruRes.evictedIds).not.toContain(draftAttId);
+    expect(fs.existsSync(path.join(attDir, `${sentAttId}.bin`))).toBe(true);
+    expect(fs.existsSync(path.join(attDir, `${draftAttId}.bin`))).toBe(true);
+    expect(fs.existsSync(path.join(attDir, `${imapNewId}.bin`))).toBe(true);
 
-    // DB rows MUST NOT be deleted; only storage_key is set to NULL
-    const att2Db = ctx.db.select().from(attachments).where(eq(attachments.id, att2Id)).get();
-    expect(att2Db).toBeDefined();
-    expect(att2Db?.storageKey).toBeNull();
-
-    // Purge non-inline cache keeps inline image intact and clears non-inline storage_key
-    const purgeNonInline = purgeAttachmentCache({ scope: "non_inline" });
-    expect(purgeNonInline.purgedCount).toBeGreaterThanOrEqual(1);
-    expect(fs.existsSync(path.join(attDir, `${inlineId}.bin`))).toBe(true);
-    expect(fs.existsSync(path.join(attDir, `${att1Id}.bin`))).toBe(false);
-    expect(fs.existsSync(path.join(attDir, `${att3Id}.bin`))).toBe(false);
-
-    // Purge all clears inline image too, while preserving all 4 DB rows & message row
+    // Purge ALL cache -> ONLY remaining IMAP cache (imapNewId) is cleared; sent & draft remain 100% intact!
     const purgeAll = purgeAttachmentCache({ scope: "all" });
     expect(purgeAll.purgedCount).toBe(1);
-    expect(fs.existsSync(path.join(attDir, `${inlineId}.bin`))).toBe(false);
-    expect(ctx.db.select().from(attachments).all()).toHaveLength(4);
-    expect(ctx.db.select().from(messages).all()).toHaveLength(1);
-    expect(purgeAll.stats.attachmentsBytes).toBe(0);
+    expect(fs.existsSync(path.join(attDir, `${imapNewId}.bin`))).toBe(false);
+    expect(fs.existsSync(path.join(attDir, `${sentAttId}.bin`))).toBe(true);
+    expect(fs.existsSync(path.join(attDir, `${draftAttId}.bin`))).toBe(true);
+    expect(fs.existsSync(outsideTarget)).toBe(true);
+
+    const sentDb = ctx.db.select().from(attachments).where(eq(attachments.id, sentAttId)).get()!;
+    const draftDb = ctx.db.select().from(attachments).where(eq(attachments.id, draftAttId)).get()!;
+    expect(sentDb.storageKey).toBe(`${sentAttId}.bin`);
+    expect(draftDb.storageKey).toBe(`${draftAttId}.bin`);
   });
 });

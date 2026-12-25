@@ -7,10 +7,10 @@ import { guardMutatingRequest } from "@/lib/security/http-guard";
 const syncOptionsSchema = z
   .object({
     loadOlder: z.boolean().optional(),
-    olderWindowDays: z.coerce.number().int().min(0).max(3650).optional(),
-    olderBatchSize: z.coerce.number().int().min(1).max(200).optional(),
+    olderWindowDays: z.number().int().min(0).max(3650).optional(),
+    olderBatchSize: z.number().int().min(1).max(200).optional(),
     syncWindowDays: z
-      .coerce.number()
+      .number()
       .int()
       .refine((v) => v === 0 || v === 30 || v === 90 || v === 365, "无效的同步天数窗口")
       .optional(),

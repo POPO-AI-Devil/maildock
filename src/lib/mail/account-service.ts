@@ -31,7 +31,7 @@ const providerSchema = z.enum([
 const badgeColorSchema = z.enum(["emerald", "coral", "sky", "amber", "violet", "cyan", "slate"]);
 export const ALLOWED_SYNC_WINDOW_DAYS = [0, 30, 90, 365] as const;
 export type SyncWindowDays = (typeof ALLOWED_SYNC_WINDOW_DAYS)[number];
-const syncWindowDaysSchema = z.coerce
+const syncWindowDaysSchema = z
   .number()
   .int()
   .refine((v): v is SyncWindowDays => v === 0 || v === 30 || v === 90 || v === 365, {

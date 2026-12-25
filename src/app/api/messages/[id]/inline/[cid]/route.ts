@@ -11,15 +11,12 @@ export async function GET(
   if (denied) return denied;
 
   const { id, cid } = await context.params;
-  let decodedCid: string;
-  try {
-    decodedCid = decodeURIComponent(cid);
-  } catch {
+  if (!cid || cid.length > 500 || /[\r\n\0]/.test(cid)) {
     return NextResponse.json({ error: "无效的内联图片标识" }, { status: 400 });
   }
 
   try {
-    const fileInfo = getInlineAttachment(id, decodedCid);
+    const fileInfo = getInlineAttachment(id, cid);
     const bytes = fs.readFileSync(fileInfo.filePath);
     const encodedName = encodeURIComponent(fileInfo.filename);
 

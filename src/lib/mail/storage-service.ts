@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { and, eq, inArray } from "drizzle-orm";
+import { eq, inArray } from "drizzle-orm";
 import { getDbContext } from "@/db";
 import { accounts, attachments } from "@/db/schema";
 import { logger } from "@/lib/logger";
@@ -22,6 +22,10 @@ export interface StorageStatsReport extends StorageStats {
   shmBytes: number;
   cachedAttachmentsBytes: number;
   cachedAttachmentsCount: number;
+  purgeableCacheBytes: number;
+  purgeableCacheCount: number;
+  localRetainedBytes: number;
+  localRetainedCount: number;
   inlineCachedBytes: number;
   nonInlineCachedBytes: number;
   lruThresholdBytes: number;
@@ -52,27 +56,66 @@ export function getStorageAlertLevel(usageRatio: number): StorageAlertLevel {
 
 function getFileSizeSafe(filePath: string): number {
   try {
-    const stat = fs.statSync(filePath);
-    return stat.isFile() ? stat.size : 0;
+    const stat = fs.lstatSync(/*turbopackIgnore: true*/ filePath);
+    return !stat.isSymbolicLink() && stat.isFile() ? stat.size : 0;
   } catch {
     return 0;
   }
 }
 
-function resolveSafeAttachmentFile(attachmentsDir: string, storageKey: string): string | null {
-  if (!storageKey) return null;
+/**
+ * Validates that a storageKey points to a regular, non-symlink file strictly
+ * residing inside the canonicalized `attachmentsDir` (`realpathSync` + `lstatSync`).
+ */
+export function resolveSafeAttachmentPath(
+  attachmentsDir: string,
+  storageKey: string
+): { ok: true; filePath: string } | { ok: false; reason: "invalid" | "symlink" | "missing" } {
   const trimmed = storageKey.trim();
-  if (!trimmed || trimmed.includes("..") || trimmed.includes("/") || trimmed.includes("\\")) {
-    return null;
+  if (
+    !trimmed ||
+    trimmed.includes("..") ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    path.basename(trimmed) !== trimmed
+  ) {
+    return { ok: false, reason: "invalid" };
   }
-  const baseKey = path.basename(trimmed);
-  if (baseKey !== trimmed) return null;
-  const resolvedDir = path.resolve(attachmentsDir);
-  const resolvedFile = path.resolve(resolvedDir, baseKey);
-  if (!resolvedFile.startsWith(`${resolvedDir}${path.sep}`)) {
-    return null;
+
+  let realDir: string;
+  try {
+    realDir = fs.realpathSync(/*turbopackIgnore: true*/ attachmentsDir);
+  } catch {
+    return { ok: false, reason: "missing" };
   }
-  return resolvedFile;
+
+  const candidate = path.join(realDir, trimmed);
+  let lst: fs.Stats;
+  try {
+    lst = fs.lstatSync(/*turbopackIgnore: true*/ candidate);
+  } catch {
+    return { ok: false, reason: "missing" };
+  }
+
+  if (lst.isSymbolicLink()) {
+    return { ok: false, reason: "symlink" };
+  }
+  if (!lst.isFile()) {
+    return { ok: false, reason: "invalid" };
+  }
+
+  let realFile: string;
+  try {
+    realFile = fs.realpathSync(/*turbopackIgnore: true*/ candidate);
+  } catch {
+    return { ok: false, reason: "missing" };
+  }
+
+  if (!realFile.startsWith(`${realDir}${path.sep}`)) {
+    return { ok: false, reason: "invalid" };
+  }
+
+  return { ok: true, filePath: realFile };
 }
 
 function scanAttachmentDirFiles(attachmentsDir: string): {
@@ -82,14 +125,16 @@ function scanAttachmentDirFiles(attachmentsDir: string): {
   const fileSizes = new Map<string, number>();
   let totalBytes = 0;
 
-  if (!fs.existsSync(attachmentsDir)) {
+  if (!fs.existsSync(/*turbopackIgnore: true*/ attachmentsDir)) {
     return { totalBytes: 0, fileSizes };
   }
 
   try {
-    const entries = fs.readdirSync(attachmentsDir, { withFileTypes: true });
+    const entries = fs.readdirSync(/*turbopackIgnore: true*/ attachmentsDir, {
+      withFileTypes: true,
+    });
     for (const entry of entries) {
-      if (!entry.isFile()) continue;
+      if (entry.isSymbolicLink() || !entry.isFile()) continue;
       const fullPath = path.join(attachmentsDir, entry.name);
       const size = getFileSizeSafe(fullPath);
       totalBytes += size;
@@ -144,21 +189,36 @@ export function computeStorageStats(): StorageStatsReport {
 
   const msgStatMap = new Map(msgStatsRows.map((r) => [r.accountId, r]));
 
-  const attRows = ctx.db
-    .select({
-      accountId: attachments.accountId,
-      size: attachments.size,
-      isInline: attachments.isInline,
-      storageKey: attachments.storageKey,
-    })
-    .from(attachments)
-    .all();
+  const attRows = ctx.sqlite
+    .prepare(
+      `SELECT
+         a.account_id AS accountId,
+         a.size AS size,
+         a.is_inline AS isInline,
+         a.storage_key AS storageKey,
+         m.imap_uid AS imapUid,
+         m.folder_role AS folderRole
+       FROM attachments a
+       INNER JOIN messages m ON a.message_id = m.id`
+    )
+    .all() as Array<{
+    accountId: string;
+    size: number;
+    isInline: number;
+    storageKey: string | null;
+    imapUid: number | null;
+    folderRole: string;
+  }>;
 
   const accAttCountMap = new Map<string, number>();
   const accCachedBytesMap = new Map<string, number>();
 
   let cachedAttachmentsBytes = 0;
   let cachedAttachmentsCount = 0;
+  let purgeableCacheBytes = 0;
+  let purgeableCacheCount = 0;
+  let localRetainedBytes = 0;
+  let localRetainedCount = 0;
   let inlineCachedBytes = 0;
   let nonInlineCachedBytes = 0;
 
@@ -167,9 +227,23 @@ export function computeStorageStats(): StorageStatsReport {
     if (att.storageKey) {
       const baseKey = path.basename(att.storageKey);
       const diskBytes = fileSizes.get(baseKey);
-      const effectiveBytes = diskBytes !== undefined ? diskBytes : Math.max(0, att.size);
+      if (diskBytes === undefined) {
+        continue;
+      }
+      const effectiveBytes = diskBytes;
+      const isPurgeableCache = att.imapUid !== null && att.folderRole !== "drafts";
+
       cachedAttachmentsCount += 1;
       cachedAttachmentsBytes += effectiveBytes;
+
+      if (isPurgeableCache) {
+        purgeableCacheCount += 1;
+        purgeableCacheBytes += effectiveBytes;
+      } else {
+        localRetainedCount += 1;
+        localRetainedBytes += effectiveBytes;
+      }
+
       if (att.isInline) {
         inlineCachedBytes += effectiveBytes;
       } else {
@@ -223,11 +297,17 @@ export function computeStorageStats(): StorageStatsReport {
     shmBytes,
     cachedAttachmentsBytes,
     cachedAttachmentsCount,
+    purgeableCacheBytes,
+    purgeableCacheCount,
+    localRetainedBytes,
+    localRetainedCount,
     inlineCachedBytes,
     nonInlineCachedBytes,
     lruThresholdBytes,
   };
 }
+
+export const getStorageStats = computeStorageStats;
 
 export function touchAttachmentLastAccessed(attachmentId: string, accessedAt = Date.now()): void {
   const ctx = getDbContext();
@@ -239,8 +319,9 @@ export function touchAttachmentLastAccessed(attachmentId: string, accessedAt = D
 }
 
 /**
- * Clears cached attachment files on disk and resets storage_key to NULL without
- * deleting any database rows or remote IMAP messages.
+ * Clears ONLY re-fetchable IMAP cached attachment files (`m.imap_uid IS NOT NULL AND m.folder_role != 'drafts'`)
+ * and resets `storage_key` to NULL. Local-only sent (`imap_uid IS NULL`) and draft attachments,
+ * database records, and remote IMAP originals are NEVER deleted.
  */
 export function purgeAttachmentCache(options: {
   scope?: PurgeCacheScope;
@@ -250,65 +331,60 @@ export function purgeAttachmentCache(options: {
   const ctx = getDbContext();
   const paths = getStoragePaths();
 
-  const conditions = [eq(attachments.isBlocked, false)];
+  const whereParts = [
+    "a.storage_key IS NOT NULL",
+    "a.storage_key != ''",
+    "m.imap_uid IS NOT NULL",
+    "m.folder_role != 'drafts'",
+  ];
+  const sqlParams: unknown[] = [];
+
   if (scope === "non_inline") {
-    conditions.push(eq(attachments.isInline, false));
+    whereParts.push("a.is_inline = 0");
   }
   if (options.accountId) {
-    conditions.push(eq(attachments.accountId, options.accountId));
+    whereParts.push("a.account_id = ?");
+    sqlParams.push(options.accountId);
   }
 
-  // Also allow purging blocked rows if any somehow had a storage_key
-  const whereExpr = options.accountId
-    ? scope === "non_inline"
-      ? and(eq(attachments.accountId, options.accountId), eq(attachments.isInline, false))
-      : eq(attachments.accountId, options.accountId)
-    : scope === "non_inline"
-      ? eq(attachments.isInline, false)
-      : undefined;
-
-  void conditions;
-
-  const candidates = (
-    whereExpr
-      ? ctx.db
-          .select({
-            id: attachments.id,
-            storageKey: attachments.storageKey,
-            size: attachments.size,
-          })
-          .from(attachments)
-          .where(whereExpr)
-          .all()
-      : ctx.db
-          .select({
-            id: attachments.id,
-            storageKey: attachments.storageKey,
-            size: attachments.size,
-          })
-          .from(attachments)
-          .all()
-  ).filter((row): row is { id: string; storageKey: string; size: number } => Boolean(row.storageKey));
+  const candidates = ctx.sqlite
+    .prepare(
+      `SELECT a.id AS id, a.storage_key AS storageKey, a.size AS size
+       FROM attachments a
+       INNER JOIN messages m ON a.message_id = m.id
+       WHERE ${whereParts.join(" AND ")}`
+    )
+    .all(...sqlParams) as Array<{ id: string; storageKey: string; size: number }>;
 
   const purgedIds: string[] = [];
   let freedBytes = 0;
 
   for (const row of candidates) {
-    const safeFile = resolveSafeAttachmentFile(paths.attachmentsDir, row.storageKey);
-    if (safeFile && fs.existsSync(/*turbopackIgnore: true*/ safeFile)) {
-      const diskSize = getFileSizeSafe(safeFile);
-      try {
-        fs.unlinkSync(/*turbopackIgnore: true*/ safeFile);
-        freedBytes += diskSize;
-      } catch (err) {
-        logger.warn("Failed to unlink cached attachment during purge", {
+    const resolved = resolveSafeAttachmentPath(paths.attachmentsDir, row.storageKey);
+    if (!resolved.ok) {
+      if (resolved.reason === "missing") {
+        // File already missing on disk: clear dangling storage_key
+        purgedIds.push(row.id);
+      } else {
+        logger.warn("Skipped unsafe attachment path during cache purge", {
           attachmentId: row.id,
-          err,
+          reason: resolved.reason,
         });
-        continue;
       }
+      continue;
     }
-    purgedIds.push(row.id);
+
+    const diskSize = getFileSizeSafe(resolved.filePath);
+    try {
+      fs.unlinkSync(/*turbopackIgnore: true*/ resolved.filePath);
+      freedBytes += diskSize;
+      purgedIds.push(row.id);
+    } catch (err) {
+      logger.warn("Failed to unlink cached attachment during purge", {
+        attachmentId: row.id,
+        err,
+      });
+    }
   }
 
   if (purgedIds.length > 0) {
@@ -325,8 +401,12 @@ export function purgeAttachmentCache(options: {
     })();
   }
 
-  // When purging all cache globally, also sweep unreferenced orphan files inside attachmentsDir
-  if (scope === "all" && !options.accountId && fs.existsSync(paths.attachmentsDir)) {
+  // When purging all cache globally, sweep ONLY unreferenced orphan files (never retained sent/draft keys!)
+  if (
+    scope === "all" &&
+    !options.accountId &&
+    fs.existsSync(/*turbopackIgnore: true*/ paths.attachmentsDir)
+  ) {
     const remainingKeys = new Set(
       ctx.db
         .select({ storageKey: attachments.storageKey })
@@ -336,13 +416,15 @@ export function purgeAttachmentCache(options: {
         .filter((k): k is string => Boolean(k))
     );
     try {
-      for (const entry of fs.readdirSync(paths.attachmentsDir, { withFileTypes: true })) {
-        if (!entry.isFile() || remainingKeys.has(entry.name)) continue;
-        const full = resolveSafeAttachmentFile(paths.attachmentsDir, entry.name);
-        if (full) {
-          const sz = getFileSizeSafe(full);
+      for (const entry of fs.readdirSync(/*turbopackIgnore: true*/ paths.attachmentsDir, {
+        withFileTypes: true,
+      })) {
+        if (entry.isSymbolicLink() || !entry.isFile() || remainingKeys.has(entry.name)) continue;
+        const resolved = resolveSafeAttachmentPath(paths.attachmentsDir, entry.name);
+        if (resolved.ok) {
+          const sz = getFileSizeSafe(resolved.filePath);
           try {
-            fs.unlinkSync(full);
+            fs.unlinkSync(/*turbopackIgnore: true*/ resolved.filePath);
             freedBytes += sz;
           } catch {
             // Ignore unlink failure
@@ -372,9 +454,10 @@ export function purgeAttachmentCache(options: {
 }
 
 /**
- * Automatically evicts least-recently-accessed cached attachment files (`last_accessed_at ASC`)
+ * Automatically evicts least-recently-accessed re-fetchable IMAP cached files
+ * (`m.imap_uid IS NOT NULL AND m.folder_role != 'drafts'`, ordered by `last_accessed_at ASC`)
  * whenever total disk usage exceeds 90% of the configured storage quota.
- * Database rows and remote IMAP originals are always preserved.
+ * Local-only sent/draft attachments, database rows, and remote IMAP originals are always preserved.
  */
 export function evictAttachmentsLruIfNeeded(options: {
   excludeIds?: string[];
@@ -399,10 +482,19 @@ export function evictAttachmentsLruIfNeeded(options: {
 
   const orderedCandidates = ctx.sqlite
     .prepare(
-      `SELECT id, storage_key AS storageKey, size, last_accessed_at AS lastAccessedAt, created_at AS createdAt
-       FROM attachments
-       WHERE storage_key IS NOT NULL AND storage_key != ''
-       ORDER BY COALESCE(last_accessed_at, created_at) ASC, created_at ASC, id ASC`
+      `SELECT
+         a.id AS id,
+         a.storage_key AS storageKey,
+         a.size AS size,
+         a.last_accessed_at AS lastAccessedAt,
+         a.created_at AS createdAt
+       FROM attachments a
+       INNER JOIN messages m ON a.message_id = m.id
+       WHERE a.storage_key IS NOT NULL
+         AND a.storage_key != ''
+         AND m.imap_uid IS NOT NULL
+         AND m.folder_role != 'drafts'
+       ORDER BY COALESCE(a.last_accessed_at, a.created_at) ASC, a.created_at ASC, a.id ASC`
     )
     .all() as Array<{
     id: string;
@@ -420,20 +512,27 @@ export function evictAttachmentsLruIfNeeded(options: {
     if (currentUsedBytes <= thresholdBytes) break;
     if (excluded.has(cand.id)) continue;
 
-    const safeFile = resolveSafeAttachmentFile(paths.attachmentsDir, cand.storageKey);
-    if (safeFile && fs.existsSync(/*turbopackIgnore: true*/ safeFile)) {
-      const diskSize = getFileSizeSafe(safeFile);
-      try {
-        fs.unlinkSync(/*turbopackIgnore: true*/ safeFile);
-        currentUsedBytes = Math.max(0, currentUsedBytes - diskSize);
-        freedBytes += diskSize;
+    const resolved = resolveSafeAttachmentPath(paths.attachmentsDir, cand.storageKey);
+    if (!resolved.ok) {
+      if (resolved.reason === "missing") {
         evictedIds.push(cand.id);
-      } catch (err) {
-        logger.warn("LRU eviction failed to unlink attachment", { attachmentId: cand.id, err });
+      } else {
+        logger.warn("LRU eviction skipped unsafe attachment path", {
+          attachmentId: cand.id,
+          reason: resolved.reason,
+        });
       }
-    } else {
-      // Missing file: clear dangling storage_key anyway
+      continue;
+    }
+
+    const diskSize = getFileSizeSafe(resolved.filePath);
+    try {
+      fs.unlinkSync(/*turbopackIgnore: true*/ resolved.filePath);
+      currentUsedBytes = Math.max(0, currentUsedBytes - diskSize);
+      freedBytes += diskSize;
       evictedIds.push(cand.id);
+    } catch (err) {
+      logger.warn("LRU eviction failed to unlink attachment", { attachmentId: cand.id, err });
     }
   }
 

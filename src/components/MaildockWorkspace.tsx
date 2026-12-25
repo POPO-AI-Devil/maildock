@@ -266,7 +266,7 @@ export function MaildockWorkspace({
             void loadAccountsAndPresets();
           }
         } else {
-          const d = await fetchMessageDetailApi(msg.id, allowRemote);
+          const d = await fetchMessageDetailApi(msg.id, allowRemote, themeId);
           setThreadDetail(null);
           setDetail(d);
           if (!msg.isRead) {
@@ -564,6 +564,9 @@ export function MaildockWorkspace({
         setSelectedId(null);
       }
       await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+      if (action === "archive" || action === "moveToTrash") {
+        setStorageRefreshToken((v) => v + 1);
+      }
       showToast(
         `${tr("workspace.toastBatchDonePrefix")} ${ids.length} ${tr("workspace.toastBatchDoneSuffix")}`
       );

@@ -173,7 +173,7 @@ export function getSyncSchedulerStatus(): SyncSchedulerStatus {
 
 export function setSyncIntervalMinutes(
   minutes: SyncIntervalMinutes,
-  options: { applySchedule?: boolean } = {}
+  options: { applySchedule?: boolean; forceStartInTest?: boolean } = {}
 ): SyncSchedulerStatus {
   if (!isValidSyncIntervalMinutes(minutes)) {
     throw new Error("自动同步间隔仅支持 0（关闭）、1、3、5 或 10 分钟。");
@@ -199,12 +199,14 @@ export function setSyncIntervalMinutes(
   state.lastError = null;
   state.accountFailures.clear();
 
+  const isTestEnv = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+
   if (minutes === 0) {
     clearTimer(state);
     state.running = false;
     state.nextRunAt = null;
-  } else if (options.applySchedule !== false && state.running) {
-    scheduleNextTimer(state, minutes);
+  } else if (options.applySchedule !== false && (state.running || !isTestEnv || options.forceStartInTest)) {
+    startSyncScheduler();
   }
 
   return getSyncSchedulerStatus();

@@ -220,7 +220,7 @@ export function StorageSettingsPanel() {
             />
           </div>
 
-          <div className="grid grid-cols-3 gap-2.5 pt-1">
+          <div className="grid grid-cols-2 gap-2.5 pt-1 sm:grid-cols-4">
             <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
               <div className="text-[11px] text-[var(--md-text-3)]">
                 {tr("storage.dbSizeLabel")}
@@ -231,10 +231,18 @@ export function StorageSettingsPanel() {
             </div>
             <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
               <div className="text-[11px] text-[var(--md-text-3)]">
-                {tr("storage.cacheSizeLabel")}
+                {tr("storage.purgeableLabel")}
               </div>
               <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-[var(--md-text)]">
-                {stats ? formatStorageBytes(stats.attachmentsBytes) : "0 B"}
+                {stats ? formatStorageBytes(stats.purgeableCacheBytes) : "0 B"}
+              </div>
+            </div>
+            <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
+              <div className="text-[11px] text-[var(--md-text-3)]">
+                {tr("storage.localRetainedLabel")}
+              </div>
+              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-[var(--md-text)]">
+                {stats ? formatStorageBytes(stats.localRetainedBytes) : "0 B"}
               </div>
             </div>
             <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">

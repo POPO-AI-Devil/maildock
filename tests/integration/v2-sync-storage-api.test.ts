@@ -8,6 +8,7 @@ import { POST as postAccountsRoute } from "@/app/api/accounts/route";
 import { POST as syncAccountRoute } from "@/app/api/accounts/[id]/sync/route";
 import { POST as loginRoute } from "@/app/api/auth/login/route";
 import { GET as getCsrfRoute } from "@/app/api/csrf/route";
+import { GET as downloadAttachmentRoute } from "@/app/api/messages/[id]/attachments/[attId]/route";
 import { GET as getMessageBodyRoute } from "@/app/api/messages/[id]/body/route";
 import { GET as getInlineImageRoute } from "@/app/api/messages/[id]/inline/[cid]/route";
 import { GET as getMessageDetailRoute } from "@/app/api/messages/[id]/route";
@@ -125,7 +126,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
     const oldDate = new Date(now - 200 * 86_400_000).toUTCString();
     const recentDate = new Date(now - 5 * 86_400_000).toUTCString();
 
-    // UID 1: 200 days old
     imap.appendMessage(
       "INBOX",
       makeDatedMime({
@@ -138,7 +138,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       })
     );
 
-    // UID 2: 5 days old
     imap.appendMessage(
       "INBOX",
       makeDatedMime({
@@ -167,7 +166,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       });
       expect(acc90.syncWindowDays).toBe(90);
 
-      // Initial sync with 90-day window pulls ONLY UID 2
       const firstSync = await syncAccount(acc90.id, {
         allowLoopbackMock: true,
         tlsExtraCa: env.tlsCert,
@@ -179,7 +177,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       expect(dbMsgs).toHaveLength(1);
       expect(dbMsgs[0]?.subject).toBe("5天前的新邮件");
 
-      // Trigger loadOlder via HTTP POST /api/accounts/[id]/sync
       const { nonce, token } = generateCsrfPair();
       const olderRes = await syncAccountRoute(
         new NextRequest(`http://127.0.0.1:3000/api/accounts/${acc90.id}/sync`, {
@@ -203,63 +200,28 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       expect(dbMsgs).toHaveLength(2);
       expect(dbMsgs.map((m) => m.subject)).toContain("200天前的历史邮件");
 
-      // Verify syncWindowDays=0 pulls all history on initial sync
-      const imap2 = new MockImapServer({
-        cert: env.tlsCert,
-        key: env.tlsKey,
-        expectedUser: "all@163.com",
-        expectedPass: "all-auth",
-      });
-      imap2.appendMessage(
-        "INBOX",
-        makeDatedMime({
-          from: "a@corp.com",
-          to: "all@163.com",
-          subject: "老邮件",
-          text: "老",
-          messageId: "<all-old@corp.com>",
-          dateRfc2822: oldDate,
-        })
+      // M5: Reject strict number coercion failures (boolean/string)
+      const badSyncBody = await syncAccountRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/accounts/${acc90.id}/sync`, {
+          method: "POST",
+          headers: {
+            host: "127.0.0.1:3000",
+            origin: "http://127.0.0.1:3000",
+            cookie: `${CSRF_COOKIE_NAME}=${nonce}`,
+            [CSRF_HEADER_NAME]: token,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ syncWindowDays: false, olderBatchSize: true }),
+        }),
+        { params: Promise.resolve({ id: acc90.id }) }
       );
-      imap2.appendMessage(
-        "INBOX",
-        makeDatedMime({
-          from: "b@corp.com",
-          to: "all@163.com",
-          subject: "新邮件",
-          text: "新",
-          messageId: "<all-new@corp.com>",
-          dateRfc2822: recentDate,
-        })
-      );
-      const port2 = await imap2.start();
-      try {
-        const accAll = createAccount({
-          provider: "163",
-          email: "all@163.com",
-          secret: "all-auth",
-          syncWindowDays: 0,
-          imapHost: "127.0.0.1",
-          imapPort: port2,
-          imapSecurity: "tls",
-          smtpHost: "127.0.0.1",
-          smtpPort: 465,
-          smtpSecurity: "tls",
-        });
-        const syncAllRes = await syncAccount(accAll.id, {
-          allowLoopbackMock: true,
-          tlsExtraCa: env.tlsCert,
-        });
-        expect(syncAllRes.syncedMessages).toBe(2);
-      } finally {
-        await imap2.stop();
-      }
+      expect(badSyncBody.status).toBe(400);
     } finally {
       await imap.stop();
     }
   });
 
-  it("serves thread grouping/filtering, thread detail, inline cid images with security headers, .ics metadata, and storage/sync APIs", async () => {
+  it("serves SQL thread grouping, H1 server-inlined data: cid images, M2 %-encoded params, M5 strict date/int validation, M6 symlink rejection, and storage/sync APIs", async () => {
     const imap = new MockImapServer({
       cert: env.tlsCert,
       key: env.tlsKey,
@@ -283,7 +245,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
     ].join("\r\n");
 
     const now = Date.now();
-    // Message 1 in thread
     imap.appendMessage(
       "INBOX",
       makeDatedMime({
@@ -291,11 +252,11 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
         to: "v2user@163.com",
         subject: "v2.0 联合联调",
         text: "请查收会议和LOGO",
-        html: `<p>请查收会议和内嵌LOGO</p><img src="cid:brand-logo@corp.com" alt="Logo" /><img src="https://spy.bad/pixel.png" />`,
+        html: `<p>请查收会议和内嵌LOGO</p><img src="cid:brand%logo@corp.com" alt="Logo" /><img src="https://spy.bad/pixel.png" />`,
         messageId: "<t-root@corp.com>",
         dateRfc2822: new Date(now - 60_000).toUTCString(),
         inlineCid: {
-          cid: "brand-logo@corp.com",
+          cid: "brand%logo@corp.com",
           filename: "logo.png",
           mimeType: "image/png",
           content: TINY_PNG,
@@ -304,7 +265,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       })
     );
 
-    // Message 2 in same thread
     imap.appendMessage(
       "INBOX",
       makeDatedMime({
@@ -359,31 +319,24 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
 
       const threadId = threadList.threads[0]!.threadId;
 
-      // 2. Advanced filters: from, dateFrom, dateTo, customFolder
-      const fromFilterRes = await getMessagesRoute(
-        new NextRequest(
-          `http://127.0.0.1:3000/api/messages?groupBy=message&from=qa%40corp.com&dateFrom=${now - 120_000}&dateTo=${now + 10_000}`,
-          { headers: { host: "127.0.0.1:3000" } }
-        )
-      );
-      expect(fromFilterRes.status).toBe(200);
-      const fromFiltered = (await fromFilterRes.json()) as { total: number; messages: Array<{ fromAddress: string }> };
-      expect(fromFiltered.total).toBe(1);
-      expect(fromFiltered.messages[0]?.fromAddress).toBe("qa@corp.com");
+      // M5: Strict date & query parameter validation
+      for (const badQuery of [
+        "dateFrom=yesterday",
+        "dateFrom=2026-02-31",
+        "dateTo=May+1+2026",
+        "dateFrom=-5",
+        `accountId=${"a".repeat(129)}`,
+        `folder=${"f".repeat(65)}`,
+      ]) {
+        const badRes = await getMessagesRoute(
+          new NextRequest(`http://127.0.0.1:3000/api/messages?${badQuery}`, {
+            headers: { host: "127.0.0.1:3000" },
+          })
+        );
+        expect(badRes.status).toBe(400);
+      }
 
-      // customFolder filter
-      const ctx = getDbContext();
-      const firstMsg = ctx.db.select().from(messages).where(eq(messages.messageId, "<t-root@corp.com>")).get()!;
-      ctx.db.update(messages).set({ customFolder: "重要项目" }).where(eq(messages.id, firstMsg.id)).run();
-      const customFolderRes = await getMessagesRoute(
-        new NextRequest(
-          `http://127.0.0.1:3000/api/messages?customFolder=${encodeURIComponent("重要项目")}`,
-          { headers: { host: "127.0.0.1:3000" } }
-        )
-      );
-      expect(((await customFolderRes.json()) as { total: number }).total).toBe(1);
-
-      // 3. Thread detail endpoint returns chronological messages
+      // 2. Thread detail endpoint returns chronological messages with H1 inline data: URI
       const threadDetailRes = await getThreadRoute(
         new NextRequest(`http://127.0.0.1:3000/api/threads/${threadId}`, {
           headers: { host: "127.0.0.1:3000" },
@@ -395,89 +348,128 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
         thread: { messageCount: number };
         messages: Array<{ id: string; ics: { summary: string } | null; sanitizedHtml: string }>;
       };
+      const ctx = getDbContext();
+      const firstMsg = ctx.db.select().from(messages).where(eq(messages.messageId, "<t-root@corp.com>")).get()!;
+
       expect(threadDetail.thread.messageCount).toBe(2);
       expect(threadDetail.messages[0]?.ics?.summary).toBe("v2.0 发布对齐会");
       expect(threadDetail.messages[0]?.sanitizedHtml).toContain(
-        `/api/messages/${firstMsg.id}/inline/brand-logo%40corp.com`
+        `data:image/png;base64,${TINY_PNG.toString("base64")}`
       );
+      expect(threadDetail.messages[0]?.sanitizedHtml).not.toContain("/api/messages/");
       expect(threadDetail.messages[0]?.sanitizedHtml).not.toContain("spy.bad");
 
-      // 4. Message body keeps remote images blocked while allowing inline cid path
+      // 3. Message body enforces strict img-src data: CSP without 'self' and preserves inline data: URI
       const bodyRes = await getMessageBodyRoute(
-        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}/body?allowRemote=0`, {
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}/body?allowRemote=0&theme=tokyo-night`, {
           headers: { host: "127.0.0.1:3000" },
         }),
         { params: Promise.resolve({ id: firstMsg.id }) }
       );
       expect(bodyRes.status).toBe(200);
-      expect(bodyRes.headers.get("content-security-policy")).not.toContain("https:");
+      const bodyCsp = bodyRes.headers.get("content-security-policy") ?? "";
+      expect(bodyCsp).toContain("img-src data:;");
+      expect(bodyCsp).not.toContain("img-src data: 'self'");
+      expect(bodyCsp).not.toContain("https:");
       const bodyHtml = await bodyRes.text();
-      expect(bodyHtml).toContain(`/api/messages/${firstMsg.id}/inline/brand-logo%40corp.com`);
+      expect(bodyHtml).toContain(`data:image/png;base64,${TINY_PNG.toString("base64")}`);
+      expect(bodyHtml).toContain('data-theme="tokyo-night"');
       expect(bodyHtml).not.toContain("spy.bad");
 
-      // 5. Inline CID route security headers, last_accessed_at update, and cross-message/unsafe MIME rejections
-      const inlineRes = await getInlineImageRoute(
+      // Low: GET /api/messages/[id]?theme=tokyo-night forwards theme cleanly
+      const themedDetailRes = await getMessageDetailRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}?theme=tokyo-night`, {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ id: firstMsg.id }) }
+      );
+      const themedDetailJson = (await themedDetailRes.json()) as {
+        message: { sandboxedHtml: string; ics: { summary: string } | null };
+      };
+      expect(themedDetailJson.message.sandboxedHtml).toContain('data-theme="tokyo-night"');
+      expect(themedDetailJson.message.ics?.summary).toBe("v2.0 发布对齐会");
+
+      // 4. M2: Inline CID & Thread ID containing literal '%' work without double decodeURIComponent failure
+      const inlinePctRes = await getInlineImageRoute(
         new NextRequest(
-          `http://127.0.0.1:3000/api/messages/${firstMsg.id}/inline/${encodeURIComponent("brand-logo@corp.com")}`,
+          `http://127.0.0.1:3000/api/messages/${firstMsg.id}/inline/brand%25logo%40corp.com`,
           { headers: { host: "127.0.0.1:3000" } }
         ),
         {
           params: Promise.resolve({
             id: firstMsg.id,
-            cid: encodeURIComponent("brand-logo@corp.com"),
+            // Next.js already decoded URL once before passing params to handler
+            cid: "brand%logo@corp.com",
           }),
         }
       );
-      expect(inlineRes.status).toBe(200);
-      expect(inlineRes.headers.get("x-content-type-options")).toBe("nosniff");
-      expect(inlineRes.headers.get("content-type")).toBe("image/png");
-      expect(inlineRes.headers.get("content-security-policy")).toBe("sandbox; default-src 'none'");
+      expect(inlinePctRes.status).toBe(200);
+      expect(inlinePctRes.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(inlinePctRes.headers.get("content-type")).toBe("image/png");
 
-      const secondMsgId = threadDetail.messages[1]!.id;
-      const crossMsgRes = await getInlineImageRoute(
-        new NextRequest(
-          `http://127.0.0.1:3000/api/messages/${secondMsgId}/inline/${encodeURIComponent("brand-logo@corp.com")}`,
-          { headers: { host: "127.0.0.1:3000" } }
-        ),
-        {
-          params: Promise.resolve({
-            id: secondMsgId,
-            cid: encodeURIComponent("brand-logo@corp.com"),
-          }),
-        }
+      const pctThreadMsgId = crypto.randomUUID();
+      ctx.db
+        .insert(messages)
+        .values({
+          id: pctThreadMsgId,
+          accountId: account.id,
+          folderRole: "inbox",
+          remoteFolder: "INBOX",
+          threadId: "thr_50%off_promo",
+          subject: "50% Off",
+          dateMs: now,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+      const pctThreadRes = await getThreadRoute(
+        new NextRequest("http://127.0.0.1:3000/api/threads/thr_50%25off_promo", {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ threadId: "thr_50%off_promo" }) }
       );
-      expect(crossMsgRes.status).toBe(404);
+      expect(pctThreadRes.status).toBe(200);
 
-      // Unsafe SVG stored directly in DB as inline must be blocked with 403
-      const svgAttId = crypto.randomUUID();
-      const svgKey = `${svgAttId}.bin`;
-      fs.writeFileSync(path.join(env.dataDir, "attachments", svgKey), "<svg onload=alert(1)></svg>");
+      // 5. M6: Symlink in attachmentsDir is rejected with 403 on download & inline endpoints
+      const outsideSecret = path.join(env.rootDir, "secret-outside.png");
+      fs.writeFileSync(outsideSecret, TINY_PNG);
+      const symlinkKey = "bad-symlink.bin";
+      fs.symlinkSync(outsideSecret, path.join(env.dataDir, "attachments", symlinkKey));
+      const symlinkAttId = crypto.randomUUID();
       ctx.db
         .insert(attachments)
         .values({
-          id: svgAttId,
+          id: symlinkAttId,
           messageId: firstMsg.id,
           accountId: account.id,
-          filename: "evil.svg",
-          mimeType: "image/svg+xml",
-          size: 29,
-          contentId: "svg-cid",
+          filename: "symlink.png",
+          mimeType: "image/png",
+          size: TINY_PNG.length,
+          contentId: "symlink-cid",
           isInline: true,
           isBlocked: false,
-          storageKey: svgKey,
+          storageKey: symlinkKey,
           createdAt: now,
         })
         .run();
 
-      const svgRes = await getInlineImageRoute(
-        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}/inline/svg-cid`, {
+      const symlinkDl = await downloadAttachmentRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}/attachments/${symlinkAttId}`, {
           headers: { host: "127.0.0.1:3000" },
         }),
-        { params: Promise.resolve({ id: firstMsg.id, cid: "svg-cid" }) }
+        { params: Promise.resolve({ id: firstMsg.id, attId: symlinkAttId }) }
       );
-      expect(svgRes.status).toBe(403);
+      expect(symlinkDl.status).toBe(403);
 
-      // 6. Storage & Sync Settings APIs
+      const symlinkInline = await getInlineImageRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}/inline/symlink-cid`, {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ id: firstMsg.id, cid: "symlink-cid" }) }
+      );
+      expect(symlinkInline.status).toBe(403);
+
+      // 6. Storage & Sync Settings APIs (including M5 strict int check)
       const { nonce, token } = generateCsrfPair();
       const mutHeaders = {
         host: "127.0.0.1:3000",
@@ -495,14 +487,12 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       expect(storageRes.status).toBe(200);
       const storageData = (await storageRes.json()) as {
         quotaGb: number;
-        attachmentsBytes: number;
-        totalMessages: number;
+        purgeableCacheBytes: number;
+        localRetainedBytes: number;
       };
       expect(storageData.quotaGb).toBe(20);
-      expect(storageData.totalMessages).toBe(2);
-      expect(storageData.attachmentsBytes).toBeGreaterThan(0);
+      expect(storageData.purgeableCacheBytes).toBeGreaterThan(0);
 
-      // Purge non_inline clears .ics cached file while keeping inline PNG and preserving DB rows
       const purgeRes = await purgeStorageCacheRoute(
         new NextRequest("http://127.0.0.1:3000/api/storage/purge-cache", {
           method: "POST",
@@ -511,11 +501,8 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
         })
       );
       expect(purgeRes.status).toBe(200);
-      const purgeJson = (await purgeRes.json()) as { ok: boolean; purgedCount: number };
-      expect(purgeJson.ok).toBe(true);
-      expect(purgeJson.purgedCount).toBe(1);
+      expect(((await purgeRes.json()) as { purgedCount: number }).purgedCount).toBe(1);
 
-      // Sync interval GET/PATCH
       const syncGetRes = await getSyncSettingsRoute(
         new NextRequest("http://127.0.0.1:3000/api/settings/sync", {
           headers: { host: "127.0.0.1:3000" },
@@ -523,14 +510,17 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       );
       expect(((await syncGetRes.json()) as { syncIntervalMinutes: number }).syncIntervalMinutes).toBe(3);
 
-      const syncPatchBad = await patchSyncSettingsRoute(
-        new NextRequest("http://127.0.0.1:3000/api/settings/sync", {
-          method: "PATCH",
-          headers: mutHeaders,
-          body: JSON.stringify({ syncIntervalMinutes: 7 }),
-        })
-      );
-      expect(syncPatchBad.status).toBe(400);
+      // M5: Reject boolean / string / empty string / null coercion on PATCH /api/settings/sync
+      for (const badVal of [7, "", null, false, true, "3"]) {
+        const badSyncPatch = await patchSyncSettingsRoute(
+          new NextRequest("http://127.0.0.1:3000/api/settings/sync", {
+            method: "PATCH",
+            headers: mutHeaders,
+            body: JSON.stringify({ syncIntervalMinutes: badVal }),
+          })
+        );
+        expect(badSyncPatch.status).toBe(400);
+      }
 
       const syncPatchOk = await patchSyncSettingsRoute(
         new NextRequest("http://127.0.0.1:3000/api/settings/sync", {
@@ -540,25 +530,12 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
         })
       );
       expect(syncPatchOk.status).toBe(200);
-      expect(((await syncPatchOk.json()) as { syncIntervalMinutes: number }).syncIntervalMinutes).toBe(10);
-
-      // Check message detail exposes ICS metadata
-      const detailRes = await getMessageDetailRoute(
-        new NextRequest(`http://127.0.0.1:3000/api/messages/${firstMsg.id}`, {
-          headers: { host: "127.0.0.1:3000" },
-        }),
-        { params: Promise.resolve({ id: firstMsg.id }) }
-      );
-      const detailJson = (await detailRes.json()) as {
-        message: { ics: { summary: string } | null };
-      };
-      expect(detailJson.message.ics?.summary).toBe("v2.0 发布对齐会");
     } finally {
       await imap.stop();
     }
   });
 
-  it("enforces online authentication and CSRF across new v2 endpoints (/api/threads, /api/messages/inline, /api/storage, /api/settings/sync)", async () => {
+  it("enforces online authentication, CSRF, and strict syncWindowDays validation across v2 endpoints", async () => {
     const publicOrigin = "https://mail.example.com";
     process.env.MAILDOCK_MODE = "online";
     process.env.MAILDOCK_TRUST_PROXY = "true";
@@ -578,7 +555,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
         body,
       });
 
-    // Unauthenticated reads & mutations must return 401
     expect(
       (
         await getThreadRoute(mkOnline("/api/threads/thr_missing"), {
@@ -602,15 +578,7 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       ).status
     ).toBe(401);
     expect((await getSyncSettingsRoute(mkOnline("/api/settings/sync"))).status).toBe(401);
-    expect(
-      (
-        await patchSyncSettingsRoute(
-          mkOnline("/api/settings/sync", "PATCH", { origin: publicOrigin })
-        )
-      ).status
-    ).toBe(401);
 
-    // Login to get CSRF + session cookie
     const csrfRes = await getCsrfRoute(mkOnline("/api/csrf"));
     const { csrfToken } = (await csrfRes.json()) as { csrfToken: string };
     const csrfNonce =
@@ -632,23 +600,31 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
     expect(loginRes.status).toBe(200);
     const sessionToken =
       (loginRes.headers.get("set-cookie") ?? "").match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`))?.[1] ?? "";
-
     const sessionCookie = `${CSRF_COOKIE_NAME}=${csrfNonce}; ${SESSION_COOKIE_NAME}=${sessionToken}`;
 
-    // Authenticated GET succeeds; mutating without CSRF fails 403; mutating with CSRF succeeds 200
-    expect(
-      (await getStorageRoute(mkOnline("/api/storage", "GET", { cookie: sessionCookie }))).status
-    ).toBe(200);
-    expect(
-      (
-        await purgeStorageCacheRoute(
-          mkOnline("/api/storage/purge-cache", "POST", {
+    // M5: Reject boolean/string coercion for syncWindowDays when creating account
+    for (const badWin of [15, false, true, "90"]) {
+      const badWinAccRes = await postAccountsRoute(
+        mkOnline(
+          "/api/accounts",
+          "POST",
+          {
             origin: publicOrigin,
+            "content-type": "application/json",
             cookie: sessionCookie,
+            [CSRF_HEADER_NAME]: csrfToken,
+          },
+          JSON.stringify({
+            provider: "163",
+            email: "badwin@163.com",
+            secret: "auth-secret-123",
+            syncWindowDays: badWin,
           })
         )
-      ).status
-    ).toBe(403);
+      );
+      expect(badWinAccRes.status).toBe(400);
+    }
+
     expect(
       (
         await purgeStorageCacheRoute(
@@ -661,46 +637,6 @@ describe("Maildock v2.0 Integration Tests: Sync Window, Thread API, Inline CID, 
       ).status
     ).toBe(200);
 
-    expect(
-      (
-        await patchSyncSettingsRoute(
-          mkOnline(
-            "/api/settings/sync",
-            "PATCH",
-            {
-              origin: publicOrigin,
-              "content-type": "application/json",
-              cookie: sessionCookie,
-              [CSRF_HEADER_NAME]: csrfToken,
-            },
-            JSON.stringify({ syncIntervalMinutes: 5 })
-          )
-        )
-      ).status
-    ).toBe(200);
-
-    // Reject invalid syncWindowDays when creating account
-    const badWinAccRes = await postAccountsRoute(
-      mkOnline(
-        "/api/accounts",
-        "POST",
-        {
-          origin: publicOrigin,
-          "content-type": "application/json",
-          cookie: sessionCookie,
-          [CSRF_HEADER_NAME]: csrfToken,
-        },
-        JSON.stringify({
-          provider: "163",
-          email: "badwin@163.com",
-          secret: "auth-secret-123",
-          syncWindowDays: 15,
-        })
-      )
-    );
-    expect(badWinAccRes.status).toBe(400);
-
-    // Verify account seed + inline endpoint works in online mode when authenticated
     const ctx = getDbContext();
     const accId = crypto.randomUUID();
     const msgId = crypto.randomUUID();

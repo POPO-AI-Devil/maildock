@@ -118,6 +118,10 @@ function buildMessageIdLookupVariants(normId: string): string[] {
   return [`<${normId}>`, normId];
 }
 
+function escapeSqlLikePattern(val: string): string {
+  return val.replace(/[\\%_]/g, "\\$&");
+}
+
 /**
  * Resolves the canonical thread_id when persisting a message to SQLite, linking
  * to existing thread ancestors/siblings/children in the database and backfilling
@@ -185,15 +189,16 @@ export function resolveThreadIdForInsert(
 
     // Also check if another sibling message in DB shares the same root Reference / In-Reply-To
     const rootVariant = ancestorIds[0]!;
+    const escapedRoot = escapeSqlLikePattern(rootVariant);
     const siblings = ctx.sqlite
       .prepare(
         `SELECT id, thread_id AS threadId, message_id AS messageId, in_reply_to AS inReplyTo,
                 references_header AS referencesHeader, subject
          FROM messages
-         WHERE LOWER(in_reply_to) LIKE ? OR LOWER(references_header) LIKE ?
+         WHERE LOWER(in_reply_to) LIKE ? ESCAPE '\\' OR LOWER(references_header) LIKE ? ESCAPE '\\'
          LIMIT 5`
       )
-      .all(`%${rootVariant}%`, `%${rootVariant}%`) as Array<{
+      .all(`%${escapedRoot}%`, `%${escapedRoot}%`) as Array<{
       id: string;
       threadId: string | null;
       messageId: string | null;
@@ -218,15 +223,16 @@ export function resolveThreadIdForInsert(
   // 2. Out-of-order sync: check if an existing message in DB already references this messageId
   if (selfNormId) {
     const selfVariants = buildMessageIdLookupVariants(selfNormId);
+    const escapedSelf = escapeSqlLikePattern(selfNormId);
     const childRows = ctx.sqlite
       .prepare(
         `SELECT id, thread_id AS threadId, message_id AS messageId, in_reply_to AS inReplyTo,
                 references_header AS referencesHeader, subject
          FROM messages
-         WHERE LOWER(in_reply_to) IN (?, ?) OR LOWER(references_header) LIKE ?
+         WHERE LOWER(in_reply_to) IN (?, ?) OR LOWER(references_header) LIKE ? ESCAPE '\\'
          LIMIT 10`
       )
-      .all(selfVariants[0]!, selfVariants[1]!, `%${selfNormId}%`) as Array<{
+      .all(selfVariants[0]!, selfVariants[1]!, `%${escapedSelf}%`) as Array<{
       id: string;
       threadId: string | null;
       messageId: string | null;

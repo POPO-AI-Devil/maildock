@@ -1,10 +1,11 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useState, type RefObject } from "react";
 import type { ClientMessageDetail, ClientThreadDetail } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import { useMaildockTheme } from "@/lib/client/theme";
+import { serializeIcsEvent } from "@/lib/mail/ics-parser";
 import type { Locale } from "@/lib/themes";
 import type { IcsEventSummary } from "@/lib/v2-types";
 import { AccountBadge, AccountDot } from "./AccountBadge";
@@ -37,150 +38,6 @@ function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function escapeIcsOut(val: string): string {
-  return val
-    .replace(/\\/g, "\\\\")
-    .replace(/\r?\n/g, "\\n")
-    .replace(/,/g, "\\,")
-    .replace(/;/g, "\\;");
-}
-
-function formatUtcIcsStamp(ms: number): string {
-  const d = new Date(ms);
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return (
-    `${d.getUTCFullYear()}${pad(d.getUTCMonth() + 1)}${pad(d.getUTCDate())}` +
-    `T${pad(d.getUTCHours())}${pad(d.getUTCMinutes())}${pad(d.getUTCSeconds())}Z`
-  );
-}
-
-function buildExportIcsContent(ev: IcsEventSummary): string {
-  const now = Date.now();
-  const lines = [
-    "BEGIN:VCALENDAR",
-    "VERSION:2.0",
-    "PRODID:-//Maildock//Calendar Export//EN",
-    `METHOD:${ev.method || "PUBLISH"}`,
-    "BEGIN:VEVENT",
-    `UID:${escapeIcsOut(ev.uid || `maildock-${now}@local`)}`,
-    `DTSTAMP:${formatUtcIcsStamp(now)}`,
-    `SUMMARY:${escapeIcsOut(ev.summary)}`,
-  ];
-  if (ev.startAtMs !== null) {
-    lines.push(`DTSTART:${formatUtcIcsStamp(ev.startAtMs)}`);
-  }
-  if (ev.endAtMs !== null) {
-    lines.push(`DTEND:${formatUtcIcsStamp(ev.endAtMs)}`);
-  }
-  if (ev.location) lines.push(`LOCATION:${escapeIcsOut(ev.location)}`);
-  if (ev.description) lines.push(`DESCRIPTION:${escapeIcsOut(ev.description)}`);
-  if (ev.organizerEmail) {
-    const cn = ev.organizerName ? `;CN=${escapeIcsOut(ev.organizerName)}` : "";
-    lines.push(`ORGANIZER${cn}:mailto:${ev.organizerEmail}`);
-  }
-  for (const att of ev.attendees) {
-    const cn = att.name ? `;CN=${escapeIcsOut(att.name)}` : "";
-    lines.push(`ATTENDEE${cn}:mailto:${att.email}`);
-  }
-  if (ev.status) lines.push(`STATUS:${ev.status}`);
-  lines.push("END:VEVENT", "END:VCALENDAR");
-  return `${lines.join("\r\n")}\r\n`;
-}
-
-function blobToDataUrl(blob: Blob): Promise<string> {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onload = () => resolve(String(reader.result || ""));
-    reader.onerror = () => reject(new Error("Failed to read inline image"));
-    reader.readAsDataURL(blob);
-  });
-}
-
-function SandboxedEmailFrame({
-  detail,
-  themeId,
-  iframeTitle,
-}: {
-  detail: ClientMessageDetail;
-  themeId: string;
-  iframeTitle: string;
-}) {
-  const hasInlineImages = detail.attachments.some((a) => a.isInline && !a.isBlocked && a.isCached !== false);
-  const bodyUrl = `/api/messages/${encodeURIComponent(detail.id)}/body?allowRemote=${
-    detail.allowRemoteImages ? "1" : "0"
-  }&theme=${encodeURIComponent(themeId)}`;
-
-  const [resolvedSrcDoc, setResolvedSrcDoc] = useState<{
-    key: string;
-    html: string;
-  } | null>(null);
-
-  const frameKey = `${detail.id}-${detail.allowRemoteImages ? "remote" : "safe"}-${themeId}`;
-
-  useEffect(() => {
-    if (!hasInlineImages) {
-      return;
-    }
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const bodyRes = await fetch(bodyUrl, { credentials: "same-origin" });
-        if (!bodyRes.ok) return;
-        let html = await bodyRes.text();
-
-        const inlinePrefix = `/api/messages/${encodeURIComponent(detail.id)}/inline/`;
-        const matches = Array.from(
-          new Set(html.match(new RegExp(`${inlinePrefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}[^"'\\s>]+`, "g")) ?? [])
-        );
-
-        for (const inlinePath of matches) {
-          const imgRes = await fetch(inlinePath, { credentials: "same-origin" });
-          if (!imgRes.ok) continue;
-          const ct = (imgRes.headers.get("content-type") || "").toLowerCase();
-          if (!ct.startsWith("image/") || ct.includes("svg")) continue;
-          const dataUrl = await blobToDataUrl(await imgRes.blob());
-          if (dataUrl.startsWith("data:image/")) {
-            html = html.split(inlinePath).join(dataUrl);
-          }
-        }
-
-        if (!cancelled) {
-          setResolvedSrcDoc({ key: frameKey, html });
-        }
-      } catch {
-        // Fallback silently to direct src rendering
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-  }, [bodyUrl, detail.id, frameKey, hasInlineImages]);
-
-  if (hasInlineImages && resolvedSrcDoc && resolvedSrcDoc.key === frameKey) {
-    return (
-      <iframe
-        key={`${frameKey}-inline`}
-        title={iframeTitle}
-        sandbox="allow-popups allow-popups-to-escape-sandbox"
-        srcDoc={resolvedSrcDoc.html}
-        className="h-full min-h-[280px] w-full border-0 bg-[var(--md-surface)]"
-      />
-    );
-  }
-
-  return (
-    <iframe
-      key={frameKey}
-      title={iframeTitle}
-      sandbox="allow-popups allow-popups-to-escape-sandbox"
-      src={bodyUrl}
-      className="h-full min-h-[280px] w-full border-0 bg-[var(--md-surface)]"
-    />
-  );
 }
 
 function IcsInvitationCard({
@@ -235,7 +92,7 @@ function IcsInvitationCard({
       return;
     }
 
-    const icsText = buildExportIcsContent(event);
+    const icsText = serializeIcsEvent(event);
     const blob = new Blob([icsText], { type: "text/calendar;charset=utf-8" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -514,10 +371,14 @@ export function MessageReaderPane({
       {/* Sandboxed Body */}
       {viewMode === "html" ? (
         <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)]">
-          <SandboxedEmailFrame
-            detail={msg}
-            themeId={themeId}
-            iframeTitle={tr("reader.iframeTitle")}
+          <iframe
+            key={`${msg.id}-${msg.allowRemoteImages ? "remote" : "safe"}-${themeId}`}
+            title={tr("reader.iframeTitle")}
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            src={`/api/messages/${encodeURIComponent(msg.id)}/body?allowRemote=${
+              msg.allowRemoteImages ? "1" : "0"
+            }&theme=${encodeURIComponent(themeId)}`}
+            className="h-full min-h-[280px] w-full border-0 bg-[var(--md-surface)]"
           />
         </div>
       ) : (

@@ -11,12 +11,7 @@ export async function GET(
   if (denied) return denied;
 
   const { threadId: rawThreadId } = await context.params;
-  let threadId: string;
-  try {
-    threadId = decodeURIComponent(rawThreadId).trim();
-  } catch {
-    return NextResponse.json({ error: "无效的会话标识" }, { status: 400 });
-  }
+  const threadId = rawThreadId.trim();
 
   if (!threadId || threadId.length > 128 || /[\r\n\0]/.test(threadId)) {
     return NextResponse.json({ error: "无效的会话标识" }, { status: 400 });
