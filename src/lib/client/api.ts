@@ -3,6 +3,7 @@
 import type { AccountBadgeColorKey, MailProviderId, MailProviderPreset, SecurityMode } from "@/lib/presets";
 import type {
   AccountStorageBreakdown,
+  BillCategory,
   IcsEventSummary,
   ThreadSummary,
 } from "@/lib/v2-types";
@@ -472,6 +473,52 @@ export async function sendMessageJsonApi(payload: {
   references?: string;
 }): Promise<{ messageId: string }> {
   return apiRequest("/api/messages/send", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+}
+
+export type ClientBillingCycle = "monthly" | "yearly" | "quarterly" | "weekly" | "one_time" | null;
+
+export interface ClientBillMetadata {
+  isBill: boolean;
+  category: BillCategory;
+  vendor: string | null;
+  merchant: string | null;
+  amount: number | null;
+  currency: string | null;
+  formattedAmount: string | null;
+  invoiceNumber: string | null;
+  dueDateMs: number | null;
+  billingDateMs: number | null;
+  billingDate: string | null;
+  orderId: string | null;
+  isSubscription: boolean;
+  billingCycle: ClientBillingCycle;
+  confidence: number;
+  extractedAt: number;
+}
+
+export interface ClientBillResponse {
+  messageId: string;
+  bill: ClientBillMetadata;
+  financeTrackerConfigured: boolean;
+  exports: {
+    json: Record<string, unknown>;
+    csv: string;
+  };
+}
+
+export async function fetchMessageBillApi(messageId: string): Promise<ClientBillResponse> {
+  return apiRequest(`/api/messages/${encodeURIComponent(messageId)}/bill`);
+}
+
+export async function pushBillToFinanceTrackerApi(payload: {
+  messageId: string;
+  confirm: true;
+}): Promise<{ ok: boolean; pushed: boolean; messageId: string }> {
+  return apiRequest("/api/integrations/finance-tracker/push", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),

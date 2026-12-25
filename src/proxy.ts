@@ -13,6 +13,13 @@ const PUBLIC_API_PATHS = new Set([
   "/api/auth/session",
 ]);
 
+const PUBLIC_STATIC_SHELL_PATHS = new Set([
+  "/icon.svg",
+  "/favicon.ico",
+  "/manifest.webmanifest",
+  "/sw.js",
+]);
+
 export function proxy(request: NextRequest): NextResponse {
   const cfg = loadRuntimeConfigSafe();
   if (!cfg.ok) {
@@ -56,7 +63,7 @@ export function proxy(request: NextRequest): NextResponse {
   }
 
   if (
-    (pathname === "/icon.svg" || pathname === "/favicon.ico") &&
+    PUBLIC_STATIC_SHELL_PATHS.has(pathname) &&
     (request.method === "GET" || request.method === "HEAD")
   ) {
     return NextResponse.next();
