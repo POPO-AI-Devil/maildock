@@ -26,9 +26,16 @@ import {
   ShieldCheckIcon,
   SlidersIcon,
 } from "./Icons";
+import { SecurityCenterPanel } from "./SecurityCenterPanel";
 import { StorageSettingsPanel } from "./StorageSettingsPanel";
 
-export type SettingsTab = "appearance" | "language" | "reading" | "storage" | "system";
+export type SettingsTab =
+  | "appearance"
+  | "language"
+  | "reading"
+  | "storage"
+  | "security"
+  | "system";
 
 interface SettingsModalProps {
   open: boolean;
@@ -73,6 +80,7 @@ function SettingsModalContent({
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
     { id: "storage", label: tr("settings.tab.storage"), icon: HardDriveIcon },
+    { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
     { id: "system", label: tr("settings.tab.system"), icon: InfoCircleIcon },
   ];
 
@@ -539,6 +547,17 @@ function SettingsModalContent({
             )}
 
             {activeTab === "storage" && <StorageSettingsPanel />}
+
+            {activeTab === "security" && (
+              <SecurityCenterPanel
+                authMode={authMode}
+                username={username}
+                onOpenAccounts={() => {
+                  onClose();
+                  onOpenAccounts();
+                }}
+              />
+            )}
 
             {activeTab === "system" && (
               <div className="space-y-5">

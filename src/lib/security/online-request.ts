@@ -187,13 +187,16 @@ export function validateOnlineHostAndOrigin(
   const isMutating = method !== "GET" && method !== "HEAD" && method !== "OPTIONS";
   const pathname = req.url ? safeExtractPathname(req.url) : "";
   const isApi = options?.isApiRequest ?? pathname.startsWith("/api/");
+  const isOAuthCallbackNav =
+    !isMutating && /^\/api\/oauth\/(?:gmail|outlook)\/callback$/.test(pathname);
+  const secFetchMode = req.headers.get("sec-fetch-mode")?.trim().toLowerCase();
 
   const secFetchSite = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
   if (secFetchSite) {
     const allowedFetchSite =
       secFetchSite === "same-origin" ||
       secFetchSite === "none" ||
-      (!isMutating && !isApi && req.headers.get("sec-fetch-mode")?.toLowerCase() === "navigate");
+      (!isMutating && (!isApi || isOAuthCallbackNav) && secFetchMode === "navigate");
     if (!allowedFetchSite) {
       return {
         ok: false,
@@ -215,8 +218,13 @@ export function validateOnlineHostAndOrigin(
   }
 
   // Enforce same-origin Referer on mutating requests and API calls, while allowing
-  // cross-site top-level GET page navigations (e.g. external links to / or /login).
-  if ((isMutating || isApi) && referer && !parseOriginOrRefererMatches(referer, config.publicOrigin.origin)) {
+  // cross-site top-level GET page navigations (e.g. external links to / or /login)
+  // and OAuth2 provider redirects to /api/oauth/{gmail,outlook}/callback.
+  if (
+    (isMutating || (isApi && !isOAuthCallbackNav)) &&
+    referer &&
+    !parseOriginOrRefererMatches(referer, config.publicOrigin.origin)
+  ) {
     return {
       ok: false,
       status: 403,
