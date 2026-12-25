@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { SecurityConfigError, getStoragePaths } from "./config-isolation";
+import { getMasterKey } from "./crypto";
 import {
   MIN_AUTH_PASSWORD_LENGTH,
   hashPasswordScrypt,
@@ -113,10 +114,17 @@ export function parseStrictPublicOrigin(rawOrigin: string | undefined): PublicOr
   }
 
   const hostname = parsed.hostname.toLowerCase();
-  if (!hostname || hostname === "0.0.0.0" || hostname === "::" || hostname.includes("..")) {
+  if (
+    !hostname ||
+    hostname === "0.0.0.0" ||
+    hostname === "::" ||
+    hostname === "[::]" ||
+    hostname.includes("..") ||
+    hostname.endsWith(".")
+  ) {
     throw new SecurityConfigError(
       "INVALID_PUBLIC_ORIGIN",
-      "MAILDOCK_PUBLIC_ORIGIN 域名无效。"
+      "MAILDOCK_PUBLIC_ORIGIN 域名或 IP 地址无效。"
     );
   }
 
@@ -126,6 +134,22 @@ export function parseStrictPublicOrigin(rawOrigin: string | undefined): PublicOr
     port: parsed.port || "443",
     hostWithOptionalPort: parsed.host.toLowerCase(),
   };
+}
+
+function assertHighEntropySecretBytes(buf: Buffer): Buffer {
+  if (buf.length < MIN_SESSION_SECRET_BYTES) {
+    throw new SecurityConfigError(
+      "INVALID_SESSION_SECRET",
+      "MAILDOCK_SESSION_SECRET 长度必须至少为 32 字节。"
+    );
+  }
+  if (new Set(buf).size < 8) {
+    throw new SecurityConfigError(
+      "INVALID_SESSION_SECRET",
+      "MAILDOCK_SESSION_SECRET 熵值过低，请使用至少 32 字节的随机密钥。"
+    );
+  }
+  return buf;
 }
 
 function parseSessionSecretMaterial(raw: string): Buffer {
@@ -145,7 +169,7 @@ function parseSessionSecretMaterial(raw: string): Buffer {
         "十六进制格式的 MAILDOCK_SESSION_SECRET 长度至少需要 64 个字符（32 字节）。"
       );
     }
-    return Buffer.from(trimmed, "hex");
+    return assertHighEntropySecretBytes(Buffer.from(trimmed, "hex"));
   }
 
   // Base64 encoded >= 32 bytes
@@ -155,28 +179,12 @@ function parseSessionSecretMaterial(raw: string): Buffer {
       b64.length >= MIN_SESSION_SECRET_BYTES &&
       b64.toString("base64").replace(/=+$/, "") === trimmed.replace(/=+$/, "")
     ) {
-      return b64;
+      return assertHighEntropySecretBytes(b64);
     }
   }
 
   // Raw high-entropy UTF-8 string >= 32 bytes
-  const utf8Buf = Buffer.from(trimmed, "utf8");
-  if (utf8Buf.length < MIN_SESSION_SECRET_BYTES) {
-    throw new SecurityConfigError(
-      "INVALID_SESSION_SECRET",
-      "MAILDOCK_SESSION_SECRET 长度必须至少为 32 字节。"
-    );
-  }
-
-  const distinctChars = new Set(trimmed).size;
-  if (distinctChars < 8) {
-    throw new SecurityConfigError(
-      "INVALID_SESSION_SECRET",
-      "MAILDOCK_SESSION_SECRET 熵值过低，请使用至少 32 字节的随机密钥。"
-    );
-  }
-
-  return utf8Buf;
+  return assertHighEntropySecretBytes(Buffer.from(trimmed, "utf8"));
 }
 
 function readOrInitSessionKeyFile(sessionKeyFilePath: string): Buffer {
@@ -297,6 +305,9 @@ function resolveOnlinePasswordVerifier(): ParsedScryptHash {
 
 export function getRuntimeSecurityConfig(): RuntimeSecurityConfig {
   const mode = getMaildockMode();
+  // Fail closed on invalid MAILDOCK_MASTER_KEY or key/data isolation violations at startup & per guard
+  getMasterKey();
+
   if (mode === "local") {
     return { mode: "local" };
   }

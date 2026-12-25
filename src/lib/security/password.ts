@@ -81,7 +81,7 @@ export function parseScryptHash(rawHash: string): ParsedScryptHash {
     !Number.isInteger(p) ||
     p < 1 ||
     p > 8 ||
-    128 * n * r > SCRYPT_MAXMEM_BYTES
+    128 * n * (r + p + 2) > SCRYPT_MAXMEM_BYTES
   ) {
     throw new SecurityConfigError(
       "INVALID_PASSWORD_HASH",

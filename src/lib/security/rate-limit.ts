@@ -6,58 +6,79 @@ interface RateLimitBucket {
   failures: number[];
 }
 
-const buckets = new Map<string, RateLimitBucket>();
+const ipBuckets = new Map<string, RateLimitBucket>();
+const userBuckets = new Map<string, RateLimitBucket>();
 
-function pruneBucket(key: string, nowMs: number): RateLimitBucket | null {
-  const existing = buckets.get(key);
+function pruneBucket(
+  store: Map<string, RateLimitBucket>,
+  key: string,
+  nowMs: number
+): RateLimitBucket | null {
+  const existing = store.get(key);
   if (!existing) return null;
 
   const cutoff = nowMs - LOGIN_RATE_LIMIT_WINDOW_MS;
   const fresh = existing.failures.filter((ts) => ts > cutoff);
   if (fresh.length === 0) {
-    buckets.delete(key);
+    store.delete(key);
     return null;
   }
   existing.failures = fresh;
   // Refresh insertion order for LRU eviction behavior
-  buckets.delete(key);
-  buckets.set(key, existing);
+  store.delete(key);
+  store.set(key, existing);
   return existing;
 }
 
-function evictIfAtCapacity(nowMs: number): void {
-  if (buckets.size < LOGIN_RATE_LIMIT_MAX_ENTRIES) return;
+function evictIfAtCapacity(store: Map<string, RateLimitBucket>, nowMs: number): void {
+  if (store.size < LOGIN_RATE_LIMIT_MAX_ENTRIES) return;
 
   const cutoff = nowMs - LOGIN_RATE_LIMIT_WINDOW_MS;
-  for (const [k, bucket] of buckets.entries()) {
+  for (const [k, bucket] of store.entries()) {
     const fresh = bucket.failures.filter((ts) => ts > cutoff);
     if (fresh.length === 0) {
-      buckets.delete(k);
+      store.delete(k);
     } else {
       bucket.failures = fresh;
     }
-    if (buckets.size < LOGIN_RATE_LIMIT_MAX_ENTRIES) return;
+    if (store.size < LOGIN_RATE_LIMIT_MAX_ENTRIES) return;
   }
 
-  // Still at capacity: evict oldest entries until below limit
-  while (buckets.size >= LOGIN_RATE_LIMIT_MAX_ENTRIES) {
-    const oldestKey = buckets.keys().next().value;
+  while (store.size >= LOGIN_RATE_LIMIT_MAX_ENTRIES) {
+    const oldestKey = store.keys().next().value;
     if (oldestKey === undefined) break;
-    buckets.delete(oldestKey);
+    store.delete(oldestKey);
   }
 }
 
-function buildRateKeys(clientIp: string, username: string): string[] {
-  const keys: string[] = [];
-  const normalizedIp = clientIp.trim().toLowerCase();
-  if (normalizedIp) {
-    keys.push(`ip:${normalizedIp}`);
+function normalizeIpKey(clientIp: string): string | null {
+  const normalized = clientIp.trim().toLowerCase();
+  return normalized ? normalized : null;
+}
+
+function normalizeUserKey(username: string): string | null {
+  const normalized = username.trim().toLowerCase().slice(0, 128);
+  return normalized ? normalized : null;
+}
+
+function recordInStore(
+  store: Map<string, RateLimitBucket>,
+  key: string | null,
+  nowMs: number
+): void {
+  if (!key) return;
+  const existing = pruneBucket(store, key, nowMs);
+  if (existing) {
+    existing.failures.push(nowMs);
+    if (existing.failures.length > LOGIN_RATE_LIMIT_MAX_FAILURES) {
+      existing.failures = existing.failures.slice(-LOGIN_RATE_LIMIT_MAX_FAILURES);
+    }
+    store.delete(key);
+    store.set(key, existing);
+  } else {
+    evictIfAtCapacity(store, nowMs);
+    store.set(key, { failures: [nowMs] });
   }
-  const normalizedUser = username.trim().toLowerCase();
-  if (normalizedUser) {
-    keys.push(`user:${normalizedUser.slice(0, 128)}`);
-  }
-  return keys;
 }
 
 export function checkLoginRateLimit(
@@ -67,8 +88,14 @@ export function checkLoginRateLimit(
 ): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
   let maxRetryAfterSeconds = 0;
 
-  for (const key of buildRateKeys(clientIp, username)) {
-    const bucket = pruneBucket(key, nowMs);
+  const checks: Array<[Map<string, RateLimitBucket>, string | null]> = [
+    [ipBuckets, normalizeIpKey(clientIp)],
+    [userBuckets, normalizeUserKey(username)],
+  ];
+
+  for (const [store, key] of checks) {
+    if (!key) continue;
+    const bucket = pruneBucket(store, key, nowMs);
     if (bucket && bucket.failures.length >= LOGIN_RATE_LIMIT_MAX_FAILURES) {
       const oldest = bucket.failures[0]!;
       const retryMs = Math.max(1000, oldest + LOGIN_RATE_LIMIT_WINDOW_MS - nowMs);
@@ -90,32 +117,22 @@ export function recordFailedLoginAttempt(
   username: string,
   nowMs: number = Date.now()
 ): void {
-  for (const key of buildRateKeys(clientIp, username)) {
-    const existing = pruneBucket(key, nowMs);
-    if (existing) {
-      existing.failures.push(nowMs);
-      if (existing.failures.length > LOGIN_RATE_LIMIT_MAX_FAILURES) {
-        existing.failures = existing.failures.slice(-LOGIN_RATE_LIMIT_MAX_FAILURES);
-      }
-      buckets.delete(key);
-      buckets.set(key, existing);
-    } else {
-      evictIfAtCapacity(nowMs);
-      buckets.set(key, { failures: [nowMs] });
-    }
-  }
+  recordInStore(ipBuckets, normalizeIpKey(clientIp), nowMs);
+  recordInStore(userBuckets, normalizeUserKey(username), nowMs);
 }
 
 export function clearLoginRateLimit(clientIp: string, username: string): void {
-  for (const key of buildRateKeys(clientIp, username)) {
-    buckets.delete(key);
-  }
+  const ipKey = normalizeIpKey(clientIp);
+  if (ipKey) ipBuckets.delete(ipKey);
+  const userKey = normalizeUserKey(username);
+  if (userKey) userBuckets.delete(userKey);
 }
 
 export function resetLoginRateLimiter(): void {
-  buckets.clear();
+  ipBuckets.clear();
+  userBuckets.clear();
 }
 
-export function getLoginRateLimiterSize(): number {
-  return buckets.size;
+export function getLoginRateLimiterSizes(): { ip: number; user: number } {
+  return { ip: ipBuckets.size, user: userBuckets.size };
 }

@@ -1,8 +1,10 @@
+import crypto from "node:crypto";
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { GET as getCsrfRoute } from "@/app/api/csrf/route";
 import { redactString, redactValue } from "@/lib/logger";
 import { SecurityConfigError } from "@/lib/security/config-isolation";
 import { extractOnlineClientIp, validateOnlineHostAndOrigin } from "@/lib/security/online-request";
@@ -13,7 +15,7 @@ import {
   LOGIN_RATE_LIMIT_WINDOW_MS,
   checkLoginRateLimit,
   clearLoginRateLimit,
-  getLoginRateLimiterSize,
+  getLoginRateLimiterSizes,
   recordFailedLoginAttempt,
 } from "@/lib/security/rate-limit";
 import {
@@ -91,21 +93,34 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
     expect(fs.readdirSync(env.dataDir)).toEqual([]);
   });
 
-  it("validates MAILDOCK_SESSION_SECRET length/entropy or auto-generates 0600 session.key in isolated keyDir", () => {
+  it("validates MAILDOCK_SESSION_SECRET length/entropy or auto-generates 0600 session.key in isolated keyDir", async () => {
     process.env.MAILDOCK_MODE = "online";
     process.env.MAILDOCK_PUBLIC_ORIGIN = "https://mail.example.com";
     process.env.MAILDOCK_AUTH_USERNAME = "admin";
     process.env.MAILDOCK_AUTH_PASSWORD_HASH = hashPasswordScrypt("StrongMailPass#2026");
 
-    // Reject weak or short session secrets (including 16-byte hex)
+    // Reject weak, short, or low-entropy session secrets across hex, base64, and utf8
     for (const badSecret of [
       "too-short",
       "0123456789abcdef0123456789abcdef", // 32 hex chars = only 16 bytes
+      "0000000000000000000000000000000000000000000000000000000000000000", // 64 hex zeros (low entropy)
+      Buffer.alloc(32, 0x41).toString("base64"), // base64 repeated byte (low entropy)
       "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
     ]) {
       process.env.MAILDOCK_SESSION_SECRET = badSecret;
       expect(() => getRuntimeSecurityConfig()).toThrow(SecurityConfigError);
     }
+
+    // Invalid MAILDOCK_MASTER_KEY must fail closed in getRuntimeSecurityConfig and return 503 on /api/csrf
+    process.env.MAILDOCK_MASTER_KEY = "not-a-valid-32-byte-key";
+    expect(() => getRuntimeSecurityConfig()).toThrow(SecurityConfigError);
+    const csrf503 = await getCsrfRoute(
+      new NextRequest("https://mail.example.com/api/csrf", {
+        headers: { host: "mail.example.com", "x-forwarded-proto": "https" },
+      })
+    );
+    expect(csrf503.status).toBe(503);
+    delete process.env.MAILDOCK_MASTER_KEY;
 
     // Omit MAILDOCK_SESSION_SECRET -> auto-create 0600 session.key in secretsDir (outside dataDir)
     delete process.env.MAILDOCK_SESSION_SECRET;
@@ -141,9 +156,29 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
         stdio: "pipe",
       })
     ).toThrow();
+
+    // [Low-5] Reject scrypt parameters exceeding OpenSSL maxmem formula 128 * n * (r + p + 2)
+    const salt = crypto.randomBytes(16).toString("base64url");
+    const dummyDigest = crypto.randomBytes(64).toString("base64url");
+    expect(() => parseScryptHash(`scrypt:131072:8:1:${salt}:${dummyDigest}`)).toThrow(
+      SecurityConfigError
+    );
+
+    // Boundary scrypt parameter (n=65536, r=8, p=1 => 128*65536*11 <= 128MiB) must execute cleanly
+    const boundarySalt = crypto.randomBytes(16);
+    const boundaryDerived = crypto.scryptSync("BoundaryPassword#2026", boundarySalt, 64, {
+      N: 65536,
+      r: 8,
+      p: 1,
+      maxmem: 128 * 1024 * 1024,
+    });
+    const boundaryParsed = parseScryptHash(
+      `scrypt:65536:8:1:${boundarySalt.toString("base64url")}:${boundaryDerived.toString("base64url")}`
+    );
+    expect(verifyScryptPassword("BoundaryPassword#2026", boundaryParsed)).toBe(true);
   });
 
-  it("enforces sliding-window login rate limits across IP and username dimensions with bounded memory", () => {
+  it("enforces sliding-window login rate limits across split IP & username buckets with bounded memory", () => {
     const t0 = 1_700_000_000_000;
     const ip = "203.0.113.42";
     const user = "admin";
@@ -165,6 +200,15 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
     // Same IP targeting another username is ALSO blocked (IP dimension)
     expect(checkLoginRateLimit(ip, "other-user", t0 + 10_000).allowed).toBe(false);
 
+    // [Medium-2] Flooding >10k distinct usernames must NOT evict the locked IP bucket
+    for (let i = 0; i < LOGIN_RATE_LIMIT_MAX_ENTRIES + 50; i++) {
+      recordFailedLoginAttempt(`198.51.100.${i % 250}`, `flood-user-${i}`, t0 + 20_000 + i);
+    }
+    const sizes = getLoginRateLimiterSizes();
+    expect(sizes.ip).toBeLessThanOrEqual(LOGIN_RATE_LIMIT_MAX_ENTRIES);
+    expect(sizes.user).toBeLessThanOrEqual(LOGIN_RATE_LIMIT_MAX_ENTRIES);
+    expect(checkLoginRateLimit(ip, "fresh-user", t0 + 30_000).allowed).toBe(false);
+
     // Window expires after 15 minutes
     expect(
       checkLoginRateLimit(ip, user, t0 + LOGIN_RATE_LIMIT_WINDOW_MS + 5000).allowed
@@ -174,22 +218,33 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
     clearLoginRateLimit(ip, user);
     expect(checkLoginRateLimit(ip, user, t0 + 10_000).allowed).toBe(true);
 
-    // Memory exhaustion DoS protection caps tracked entries
-    for (let i = 0; i < LOGIN_RATE_LIMIT_MAX_ENTRIES + 50; i++) {
-      recordFailedLoginAttempt(`198.51.100.${i % 250}`, `u-${i}`, t0 + i);
-    }
-    expect(getLoginRateLimiterSize()).toBeLessThanOrEqual(LOGIN_RATE_LIMIT_MAX_ENTRIES);
-
-    // Rightmost X-Forwarded-For hop prevents leftmost IP spoofing bypass
+    // [Medium-2] Prefer rightmost valid X-Forwarded-For over spoofed X-Real-IP; validate via net.isIP
     const spoofedReq = new NextRequest("http://mail.example.com/api/auth/login", {
       headers: {
+        "x-real-ip": "198.51.100.1",
         "x-forwarded-for": "10.0.0.1, 203.0.113.77",
       },
     });
     expect(extractOnlineClientIp(spoofedReq, true)).toBe("203.0.113.77");
+
+    const invalidXffFallbackReq = new NextRequest("http://mail.example.com/api/auth/login", {
+      headers: {
+        "x-real-ip": "203.0.113.88",
+        "x-forwarded-for": "not-an-ip",
+      },
+    });
+    expect(extractOnlineClientIp(invalidXffFallbackReq, true)).toBe("203.0.113.88");
+
+    const totallyInvalidIpReq = new NextRequest("http://mail.example.com/api/auth/login", {
+      headers: {
+        "x-real-ip": "spoofed-host",
+        "x-forwarded-for": "bad-ip",
+      },
+    });
+    expect(extractOnlineClientIp(totallyInvalidIpReq, true)).toBe("direct");
   });
 
-  it("strictly validates Host, Origin, Referer, X-Forwarded-Proto, and blocks @evil.com bypasses in online mode", () => {
+  it("strictly validates Host, Origin, Referer, X-Forwarded-Proto, loopback healthcheck, cross-site navigation, and bare-IP origins", () => {
     process.env.MAILDOCK_MODE = "online";
     process.env.MAILDOCK_TRUST_PROXY = "true";
     process.env.MAILDOCK_PUBLIC_ORIGIN = "https://mail.example.com";
@@ -210,6 +265,32 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
       },
     });
     expect(validateOnlineHostAndOrigin(okReq, cfg, { isApiRequest: true }).ok).toBe(true);
+
+    // [Medium-3] Cross-site top-level GET page navigation with external Referer is allowed
+    const crossSiteNavReq = new NextRequest("http://maildock:3000/login", {
+      method: "GET",
+      headers: {
+        host: "mail.example.com",
+        "x-forwarded-proto": "https",
+        "sec-fetch-site": "cross-site",
+        "sec-fetch-mode": "navigate",
+        referer: "https://www.google.com/search?q=maildock",
+      },
+    });
+    expect(validateOnlineHostAndOrigin(crossSiteNavReq, cfg, { isApiRequest: false }).ok).toBe(true);
+
+    // External Referer on API GET or mutating POST remains blocked
+    const apiExternalRefererReq = new NextRequest("http://maildock:3000/api/accounts", {
+      method: "GET",
+      headers: {
+        host: "mail.example.com",
+        "x-forwarded-proto": "https",
+        referer: "https://evil.com/page",
+      },
+    });
+    expect(validateOnlineHostAndOrigin(apiExternalRefererReq, cfg, { isApiRequest: true }).ok).toBe(
+      false
+    );
 
     // Reject Host / Origin / Referer bypass attempts
     const evilHosts = [
@@ -257,12 +338,67 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
     });
     expect(validateOnlineHostAndOrigin(noOriginPost, cfg, { isApiRequest: true }).ok).toBe(false);
 
-    // Internal Docker HEALTHCHECK works ONLY on /api/health without forwarded/origin headers
-    const healthReq = new NextRequest("http://127.0.0.1:3000/api/health", {
+    // [High-1] Internal container healthcheck works with Next.js 16 injected loopback forwarding headers ONLY on /api/health
+    const healthReqPlain = new NextRequest("http://127.0.0.1:3000/api/health", {
       headers: { host: "127.0.0.1:3000" },
     });
-    expect(validateOnlineHostAndOrigin(healthReq, cfg, { isHealthCheck: true }).ok).toBe(true);
-    expect(validateOnlineHostAndOrigin(healthReq, cfg, { isApiRequest: true }).ok).toBe(false);
+    expect(validateOnlineHostAndOrigin(healthReqPlain, cfg, { isHealthCheck: true }).ok).toBe(true);
+    expect(validateOnlineHostAndOrigin(healthReqPlain, cfg, { isApiRequest: true }).ok).toBe(false);
+
+    const healthReqNextInjected = new NextRequest("http://127.0.0.1:3000/api/health", {
+      headers: {
+        host: "127.0.0.1:3000",
+        "x-forwarded-host": "127.0.0.1:3000",
+        "x-forwarded-proto": "http",
+        "x-forwarded-for": "::ffff:127.0.0.1",
+      },
+    });
+    expect(validateOnlineHostAndOrigin(healthReqNextInjected, cfg, { isHealthCheck: true }).ok).toBe(
+      true
+    );
+    expect(validateOnlineHostAndOrigin(healthReqNextInjected, cfg, { isApiRequest: true }).ok).toBe(
+      false
+    );
+
+    // Reject forged headers on loopback /api/health
+    const badHeaderSets: Array<Record<string, string>> = [
+      { host: "127.0.0.1:3000", "x-forwarded-for": "8.8.8.8", "x-forwarded-proto": "http" },
+      {
+        host: "127.0.0.1:3000",
+        "x-forwarded-for": "127.0.0.1, 10.0.0.1",
+        "x-forwarded-proto": "http",
+      },
+      { host: "127.0.0.1:3000", "x-real-ip": "1.2.3.4", "x-forwarded-proto": "http" },
+      { host: "127.0.0.1:3000", "x-forwarded-host": "evil.com", "x-forwarded-proto": "http" },
+      { host: "127.0.0.1:3000", "x-forwarded-proto": "https" },
+    ];
+    for (const badHeaders of badHeaderSets) {
+      const forgedHealthReq = new NextRequest("http://127.0.0.1:3000/api/health", {
+        headers: badHeaders,
+      });
+      expect(validateOnlineHostAndOrigin(forgedHealthReq, cfg, { isHealthCheck: true }).ok).toBe(
+        false
+      );
+    }
+
+    // Bare-IP MAILDOCK_PUBLIC_ORIGIN support (https://<IP> and https://<IP>:<port>)
+    process.env.MAILDOCK_PUBLIC_ORIGIN = "https://203.0.113.10:8443";
+    const ipCfg = getRuntimeSecurityConfig() as OnlineRuntimeConfig;
+    expect(ipCfg.publicOrigin.origin).toBe("https://203.0.113.10:8443");
+    const ipOkReq = new NextRequest("http://maildock:3000/api/auth/login", {
+      method: "POST",
+      headers: {
+        host: "203.0.113.10:8443",
+        "x-forwarded-proto": "https",
+        "x-forwarded-host": "203.0.113.10:8443",
+        origin: "https://203.0.113.10:8443",
+      },
+    });
+    expect(validateOnlineHostAndOrigin(ipOkReq, ipCfg, { isApiRequest: true }).ok).toBe(true);
+    const ipWrongPortReq = new NextRequest("http://maildock:3000/api/accounts", {
+      headers: { host: "203.0.113.10", "x-forwarded-proto": "https" },
+    });
+    expect(validateOnlineHostAndOrigin(ipWrongPortReq, ipCfg, { isApiRequest: true }).ok).toBe(false);
   });
 
   it("redacts scrypt hashes, session secrets, and session cookies in logs", () => {

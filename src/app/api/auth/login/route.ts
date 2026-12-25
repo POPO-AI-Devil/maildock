@@ -15,10 +15,60 @@ import {
   recordFailedLoginAttempt,
 } from "@/lib/security/rate-limit";
 
+const MAX_LOGIN_BODY_BYTES = 16 * 1024;
+
 const loginSchema = z.object({
   username: z.string().trim().min(1, "请输入用户名").max(128),
   password: z.string().min(1, "请输入密码").max(512),
 });
+
+async function readBoundedLoginJson(req: NextRequest): Promise<
+  | { ok: true; data: unknown }
+  | { ok: false; status: number; error: string }
+> {
+  const contentLengthHeader = req.headers.get("content-length");
+  if (contentLengthHeader) {
+    const len = Number(contentLengthHeader);
+    if (Number.isFinite(len) && len > MAX_LOGIN_BODY_BYTES) {
+      return { ok: false, status: 413, error: "登录请求体过大。" };
+    }
+  }
+
+  let rawText: string;
+  if (req.body) {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > MAX_LOGIN_BODY_BYTES) {
+            await reader.cancel();
+            return { ok: false, status: 413, error: "登录请求体过大。" };
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    rawText = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+  } else {
+    rawText = await req.text();
+    if (Buffer.byteLength(rawText, "utf8") > MAX_LOGIN_BODY_BYTES) {
+      return { ok: false, status: 413, error: "登录请求体过大。" };
+    }
+  }
+
+  try {
+    return { ok: true, data: JSON.parse(rawText) };
+  } catch {
+    return { ok: false, status: 400, error: "请求体必须为合法 JSON" };
+  }
+}
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req, { allowUnauthenticated: true });
@@ -34,9 +84,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
   }
 
+  const rawBody = await readBoundedLoginJson(req);
+  if (!rawBody.ok) {
+    return NextResponse.json({ error: rawBody.error }, { status: rawBody.status });
+  }
+
   let parsed: z.infer<typeof loginSchema>;
   try {
-    parsed = loginSchema.parse(await req.json());
+    parsed = loginSchema.parse(rawBody.data);
   } catch (err) {
     if (err instanceof ZodError) {
       return NextResponse.json(
@@ -44,7 +99,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400 }
       );
     }
-    return NextResponse.json({ error: "请求体必须为合法 JSON" }, { status: 400 });
+    return NextResponse.json({ error: "用户名或密码格式无效" }, { status: 400 });
   }
 
   const clientIp = extractOnlineClientIp(req, cfg.config.trustProxy);

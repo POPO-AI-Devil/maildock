@@ -11,6 +11,12 @@ services:
     # 严禁将 3000 端口映射到宿主机公网，仅在内部 Docker 网络向 Caddy 暴露
     expose:
       - "3000"
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
     environment:
       NODE_ENV: production
       HOSTNAME: "0.0.0.0"
@@ -50,9 +56,9 @@ services:
       - "443:443/udp"
     environment:
       MAILDOCK_DOMAIN: "${MAILDOCK_DOMAIN:?请在 .env.online 中配置 MAILDOCK_DOMAIN}"
-      CADDY_ACME_EMAIL: "${CADDY_ACME_EMAIL:?请在 .env.online 中配置 CADDY_ACME_EMAIL}"
+      CADDY_ACME_EMAIL: "${CADDY_ACME_EMAIL:-}"
     volumes:
-      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${CADDYFILE_PATH:-./deploy/Caddyfile}:/etc/caddy/Caddyfile:ro
       - caddy_data:/data
       - caddy_config:/config
     networks:

@@ -405,4 +405,119 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
       ).status
     ).toBe(401);
   });
+
+  it("supports cross-site top-level navigation, enforces CSRF no-store and 16KiB login body cap, and works with bare public IP origin", async () => {
+    // [Medium-3] External Referer on cross-site top-level GET navigation reaches /login cleanly
+    const navToRoot = proxy(
+      makeOnlineRequest("/", {
+        headers: {
+          "sec-fetch-site": "cross-site",
+          "sec-fetch-mode": "navigate",
+          referer: "https://external.example.org/bookmark",
+        },
+      })
+    );
+    expect(navToRoot.status).toBe(307);
+    expect(navToRoot.headers.get("location")).toBe(`${PUBLIC_ORIGIN}/login`);
+
+    const navToLogin = proxy(
+      makeOnlineRequest("/login", {
+        headers: {
+          "sec-fetch-site": "cross-site",
+          "sec-fetch-mode": "navigate",
+          referer: "https://external.example.org/bookmark",
+        },
+      })
+    );
+    expect(navToLogin.status).toBe(200);
+
+    // [Low-6] /api/csrf returns Cache-Control: no-store
+    const csrfRes = await getCsrfRoute(makeOnlineRequest("/api/csrf"));
+    expect(csrfRes.status).toBe(200);
+    expect(csrfRes.headers.get("cache-control")).toBe("no-store");
+    const { csrfToken } = (await csrfRes.json()) as { csrfToken: string };
+    const csrfNonce =
+      (csrfRes.headers.get("set-cookie") ?? "").match(new RegExp(`${CSRF_COOKIE_NAME}=([^;]+)`))?.[1] ?? "";
+
+    // [Low-6] Oversized login JSON payload (> 16 KiB) rejected with 413
+    const hugeRes = await loginRoute(
+      makeOnlineRequest("/api/auth/login", {
+        method: "POST",
+        headers: {
+          origin: PUBLIC_ORIGIN,
+          "content-type": "application/json",
+          cookie: `${CSRF_COOKIE_NAME}=${csrfNonce}`,
+          [CSRF_HEADER_NAME]: csrfToken,
+        },
+        body: JSON.stringify({ username: TEST_USERNAME, password: "p".repeat(20 * 1024) }),
+      })
+    );
+    expect(hugeRes.status).toBe(413);
+
+    // Bare public IP deployment (https://203.0.113.10)
+    const ipOrigin = "https://203.0.113.10";
+    process.env.MAILDOCK_PUBLIC_ORIGIN = ipOrigin;
+
+    const ipProxyHealth = proxy(
+      new NextRequest("http://127.0.0.1:3000/api/health", {
+        headers: {
+          host: "127.0.0.1:3000",
+          "x-forwarded-host": "127.0.0.1:3000",
+          "x-forwarded-proto": "http",
+          "x-forwarded-for": "::ffff:127.0.0.1",
+        },
+      })
+    );
+    expect(ipProxyHealth.status).toBe(200);
+
+    const ipCsrfRes = await getCsrfRoute(
+      new NextRequest(`${ipOrigin}/api/csrf`, {
+        headers: { host: "203.0.113.10", "x-forwarded-proto": "https" },
+      })
+    );
+    expect(ipCsrfRes.status).toBe(200);
+    const ipCsrfData = (await ipCsrfRes.json()) as { csrfToken: string };
+    const ipCsrfNonce =
+      (ipCsrfRes.headers.get("set-cookie") ?? "").match(new RegExp(`${CSRF_COOKIE_NAME}=([^;]+)`))?.[1] ?? "";
+
+    const ipLoginRes = await loginRoute(
+      new NextRequest(`${ipOrigin}/api/auth/login`, {
+        method: "POST",
+        headers: {
+          host: "203.0.113.10",
+          "x-forwarded-proto": "https",
+          origin: ipOrigin,
+          "content-type": "application/json",
+          cookie: `${CSRF_COOKIE_NAME}=${ipCsrfNonce}`,
+          [CSRF_HEADER_NAME]: ipCsrfData.csrfToken,
+        },
+        body: JSON.stringify({ username: TEST_USERNAME, password: TEST_PASSWORD }),
+      })
+    );
+    expect(ipLoginRes.status).toBe(200);
+    const ipSessionToken =
+      (ipLoginRes.headers.get("set-cookie") ?? "").match(new RegExp(`${SESSION_COOKIE_NAME}=([^;]+)`))?.[1] ??
+      "";
+    expect(ipSessionToken.length).toBeGreaterThanOrEqual(32);
+
+    const ipAccountsRes = await getAccountsRoute(
+      new NextRequest(`${ipOrigin}/api/accounts`, {
+        headers: {
+          host: "203.0.113.10",
+          "x-forwarded-proto": "https",
+          cookie: `${SESSION_COOKIE_NAME}=${ipSessionToken}`,
+        },
+      })
+    );
+    expect(ipAccountsRes.status).toBe(200);
+
+    // Wrong IP host rejected with 403
+    expect(
+      proxy(
+        new NextRequest("http://maildock:3000/api/accounts", {
+          headers: { host: "198.51.100.2", "x-forwarded-proto": "https" },
+        })
+      ).status
+    ).toBe(403);
+  });
 });

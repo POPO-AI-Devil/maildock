@@ -1,3 +1,4 @@
+import net from "node:net";
 import { isAllowedLocalHostHeader } from "./local-request";
 import type { OnlineRuntimeConfig, PublicOriginInfo } from "./runtime-config";
 
@@ -49,6 +50,11 @@ function parseOriginOrRefererMatches(rawValue: string, expectedOrigin: string): 
   return parsed.origin === expectedOrigin;
 }
 
+function isLoopbackIpLiteral(rawIp: string): boolean {
+  const normalized = rawIp.trim().toLowerCase();
+  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "::ffff:127.0.0.1";
+}
+
 function isInternalContainerHealthcheck(
   req: Pick<Request, "headers" | "method">,
   options?: OnlineValidationOptions
@@ -57,19 +63,48 @@ function isInternalContainerHealthcheck(
   const method = req.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD") return false;
 
-  // Only allow direct container loopback probe (no proxy/forwarding/origin headers)
+  const host = req.headers.get("host");
+  if (!isAllowedLocalHostHeader(host)) {
+    return false;
+  }
+
+  // Reject any external proxy/origin hints on loopback health probes
   if (
-    req.headers.get("x-forwarded-for") ||
-    req.headers.get("x-forwarded-host") ||
-    req.headers.get("x-forwarded-proto") ||
     req.headers.get("forwarded") ||
     req.headers.get("origin") ||
-    req.headers.get("referer")
+    req.headers.get("referer") ||
+    req.headers.get("x-real-ip")
   ) {
     return false;
   }
 
-  return isAllowedLocalHostHeader(req.headers.get("host"));
+  // Next.js 16 standalone runtime injects x-forwarded-proto=http, x-forwarded-host=<host>,
+  // and single-hop loopback x-forwarded-for on direct container loopback calls.
+  const forwardedProto = req.headers.get("x-forwarded-proto");
+  if (forwardedProto !== null && forwardedProto.trim().toLowerCase() !== "http") {
+    return false;
+  }
+
+  const forwardedHost = req.headers.get("x-forwarded-host");
+  if (
+    forwardedHost !== null &&
+    forwardedHost.trim().toLowerCase() !== host!.trim().toLowerCase()
+  ) {
+    return false;
+  }
+
+  const forwardedFor = req.headers.get("x-forwarded-for");
+  if (forwardedFor !== null) {
+    const hops = forwardedFor
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (hops.length !== 1 || !isLoopbackIpLiteral(hops[0]!)) {
+      return false;
+    }
+  }
+
+  return true;
 }
 
 export function validateOnlineHostAndOrigin(
@@ -86,7 +121,7 @@ export function validateOnlineHostAndOrigin(
     return {
       ok: false,
       status: 403,
-      error: "Host 请求头与配置的公开域名不匹配，请求已被拒绝。",
+      error: "Host 请求头与配置的公开域名或 IP 不匹配，请求已被拒绝。",
     };
   }
 
@@ -123,7 +158,7 @@ export function validateOnlineHostAndOrigin(
       return {
         ok: false,
         status: 403,
-        error: "X-Forwarded-Host 与配置域名不匹配。",
+        error: "X-Forwarded-Host 与配置域名或 IP 不匹配。",
       };
     }
     if (forwardedProto !== null) {
@@ -174,7 +209,9 @@ export function validateOnlineHostAndOrigin(
     };
   }
 
-  if (referer && !parseOriginOrRefererMatches(referer, config.publicOrigin.origin)) {
+  // Enforce same-origin Referer on mutating requests and API calls, while allowing
+  // cross-site top-level GET page navigations (e.g. external links to / or /login).
+  if ((isMutating || isApi) && referer && !parseOriginOrRefererMatches(referer, config.publicOrigin.origin)) {
     return {
       ok: false,
       status: 403,
@@ -207,22 +244,22 @@ export function extractOnlineClientIp(
 ): string {
   if (!trustProxy) return "direct";
 
-  const xRealIp = req.headers.get("x-real-ip")?.trim();
-  if (xRealIp && !/[\s,]/.test(xRealIp) && xRealIp.length <= 64) {
-    return xRealIp;
-  }
-
+  // Prefer the rightmost X-Forwarded-For hop appended by our directly connected trusted proxy
   const xff = req.headers.get("x-forwarded-for");
   if (xff) {
     const hops = xff
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    // Use the rightmost IP appended by our directly connected trusted proxy
     const proxyPeerIp = hops[hops.length - 1];
-    if (proxyPeerIp && proxyPeerIp.length <= 64) {
-      return proxyPeerIp;
+    if (proxyPeerIp && net.isIP(proxyPeerIp) !== 0) {
+      return proxyPeerIp.toLowerCase();
     }
+  }
+
+  const xRealIp = req.headers.get("x-real-ip")?.trim();
+  if (xRealIp && net.isIP(xRealIp) !== 0) {
+    return xRealIp.toLowerCase();
   }
 
   return "direct";
