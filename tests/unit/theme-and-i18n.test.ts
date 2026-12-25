@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { GET as getMessageBodyRoute } from "@/app/api/messages/[id]/body/route";
@@ -136,12 +137,89 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(migrateLegacyThemeId(undefined)).toBe("paper-light");
     expect(migrateLegacyThemeId("unknown-theme")).toBe("paper-light");
 
-    // Early init script includes legacy mapping + all 8 themes
-    expect(THEME_EARLY_INIT_SCRIPT).toContain('light:"paper-light"');
-    expect(THEME_EARLY_INIT_SCRIPT).toContain('dark:"graphite-dark"');
+    // Early init script uses explicit legacy comparison (no prototype property lookup) + all 8 themes
+    expect(THEME_EARLY_INIT_SCRIPT).toContain('r==="light"?"paper-light":r==="dark"?"graphite-dark":r');
     for (const id of THEME_IDS) {
       expect(THEME_EARLY_INIT_SCRIPT).toContain(id);
     }
+
+    // Execute early init script in an isolated VM to verify prototype-key safety and DOM-first order
+    const runEarlyInit = (
+      initialStorage: Record<string, string>,
+      options: { throwOnSetItem?: boolean } = {}
+    ) => {
+      const store = new Map<string, string>(Object.entries(initialStorage));
+      const events: string[] = [];
+      const classes = new Set<string>();
+      const root = {
+        lang: "",
+        dataset: {} as Record<string, string>,
+        style: {} as Record<string, string>,
+        classList: {
+          toggle(name: string, force?: boolean) {
+            if (force) classes.add(name);
+            else classes.delete(name);
+            return classes.has(name);
+          },
+        },
+      };
+      const localStorageMock = {
+        getItem: (k: string) => store.get(k) ?? null,
+        setItem: (k: string, val: string) => {
+          events.push(`setItem:${k}=${val}`);
+          if (options.throwOnSetItem) throw new Error("QuotaExceededError");
+          store.set(k, val);
+        },
+      };
+      const datasetProxy = new Proxy(root.dataset, {
+        set(target, prop, value) {
+          events.push(`dataset.${String(prop)}=${String(value)}`);
+          target[String(prop)] = String(value);
+          return true;
+        },
+      });
+      root.dataset = datasetProxy;
+
+      vm.runInNewContext(THEME_EARLY_INIT_SCRIPT, {
+        localStorage: localStorageMock,
+        document: { documentElement: root },
+      });
+      return { root, store, classes, events };
+    };
+
+    // Prototype pollution strings must fall back to paper-light (never resolve Function/Object methods)
+    for (const protoKey of ["constructor", "toString", "valueOf", "hasOwnProperty", "__proto__"]) {
+      const res = runEarlyInit({ maildock_theme: protoKey });
+      expect(res.root.dataset.theme).toBe("paper-light");
+      expect(res.root.dataset.scheme).toBe("light");
+      expect(res.root.style.colorScheme).toBe("light");
+      expect(res.classes.has("dark")).toBe(false);
+    }
+
+    // Legacy "dark" applies DOM attributes BEFORE localStorage.setItem, even if storage writes fail
+    const legacyDark = runEarlyInit({ maildock_theme: "dark" }, { throwOnSetItem: true });
+    expect(legacyDark.root.dataset.theme).toBe("graphite-dark");
+    expect(legacyDark.root.dataset.scheme).toBe("dark");
+    expect(legacyDark.root.style.colorScheme).toBe("dark");
+    expect(legacyDark.classes.has("dark")).toBe(true);
+    expect(legacyDark.events.indexOf("dataset.theme=graphite-dark")).toBeLessThan(
+      legacyDark.events.indexOf("setItem:maildock_theme=graphite-dark")
+    );
+
+    const legacyLight = runEarlyInit({ maildock_theme: "light" });
+    expect(legacyLight.root.dataset.theme).toBe("paper-light");
+    expect(legacyLight.store.get("maildock_theme")).toBe("paper-light");
+
+    const customValid = runEarlyInit({
+      maildock_theme: "tokyo-night",
+      maildock_locale: "en",
+      maildock_density: "compact",
+    });
+    expect(customValid.root.dataset.theme).toBe("tokyo-night");
+    expect(customValid.root.dataset.scheme).toBe("dark");
+    expect(customValid.root.lang).toBe("en");
+    expect(customValid.root.dataset.density).toBe("compact");
+    expect(customValid.classes.has("dark")).toBe(true);
   });
 
   it("strictly allowlists theme IDs to prevent CSS injection in sanitizer", () => {

@@ -489,6 +489,7 @@ export function MaildockWorkspace({
         target?.isContentEditable;
 
       if (e.key === "Escape") {
+        if (e.isComposing) return;
         if (settingsOpen) setSettingsOpen(false);
         else if (shortcutsOpen) setShortcutsOpen(false);
         else if (composeOpen) setComposeOpen(false);
@@ -497,7 +498,15 @@ export function MaildockWorkspace({
         return;
       }
 
+      if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
       if (!shortcutsEnabled || isTyping || wizardOpen || composeOpen || settingsOpen) return;
+
+      if (e.key === "?") {
+        e.preventDefault();
+        setShortcutsOpen((v) => !v);
+        return;
+      }
+      if (shortcutsOpen) return;
 
       if (e.key === ",") {
         e.preventDefault();
@@ -507,11 +516,6 @@ export function MaildockWorkspace({
       if (e.key === "/") {
         e.preventDefault();
         searchInputRef.current?.focus();
-        return;
-      }
-      if (e.key === "?") {
-        e.preventDefault();
-        setShortcutsOpen((v) => !v);
         return;
       }
       if (e.key === "c") {

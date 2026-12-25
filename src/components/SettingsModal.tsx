@@ -517,8 +517,10 @@ export function SettingsModal({
                     }`}
                   >
                     <span
-                      className={`inline-block h-4.5 w-4.5 transform rounded-full bg-white shadow-sm transition-transform ${
-                        shortcutsEnabled ? "translate-x-5.5" : "translate-x-0.5"
+                      className={`inline-block h-4.5 w-4.5 transform rounded-full border bg-white shadow-sm transition-transform ${
+                        shortcutsEnabled
+                          ? "translate-x-5.5 border-black/10"
+                          : "translate-x-0.5 border-[var(--md-text-3)]/45"
                       }`}
                     />
                   </button>
