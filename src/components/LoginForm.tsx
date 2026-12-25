@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { ApiRequestError, loginApi } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
+import { BrandLogo } from "./BrandLogo";
 import {
   AlertTriangleIcon,
   EyeIcon,
@@ -12,7 +13,6 @@ import {
   GlobeIcon,
   LoaderIcon,
   LockIcon,
-  MailIcon,
   ShieldCheckIcon,
 } from "./Icons";
 import { ThemePicker } from "./ThemePicker";
@@ -65,9 +65,7 @@ export function LoginForm() {
       {/* Top Bar */}
       <div className="mx-auto flex w-full max-w-md items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--md-primary)] text-[var(--md-primary-fg)]">
-            <MailIcon className="h-4 w-4" />
-          </div>
+          <BrandLogo size="md" />
           <span className="text-[16px] font-semibold tracking-apple">Maildock</span>
           <span className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)]">
             ONLINE

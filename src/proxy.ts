@@ -55,6 +55,13 @@ export function proxy(request: NextRequest): NextResponse {
     return NextResponse.next();
   }
 
+  if (
+    (pathname === "/icon.svg" || pathname === "/favicon.ico") &&
+    (request.method === "GET" || request.method === "HEAD")
+  ) {
+    return NextResponse.next();
+  }
+
   const auth = authenticateRequestSession(request, cfg.config);
   if (!auth.ok) {
     return NextResponse.redirect(new URL("/login", cfg.config.publicOrigin.origin));
@@ -64,5 +71,5 @@ export function proxy(request: NextRequest): NextResponse {
 }
 
 export const config = {
-  matcher: ["/((?!_next/static|_next/image|favicon.ico).*)"],
+  matcher: ["/((?!_next/static|_next/image).*)"],
 };

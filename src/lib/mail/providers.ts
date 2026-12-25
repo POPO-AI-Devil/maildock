@@ -79,7 +79,7 @@ export function buildImapClientInfo(provider: string): Record<string, string> {
   void provider;
   return {
     name: "Maildock",
-    version: "0.1.0",
+    version: "1.0.0",
     vendor: "Maildock",
     "support-email": "support@maildock.local",
   };
