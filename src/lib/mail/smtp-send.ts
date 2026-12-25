@@ -13,6 +13,8 @@ import { getStoragePaths } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
+import { evictAttachmentsLruIfNeeded } from "./storage-service";
+import { resolveThreadIdForInsert } from "./threading";
 
 export interface OutboundAttachmentInput {
   filename: string;
@@ -269,8 +271,18 @@ export async function sendMailViaAccount(
   const smtpMessageId = (info.messageId || `<${localMessageId}@maildock.local>`).trim();
   const cleanSubject = input.subject.trim() || "(无主题)";
   const snippet = buildSnippet(input.textBody, input.htmlBody ?? null);
+  const writtenAttachmentIds: string[] = [];
 
   ctx.sqlite.transaction(() => {
+    const threadId = resolveThreadIdForInsert(ctx, {
+      accountId: account.id,
+      messageId: smtpMessageId,
+      inReplyTo: input.inReplyTo ?? null,
+      referencesHeader: input.references ?? null,
+      subject: cleanSubject,
+      fallbackId: localMessageId,
+    });
+
     ctx.db
       .insert(messages)
       .values({
@@ -282,6 +294,7 @@ export async function sendMailViaAccount(
         messageId: smtpMessageId,
         inReplyTo: input.inReplyTo ?? null,
         referencesHeader: input.references ?? null,
+        threadId,
         subject: cleanSubject,
         fromName: account.displayName,
         fromAddress: account.email,
@@ -302,10 +315,12 @@ export async function sendMailViaAccount(
 
     for (const att of normalizedAttachments) {
       const storageKey = saveOutboundAttachmentFile(att.content);
+      const attId = crypto.randomUUID();
+      writtenAttachmentIds.push(attId);
       ctx.db
         .insert(attachments)
         .values({
-          id: crypto.randomUUID(),
+          id: attId,
           messageId: localMessageId,
           accountId: account.id,
           filename: att.filename,
@@ -316,6 +331,7 @@ export async function sendMailViaAccount(
           isBlocked: false,
           blockReason: null,
           storageKey,
+          lastAccessedAt: now,
           createdAt: now,
         })
         .run();
@@ -332,6 +348,10 @@ export async function sendMailViaAccount(
       attachmentNames: rawAttachments.map((a) => sanitizeFilename(a.filename)).join(" "),
     });
   })();
+
+  if (writtenAttachmentIds.length > 0) {
+    evictAttachmentsLruIfNeeded({ excludeIds: writtenAttachmentIds });
+  }
 
   logger.info("SMTP email sent", {
     accountId: account.id,

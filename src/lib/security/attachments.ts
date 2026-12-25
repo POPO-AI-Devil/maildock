@@ -85,6 +85,7 @@ export const DANGEROUS_MIME_TYPES = new Set([
 export const ALLOWED_EXTENSION_MIMES: Record<string, Set<string>> = {
   ".pdf": new Set(["application/pdf", "application/octet-stream"]),
   ".txt": new Set(["text/plain", "application/octet-stream"]),
+  ".ics": new Set(["text/calendar", "application/ics", "text/plain", "application/octet-stream"]),
   ".md": new Set(["text/markdown", "text/plain", "application/octet-stream"]),
   ".csv": new Set(["text/csv", "text/plain", "application/vnd.ms-excel", "application/octet-stream"]),
   ".tsv": new Set(["text/tab-separated-values", "text/plain", "application/octet-stream"]),
@@ -120,6 +121,28 @@ export const ALLOWED_EXTENSION_MIMES: Record<string, Set<string>> = {
 };
 
 export const INLINE_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+export const RASTER_MIME_EXTENSION_MAP: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+};
+
+export function normalizeAttachmentMime(rawMime: string | undefined | null): string {
+  const base = (rawMime || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+  if (base === "image/jpg" || base === "image/pjpeg") {
+    return "image/jpeg";
+  }
+  return base;
+}
+
+export function isValidRasterImageMagicBytes(mimeType: string, content: Buffer): boolean {
+  const normalized = normalizeAttachmentMime(mimeType);
+  const ext = RASTER_MIME_EXTENSION_MAP[normalized];
+  if (!ext) return false;
+  return checkMagicBytes(ext, content);
+}
 
 export function sanitizeFilename(rawName: string | undefined | null): string {
   const base = path.posix
@@ -200,7 +223,7 @@ export interface AttachmentValidationResult {
 
 export function validateAttachmentPolicy(input: AttachmentValidationInput): AttachmentValidationResult {
   const safeFilename = sanitizeFilename(input.filename);
-  const normalizedMime = (input.mimeType || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+  const normalizedMime = normalizeAttachmentMime(input.mimeType);
   const ext = path.posix.extname(safeFilename).toLowerCase();
 
   if (input.size <= 0) {

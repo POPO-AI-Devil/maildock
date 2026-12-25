@@ -16,6 +16,7 @@ import {
   CheckIcon,
   CloseIcon,
   GlobeIcon,
+  HardDriveIcon,
   InfoCircleIcon,
   KeyboardIcon,
   LockIcon,
@@ -26,25 +27,40 @@ import {
   SlidersIcon,
 } from "./Icons";
 import { SecurityCenterPanel } from "./SecurityCenterPanel";
+import { StorageSettingsPanel } from "./StorageSettingsPanel";
 
-type SettingsTab = "appearance" | "language" | "reading" | "security" | "system";
+export type SettingsTab =
+  | "appearance"
+  | "language"
+  | "reading"
+  | "storage"
+  | "security"
+  | "system";
 
-export function SettingsModal({
-  open,
-  onClose,
-  authMode,
-  username,
-  onOpenAccounts,
-  onOpenShortcuts,
-}: {
+interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   authMode: "local" | "online";
   username: string | null;
+  initialTab?: SettingsTab;
   onOpenAccounts: () => void;
   onOpenShortcuts: () => void;
-}) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+}
+
+export function SettingsModal(props: SettingsModalProps) {
+  if (!props.open) return null;
+  return <SettingsModalContent key={props.initialTab ?? "appearance"} {...props} />;
+}
+
+function SettingsModalContent({
+  onClose,
+  authMode,
+  username,
+  initialTab = "appearance",
+  onOpenAccounts,
+  onOpenShortcuts,
+}: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const { themeId, setTheme } = useMaildockTheme();
   const {
     locale,
@@ -57,14 +73,13 @@ export function SettingsModal({
     setShortcutsEnabled,
   } = useMaildockPreferences();
 
-  if (!open) return null;
-
   const tr = getTranslator(locale);
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof PaletteIcon }> = [
     { id: "appearance", label: tr("settings.tab.appearance"), icon: PaletteIcon },
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
+    { id: "storage", label: tr("settings.tab.storage"), icon: HardDriveIcon },
     { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
     { id: "system", label: tr("settings.tab.system"), icon: InfoCircleIcon },
   ];
@@ -530,6 +545,8 @@ export function SettingsModal({
                 </div>
               </div>
             )}
+
+            {activeTab === "storage" && <StorageSettingsPanel />}
 
             {activeTab === "security" && (
               <SecurityCenterPanel

@@ -161,6 +161,10 @@ export interface SearchMessagesOptions {
   unreadOnly?: boolean;
   starredOnly?: boolean;
   hasAttachments?: boolean;
+  from?: string;
+  dateFrom?: number;
+  dateTo?: number;
+  customFolder?: string;
   limit?: number;
   offset?: number;
 }
@@ -179,7 +183,7 @@ export function searchMessageIdsFts(
     return { total: 0, hits: [] };
   }
 
-  const limit = Math.min(Math.max(options.limit ?? 50, 1), 100);
+  const limit = Math.min(Math.max(options.limit ?? 50, 1), 500);
   const offset = Math.max(options.offset ?? 0, 0);
 
   const whereClauses = ["messages_fts MATCH @ftsQuery"];
@@ -210,6 +214,25 @@ export function searchMessageIdsFts(
   }
   if (options.hasAttachments) {
     whereClauses.push("m.has_attachments = 1");
+  }
+  if (options.from && options.from.trim()) {
+    const escapedFrom = options.from.trim().toLowerCase().replace(/[\\%_]/g, "\\$&");
+    whereClauses.push(
+      "(LOWER(m.from_address) LIKE @fromLike ESCAPE '\\' OR LOWER(m.from_name) LIKE @fromLike ESCAPE '\\')"
+    );
+    params.fromLike = `%${escapedFrom}%`;
+  }
+  if (typeof options.dateFrom === "number" && Number.isFinite(options.dateFrom)) {
+    whereClauses.push("m.date_ms >= @dateFrom");
+    params.dateFrom = options.dateFrom;
+  }
+  if (typeof options.dateTo === "number" && Number.isFinite(options.dateTo)) {
+    whereClauses.push("m.date_ms <= @dateTo");
+    params.dateTo = options.dateTo;
+  }
+  if (options.customFolder && options.customFolder.trim()) {
+    whereClauses.push("m.custom_folder = @customFolder");
+    params.customFolder = options.customFolder.trim();
   }
 
   const whereSql = whereClauses.join(" AND ");

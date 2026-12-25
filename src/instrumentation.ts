@@ -5,11 +5,16 @@ export async function register(): Promise<void> {
   if (process.env.NEXT_PHASE === "phase-production-build") {
     return;
   }
+  if (process.env.NODE_ENV === "test" || Boolean(process.env.VITEST)) {
+    return;
+  }
 
-  const [{ logger }, { enforceStartupSecurityConfigOrExit }] = await Promise.all([
-    import("@/lib/logger"),
-    import("@/lib/security/runtime-config"),
-  ]);
+  const [{ logger }, { enforceStartupSecurityConfigOrExit }, { startSyncScheduler }] =
+    await Promise.all([
+      import("@/lib/logger"),
+      import("@/lib/security/runtime-config"),
+      import("@/lib/mail/sync-scheduler"),
+    ]);
 
   const config = enforceStartupSecurityConfigOrExit();
   if (config.mode === "online") {
@@ -18,5 +23,9 @@ export async function register(): Promise<void> {
       trustProxy: config.trustProxy,
       authUsername: config.authUsername,
     });
+  }
+
+  if (process.env.MAILDOCK_DISABLE_SCHEDULER !== "1") {
+    startSyncScheduler();
   }
 }

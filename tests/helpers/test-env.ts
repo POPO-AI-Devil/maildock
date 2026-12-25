@@ -3,6 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { closeDbContext } from "@/db";
+import { resetSyncSchedulerForTest } from "@/lib/mail/sync-scheduler";
 import { resetMasterKeyCache } from "@/lib/security/crypto";
 import { resetLoginRateLimiter } from "@/lib/security/rate-limit";
 import { resetSessionSecretCache } from "@/lib/security/runtime-config";
@@ -90,6 +91,7 @@ export function createIsolatedTestEnv(prefix = "maildock-test-"): IsolatedTestEn
   resetMasterKeyCache();
   resetSessionSecretCache();
   resetLoginRateLimiter();
+  resetSyncSchedulerForTest();
   closeDbContext();
 
   return {
@@ -101,6 +103,7 @@ export function createIsolatedTestEnv(prefix = "maildock-test-"): IsolatedTestEn
     tlsKey,
     caCertPath: certPath,
     cleanup: () => {
+      resetSyncSchedulerForTest();
       closeDbContext();
       resetMasterKeyCache();
       resetSessionSecretCache();

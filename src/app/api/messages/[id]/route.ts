@@ -4,6 +4,7 @@ import { redactString } from "@/lib/logger";
 import { updateMessageState } from "@/lib/mail/imap-sync";
 import { getMessageDetail, permanentlyDeleteMessage } from "@/lib/mail/message-service";
 import { guardMutatingRequest, guardReadRequest } from "@/lib/security/http-guard";
+import { resolveStrictThemeId } from "@/lib/themes";
 
 const patchMessageSchema = z.object({
   isRead: z.boolean().optional(),
@@ -22,8 +23,9 @@ export async function GET(
   const { id } = await context.params;
   const url = new URL(req.url);
   const allowRemoteImages = url.searchParams.get("allowRemote") === "1";
+  const theme = resolveStrictThemeId(url.searchParams.get("theme"));
 
-  const detail = getMessageDetail(id, { allowRemoteImages });
+  const detail = getMessageDetail(id, { allowRemoteImages, theme });
   if (!detail) {
     return NextResponse.json({ error: "邮件不存在" }, { status: 404 });
   }

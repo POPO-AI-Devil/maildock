@@ -1,21 +1,30 @@
 "use client";
 
 import { useState, type RefObject } from "react";
-import type { ClientMessageDetail } from "@/lib/client/api";
+import type { ClientMessageDetail, ClientThreadDetail } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import { useMaildockTheme } from "@/lib/client/theme";
+import { serializeIcsEvent } from "@/lib/mail/ics-parser";
+import type { Locale } from "@/lib/themes";
+import type { IcsEventSummary } from "@/lib/v2-types";
 import { AccountBadge, AccountDot } from "./AccountBadge";
 import { BillSyncBanner } from "./BillSyncBanner";
 import {
   ArchiveIcon,
+  CalendarIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ClockIcon,
   CodeIcon,
   ComposeIcon,
   DownloadIcon,
   FileTextIcon,
+  LayersIcon,
   LockIcon,
   MailIcon,
   MailOpenIcon,
+  MapPinIcon,
   PaperclipIcon,
   ReplyAllIcon,
   ReplyIcon,
@@ -23,6 +32,7 @@ import {
   ShieldAlertIcon,
   StarIcon,
   TrashIcon,
+  UserIcon,
 } from "./Icons";
 
 function formatFileSize(bytes: number): string {
@@ -31,8 +41,149 @@ function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
+function IcsInvitationCard({
+  event,
+  messageId,
+  icsAttachmentId,
+  locale,
+}: {
+  event: IcsEventSummary;
+  messageId: string;
+  icsAttachmentId?: string | null;
+  locale: Locale;
+}) {
+  const tr = getTranslator(locale);
+  const dateLocale = locale === "en" ? "en-US" : "zh-CN";
+
+  const formatRange = () => {
+    if (event.startAtMs === null) return "--";
+    if (event.allDay) {
+      const startStr = new Date(event.startAtMs).toLocaleDateString(dateLocale, {
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+      });
+      return `${startStr} (${tr("reader.icsAllDay")})`;
+    }
+    const startStr = new Date(event.startAtMs).toLocaleString(dateLocale, {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    if (event.endAtMs === null) return startStr;
+    const endStr = new Date(event.endAtMs).toLocaleTimeString(dateLocale, {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
+    return `${startStr} – ${endStr}`;
+  };
+
+  const handleExport = () => {
+    if (icsAttachmentId) {
+      const link = document.createElement("a");
+      link.href = `/api/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(icsAttachmentId)}`;
+      link.download = `${event.summary || "event"}.ics`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      return;
+    }
+
+    const icsText = serializeIcsEvent(event);
+    const blob = new Blob([icsText], { type: "text/calendar;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = `${(event.summary || "event").replace(/[\\/:*?"<>|]/g, "_")}.ics`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const isCancelled = event.status === "CANCELLED" || event.method === "CANCEL";
+
+  return (
+    <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3.5 shadow-2xs">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="flex min-w-0 items-start gap-2.5">
+          <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--md-selected)] text-[var(--md-selected-bar)]">
+            <CalendarIcon className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                  isCancelled
+                    ? "bg-[var(--md-danger-bg)] text-[var(--md-danger-text)]"
+                    : "bg-[var(--md-selected)] text-[var(--md-selected-bar)]"
+                }`}
+              >
+                {isCancelled ? tr("reader.icsCancelled") : tr("reader.icsBadge")}
+              </span>
+              <h4 className="truncate text-[13.5px] font-semibold text-[var(--md-text)]">
+                {event.summary}
+              </h4>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[12px] text-[var(--md-text-2)]">
+              <span className="inline-flex items-center gap-1 tabular-nums">
+                <ClockIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                <span>{formatRange()}</span>
+              </span>
+              {event.location && (
+                <span className="inline-flex items-center gap-1">
+                  <MapPinIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                  <span>
+                    {tr("reader.icsLocation")}
+                    {event.location}
+                  </span>
+                </span>
+              )}
+              {(event.organizerName || event.organizerEmail) && (
+                <span className="inline-flex items-center gap-1">
+                  <UserIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                  <span>
+                    {tr("reader.icsOrganizer")}
+                    {event.organizerName || event.organizerEmail}
+                  </span>
+                </span>
+              )}
+            </div>
+
+            {event.attendees.length > 0 && (
+              <div className="text-[11.5px] text-[var(--md-text-3)]">
+                {tr("reader.icsAttendees")}
+                {event.attendees
+                  .slice(0, 6)
+                  .map((a) => a.name || a.email)
+                  .join(locale === "en" ? ", " : "、")}
+                {event.attendees.length > 6 ? ` (+${event.attendees.length - 6})` : ""}
+              </div>
+            )}
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleExport}
+          className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)]"
+        >
+          <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+          <span>{tr("reader.icsExport")}</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export function MessageReaderPane({
   detail,
+  threadDetail = null,
   loading,
   isDark,
   quickReplyText,
@@ -49,6 +200,7 @@ export function MessageReaderPane({
   onContinueDraft,
 }: {
   detail: ClientMessageDetail | null;
+  threadDetail?: ClientThreadDetail | null;
   loading: boolean;
   isDark: boolean;
   quickReplyText: string;
@@ -59,13 +211,16 @@ export function MessageReaderPane({
   onNotify?: (text: string, type?: "ok" | "err") => void;
   onChangeQuickReply: (val: string) => void;
   onSendQuickReply: () => void;
-  onExpandReply: (replyAll: boolean) => void;
-  onAction: (action: {
-    isRead?: boolean;
-    isStarred?: boolean;
-    archive?: boolean;
-    trash?: boolean;
-  }) => void;
+  onExpandReply: (replyAll: boolean, targetMessage?: ClientMessageDetail) => void;
+  onAction: (
+    action: {
+      isRead?: boolean;
+      isStarred?: boolean;
+      archive?: boolean;
+      trash?: boolean;
+    },
+    targetMessage?: ClientMessageDetail
+  ) => void;
   onLoadRemoteImages: () => void;
   onContinueDraft: (detail: ClientMessageDetail) => void;
 }) {
@@ -77,6 +232,8 @@ export function MessageReaderPane({
     id: string;
     mode: "html" | "text";
   } | null>(null);
+
+  const [expandedOverrides, setExpandedOverrides] = useState<Map<string, boolean>>(new Map());
 
   const viewMode: "html" | "text" =
     detail && viewOverride?.id === detail.id ? viewOverride.mode : defaultView;
@@ -153,19 +310,195 @@ export function MessageReaderPane({
     );
   }
 
-  const formattedDate = new Date(detail.dateMs).toLocaleString(
-    locale === "en" ? "en-US" : "zh-CN",
-    {
+  const threadMessages =
+    threadDetail && threadDetail.messages.length > 1 ? threadDetail.messages : null;
+  const activeReplyTarget = threadMessages
+    ? threadMessages[threadMessages.length - 1]!
+    : detail;
+
+  const formatDate = (ms: number) =>
+    new Date(ms).toLocaleString(locale === "en" ? "en-US" : "zh-CN", {
       year: "numeric",
       month: "2-digit",
       day: "2-digit",
       hour: "2-digit",
       minute: "2-digit",
       hour12: false,
-    }
-  );
+    });
 
-  const isDraft = detail.folderRole === "drafts";
+  const isDraft = activeReplyTarget.folderRole === "drafts";
+
+  const isMessageExpanded = (msg: ClientMessageDetail, idx: number, total: number): boolean => {
+    const override = expandedOverrides.get(msg.id);
+    if (override !== undefined) return override;
+    return idx === total - 1 || !msg.isRead;
+  };
+
+  const toggleExpanded = (msg: ClientMessageDetail, currentExpanded: boolean) => {
+    setExpandedOverrides((prev) => {
+      const next = new Map(prev);
+      next.set(msg.id, !currentExpanded);
+      return next;
+    });
+  };
+
+  const expandAllInThread = () => {
+    if (!threadMessages) return;
+    setExpandedOverrides((prev) => {
+      const next = new Map(prev);
+      for (const m of threadMessages) next.set(m.id, true);
+      return next;
+    });
+  };
+
+  const collapseOlderInThread = () => {
+    if (!threadMessages) return;
+    setExpandedOverrides((prev) => {
+      const next = new Map(prev);
+      threadMessages.forEach((m, idx) => {
+        next.set(m.id, idx === threadMessages.length - 1);
+      });
+      return next;
+    });
+  };
+
+  const renderMessageContent = (msg: ClientMessageDetail) => (
+    <div className="space-y-4">
+      {/* Remote resource blocking privacy bar */}
+      {msg.blockedRemoteCount > 0 && !msg.allowRemoteImages && (
+        <div
+          style={{
+            borderColor: "var(--md-warn-border)",
+            backgroundColor: "var(--md-warn-bg)",
+            color: "var(--md-warn-text)",
+          }}
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-[12px]"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <ShieldAlertIcon className="h-4 w-4 shrink-0" />
+            <span className="break-words">
+              {tr("reader.blockedImagesBefore")}{" "}
+              <span className="tabular-nums font-semibold">{msg.blockedRemoteCount}</span>{" "}
+              {tr("reader.blockedImagesAfter")}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onLoadRemoteImages}
+            style={{
+              borderColor: "var(--md-warn-border)",
+              color: "var(--md-warn-text)",
+            }}
+            className="min-h-[40px] rounded-lg border bg-[var(--md-surface)] px-3 py-1 text-[11.5px] font-medium transition hover:bg-[var(--md-hover)] md:min-h-0 md:px-2.5"
+          >
+            {tr("reader.loadRemoteImages")}
+          </button>
+        </div>
+      )}
+
+      {/* Bill / Subscription Recognition & Safe Export / finance-tracker Sync */}
+      <BillSyncBanner messageId={msg.id} onNotify={onNotify} />
+
+      {/* ICS Calendar Invitation Card */}
+      {msg.ics && (
+        <IcsInvitationCard
+          event={msg.ics}
+          messageId={msg.id}
+          icsAttachmentId={msg.icsAttachmentId}
+          locale={locale}
+        />
+      )}
+
+      {/* Sandboxed Body */}
+      {viewMode === "html" ? (
+        <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)]">
+          <iframe
+            key={`${msg.id}-${msg.allowRemoteImages ? "remote" : "safe"}-${themeId}`}
+            title={tr("reader.iframeTitle")}
+            sandbox="allow-popups allow-popups-to-escape-sandbox"
+            src={`/api/messages/${encodeURIComponent(msg.id)}/body?allowRemote=${
+              msg.allowRemoteImages ? "1" : "0"
+            }&theme=${encodeURIComponent(themeId)}`}
+            className="h-full min-h-[280px] w-full border-0 bg-[var(--md-surface)]"
+          />
+        </div>
+      ) : (
+        <pre
+          style={{ fontFamily: "var(--md-font-sans)" }}
+          className="flex-1 whitespace-pre-wrap break-words rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 text-[var(--md-font-size-base)] leading-relaxed text-[var(--md-text)]"
+        >
+          {msg.textBody || tr("reader.emptyBody")}
+        </pre>
+      )}
+
+      {/* Attachments Section */}
+      {msg.attachments.length > 0 && (
+        <div className="space-y-2 border-t border-[var(--md-border-soft)] pt-3">
+          <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--md-text-2)]">
+            <PaperclipIcon className="h-3.5 w-3.5" />
+            <span className="tabular-nums">
+              {tr("reader.attachments")} ({msg.attachments.length})
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {msg.attachments.map((att) =>
+              att.isBlocked ? (
+                <div
+                  key={att.id}
+                  style={{
+                    borderColor: "var(--md-danger-border)",
+                    backgroundColor: "var(--md-danger-bg)",
+                    color: "var(--md-danger-text)",
+                  }}
+                  className="flex max-w-full items-center gap-2 rounded-xl border px-3 py-2 text-[12px]"
+                  title={att.blockReason || tr("reader.blockedReasonFallback")}
+                >
+                  <ShieldAlertIcon className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
+                    <div className="text-[11px] opacity-85">
+                      {tr("reader.blockedDownloadPrefix")}{" "}
+                      {att.blockReason || tr("reader.blockedRiskFallback")}
+                    </div>
+                  </div>
+                </div>
+              ) : att.isCached === false ? (
+                <div
+                  key={att.id}
+                  className="flex max-w-full items-center gap-2.5 rounded-xl border border-dashed border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12px] text-[var(--md-text-3)]"
+                >
+                  <PaperclipIcon className="h-4 w-4 shrink-0" />
+                  <div className="min-w-0">
+                    <div className="max-w-[200px] truncate font-medium text-[var(--md-text-2)]">
+                      {att.filename}
+                    </div>
+                    <div className="tabular-nums text-[11px]">
+                      {formatFileSize(att.size)} · {tr("reader.attachmentPurged")}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <a
+                  key={att.id}
+                  href={`/api/messages/${msg.id}/attachments/${att.id}`}
+                  download={att.filename}
+                  className="flex min-h-[40px] max-w-full items-center gap-2.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12px] text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)] md:min-h-0"
+                >
+                  <DownloadIcon className="h-4 w-4 shrink-0 text-[var(--md-accent)]" />
+                  <div className="min-w-0">
+                    <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
+                    <div className="tabular-nums text-[11px] text-[var(--md-text-3)]">
+                      {formatFileSize(att.size)} · {att.mimeType}
+                    </div>
+                  </div>
+                </a>
+              )
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
 
   return (
     <main
@@ -179,7 +512,7 @@ export function MessageReaderPane({
           {isDraft ? (
             <button
               type="button"
-              onClick={() => onContinueDraft(detail)}
+              onClick={() => onContinueDraft(activeReplyTarget)}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3 py-1 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-0"
             >
               <ComposeIcon className="h-3.5 w-3.5" />
@@ -189,7 +522,7 @@ export function MessageReaderPane({
             <>
               <button
                 type="button"
-                onClick={() => onAction({ archive: true })}
+                onClick={() => onAction({ archive: true }, activeReplyTarget)}
                 title={tr("reader.archiveTitle")}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
               >
@@ -202,16 +535,20 @@ export function MessageReaderPane({
 
               <button
                 type="button"
-                onClick={() => onAction({ isRead: !detail.isRead })}
+                onClick={() =>
+                  onAction({ isRead: !activeReplyTarget.isRead }, activeReplyTarget)
+                }
                 title={tr("reader.toggleReadTitle")}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
               >
-                {detail.isRead ? (
+                {activeReplyTarget.isRead ? (
                   <MailIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 ) : (
                   <MailOpenIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 )}
-                <span>{detail.isRead ? tr("reader.markUnread") : tr("reader.markRead")}</span>
+                <span>
+                  {activeReplyTarget.isRead ? tr("reader.markUnread") : tr("reader.markRead")}
+                </span>
                 <kbd className="hidden font-mono text-[10px] text-[var(--md-text-3)] lg:inline">
                   U
                 </kbd>
@@ -219,16 +556,22 @@ export function MessageReaderPane({
 
               <button
                 type="button"
-                onClick={() => onAction({ isStarred: !detail.isStarred })}
+                onClick={() =>
+                  onAction({ isStarred: !activeReplyTarget.isStarred }, activeReplyTarget)
+                }
                 title={tr("reader.starTitle")}
                 className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
               >
                 <StarIcon
-                  filled={detail.isStarred}
-                  style={detail.isStarred ? { color: "var(--md-star)" } : undefined}
-                  className={`h-3.5 w-3.5 ${detail.isStarred ? "" : "text-[var(--md-text-2)]"}`}
+                  filled={activeReplyTarget.isStarred}
+                  style={activeReplyTarget.isStarred ? { color: "var(--md-star)" } : undefined}
+                  className={`h-3.5 w-3.5 ${
+                    activeReplyTarget.isStarred ? "" : "text-[var(--md-text-2)]"
+                  }`}
                 />
-                <span>{detail.isStarred ? tr("reader.starred") : tr("reader.star")}</span>
+                <span>
+                  {activeReplyTarget.isStarred ? tr("reader.starred") : tr("reader.star")}
+                </span>
                 <kbd className="hidden font-mono text-[10px] text-[var(--md-text-3)] lg:inline">
                   S
                 </kbd>
@@ -238,14 +581,14 @@ export function MessageReaderPane({
 
           <button
             type="button"
-            onClick={() => onAction({ trash: true })}
+            onClick={() => onAction({ trash: true }, activeReplyTarget)}
             title={tr("reader.trashTitle")}
             style={{ color: "var(--md-danger-text)" }}
             className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] transition hover:bg-[var(--md-danger-bg)] md:min-h-0"
           >
             <TrashIcon className="h-3.5 w-3.5" />
             <span>
-              {detail.folderRole === "trash" || isDraft
+              {activeReplyTarget.folderRole === "trash" || isDraft
                 ? tr("reader.deleteForever")
                 : tr("reader.moveToTrash")}
             </span>
@@ -258,7 +601,7 @@ export function MessageReaderPane({
             <>
               <button
                 type="button"
-                onClick={() => onExpandReply(false)}
+                onClick={() => onExpandReply(false, activeReplyTarget)}
                 className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
               >
                 <ReplyIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
@@ -266,7 +609,7 @@ export function MessageReaderPane({
               </button>
               <button
                 type="button"
-                onClick={() => onExpandReply(true)}
+                onClick={() => onExpandReply(true, activeReplyTarget)}
                 className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
               >
                 <ReplyAllIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
@@ -304,7 +647,7 @@ export function MessageReaderPane({
         </div>
       </div>
 
-      {/* Email Header + Remote Resource Banner + Bill Sync Banner + Body + Attachments */}
+      {/* Email Header + Bill Sync Banner + Thread or Single Body */}
       <div
         style={{
           paddingLeft: "var(--md-reader-px)",
@@ -314,159 +657,184 @@ export function MessageReaderPane({
         }}
         className="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto overflow-x-hidden"
       >
-        {/* Header Metadata */}
-        <div className="space-y-2.5 border-b border-[var(--md-border-soft)] pb-4">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <h1 className="min-w-0 break-words text-[17px] font-semibold leading-snug tracking-apple text-[var(--md-text)] md:text-[18px]">
-              {detail.subject}
-            </h1>
-            <div className="hidden md:block">
-              <AccountBadge
-                label={detail.accountDisplayName || detail.accountEmail}
-                colorKey={detail.accountBadgeColor}
-                isDark={isDark}
-              />
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
-            <div className="min-w-0 space-y-0.5 break-words">
-              <div className="break-all">
-                <span className="font-semibold text-[var(--md-text)]">
-                  {detail.fromName || detail.fromAddress}
-                </span>
-                {detail.fromName && detail.fromAddress && (
-                  <span className="ml-1.5 text-[var(--md-text-3)]">
-                    &lt;{detail.fromAddress}&gt;
+        {threadMessages ? (
+          <>
+            {/* Thread Subject & Controls Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[var(--md-border-soft)] pb-3">
+              <div className="min-w-0 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 rounded-full bg-[var(--md-selected)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--md-selected-bar)]">
+                    <LayersIcon className="h-3 w-3" />
+                    <span>
+                      {threadMessages.length} {tr("reader.threadCountSuffix")}
+                    </span>
                   </span>
-                )}
+                </div>
+                <h1 className="min-w-0 break-words text-[17px] font-semibold leading-snug tracking-apple text-[var(--md-text)] md:text-[18px]">
+                  {threadDetail?.thread.subject || detail.subject}
+                </h1>
               </div>
-              <div className="break-all text-[11.5px] text-[var(--md-text-3)]">
-                {tr("reader.toLabel")}
-                {detail.to
-                  .map((t) => (t.name ? `${t.name} <${t.address}>` : t.address))
-                  .join(locale === "en" ? ", " : "，") || detail.accountEmail}
-                {detail.cc.length > 0 && (
-                  <span className="ml-3">
-                    {tr("reader.ccLabel")}
-                    {detail.cc.map((c) => c.address).join(locale === "en" ? ", " : "，")}
-                  </span>
-                )}
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={expandAllInThread}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[11.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0"
+                >
+                  <ChevronDownIcon className="h-3.5 w-3.5" />
+                  <span>{tr("reader.threadExpandAll")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={collapseOlderInThread}
+                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[11.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0"
+                >
+                  <ChevronUpIcon className="h-3.5 w-3.5" />
+                  <span>{tr("reader.threadCollapseOlder")}</span>
+                </button>
               </div>
             </div>
-            <span className="shrink-0 tabular-nums text-[12px] text-[var(--md-text-3)]">
-              {formattedDate}
-            </span>
-          </div>
-        </div>
 
-        {/* Remote resource blocking privacy bar */}
-        {detail.blockedRemoteCount > 0 && !detail.allowRemoteImages && (
-          <div
-            style={{
-              borderColor: "var(--md-warn-border)",
-              backgroundColor: "var(--md-warn-bg)",
-              color: "var(--md-warn-text)",
-            }}
-            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-[12px]"
-          >
-            <div className="flex min-w-0 items-center gap-2">
-              <ShieldAlertIcon className="h-4 w-4 shrink-0" />
-              <span className="break-words">
-                {tr("reader.blockedImagesBefore")}{" "}
-                <span className="tabular-nums font-semibold">{detail.blockedRemoteCount}</span>{" "}
-                {tr("reader.blockedImagesAfter")}
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={onLoadRemoteImages}
-              style={{
-                borderColor: "var(--md-warn-border)",
-                color: "var(--md-warn-text)",
-              }}
-              className="min-h-[40px] rounded-lg border bg-[var(--md-surface)] px-3 py-1 text-[11.5px] font-medium transition hover:bg-[var(--md-hover)] md:min-h-0 md:px-2.5"
-            >
-              {tr("reader.loadRemoteImages")}
-            </button>
-          </div>
-        )}
-
-        {/* Bill / Subscription Recognition & Safe Export / finance-tracker Sync */}
-        <BillSyncBanner messageId={detail.id} onNotify={onNotify} />
-
-        {/* Sandboxed Body */}
-        {viewMode === "html" ? (
-          <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)]">
-            <iframe
-              key={`${detail.id}-${detail.allowRemoteImages ? "remote" : "safe"}-${themeId}`}
-              title={tr("reader.iframeTitle")}
-              sandbox="allow-popups allow-popups-to-escape-sandbox"
-              src={`/api/messages/${encodeURIComponent(detail.id)}/body?allowRemote=${
-                detail.allowRemoteImages ? "1" : "0"
-              }&theme=${encodeURIComponent(themeId)}`}
-              className="h-full min-h-[280px] w-full border-0 bg-[var(--md-surface)]"
-            />
-          </div>
-        ) : (
-          <pre
-            style={{ fontFamily: "var(--md-font-sans)" }}
-            className="flex-1 whitespace-pre-wrap break-words rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 text-[var(--md-font-size-base)] leading-relaxed text-[var(--md-text)]"
-          >
-            {detail.textBody || tr("reader.emptyBody")}
-          </pre>
-        )}
-
-        {/* Attachments Section */}
-        {detail.attachments.length > 0 && (
-          <div className="space-y-2 border-t border-[var(--md-border-soft)] pt-3">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--md-text-2)]">
-              <PaperclipIcon className="h-3.5 w-3.5" />
-              <span className="tabular-nums">
-                {tr("reader.attachments")} ({detail.attachments.length})
-              </span>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              {detail.attachments.map((att) =>
-                att.isBlocked ? (
+            {/* Thread Messages Accordion */}
+            <div className="space-y-3">
+              {threadMessages.map((msg, idx) => {
+                const expanded = isMessageExpanded(msg, idx, threadMessages.length);
+                return (
                   <div
-                    key={att.id}
-                    style={{
-                      borderColor: "var(--md-danger-border)",
-                      backgroundColor: "var(--md-danger-bg)",
-                      color: "var(--md-danger-text)",
-                    }}
-                    className="flex max-w-full items-center gap-2 rounded-xl border px-3 py-2 text-[12px]"
-                    title={att.blockReason || tr("reader.blockedReasonFallback")}
+                    key={msg.id}
+                    className="rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] transition"
                   >
-                    <ShieldAlertIcon className="h-4 w-4 shrink-0" />
-                    <div className="min-w-0">
-                      <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
-                      <div className="text-[11px] opacity-85">
-                        {tr("reader.blockedDownloadPrefix")}{" "}
-                        {att.blockReason || tr("reader.blockedRiskFallback")}
+                    <button
+                      type="button"
+                      onClick={() => toggleExpanded(msg, expanded)}
+                      className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[var(--md-hover)]/60"
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2 text-[12.5px]">
+                          <AccountDot
+                            colorKey={msg.accountBadgeColor}
+                            isDark={isDark}
+                            size={8}
+                          />
+                          <span className="font-semibold text-[var(--md-text)]">
+                            {msg.fromName || msg.fromAddress}
+                          </span>
+                          {msg.fromName && msg.fromAddress && (
+                            <span className="break-all text-[11.5px] text-[var(--md-text-3)]">
+                              &lt;{msg.fromAddress}&gt;
+                            </span>
+                          )}
+                          <AccountBadge
+                            label={msg.accountDisplayName || msg.accountEmail}
+                            colorKey={msg.accountBadgeColor}
+                            isDark={isDark}
+                          />
+                        </div>
+                        {!expanded && (
+                          <p className="mt-1 truncate text-[12px] text-[var(--md-text-3)]">
+                            {msg.snippet || tr("reader.threadCollapsedHint")}
+                          </p>
+                        )}
                       </div>
-                    </div>
+
+                      <div className="flex shrink-0 items-center gap-2 text-[11.5px] text-[var(--md-text-3)]">
+                        {msg.hasIcs && (
+                          <CalendarIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                        )}
+                        {msg.hasAttachments && <PaperclipIcon className="h-3.5 w-3.5" />}
+                        <span className="tabular-nums">{formatDate(msg.dateMs)}</span>
+                        {expanded ? (
+                          <ChevronUpIcon className="h-4 w-4" />
+                        ) : (
+                          <ChevronDownIcon className="h-4 w-4" />
+                        )}
+                      </div>
+                    </button>
+
+                    {expanded && (
+                      <div className="space-y-3 border-t border-[var(--md-border-soft)] px-4 py-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-[11.5px] text-[var(--md-text-3)]">
+                          <div className="min-w-0 break-all">
+                            {tr("reader.toLabel")}
+                            {msg.to
+                              .map((t) => (t.name ? `${t.name} <${t.address}>` : t.address))
+                              .join(locale === "en" ? ", " : "，") || msg.accountEmail}
+                            {msg.cc.length > 0 && (
+                              <span className="ml-3">
+                                {tr("reader.ccLabel")}
+                                {msg.cc.map((c) => c.address).join(locale === "en" ? ", " : "，")}
+                              </span>
+                            )}
+                          </div>
+                          {msg.folderRole !== "drafts" && (
+                            <button
+                              type="button"
+                              onClick={() => onExpandReply(false, msg)}
+                              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 font-medium text-[var(--md-accent)] hover:underline md:min-h-0"
+                            >
+                              <ReplyIcon className="h-3 w-3" />
+                              <span>{tr("reader.reply")}</span>
+                            </button>
+                          )}
+                        </div>
+                        {renderMessageContent(msg)}
+                      </div>
+                    )}
                   </div>
-                ) : (
-                  <a
-                    key={att.id}
-                    href={`/api/messages/${detail.id}/attachments/${att.id}`}
-                    download={att.filename}
-                    className="flex min-h-[40px] max-w-full items-center gap-2.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12px] text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)] md:min-h-0"
-                  >
-                    <DownloadIcon className="h-4 w-4 shrink-0 text-[var(--md-accent)]" />
-                    <div className="min-w-0">
-                      <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
-                      <div className="tabular-nums text-[11px] text-[var(--md-text-3)]">
-                        {formatFileSize(att.size)} · {att.mimeType}
-                      </div>
-                    </div>
-                  </a>
-                )
-              )}
+                );
+              })}
             </div>
-          </div>
+          </>
+        ) : (
+          <>
+            {/* Single Message Header */}
+            <div className="space-y-2.5 border-b border-[var(--md-border-soft)] pb-4">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <h1 className="min-w-0 break-words text-[17px] font-semibold leading-snug tracking-apple text-[var(--md-text)] md:text-[18px]">
+                  {detail.subject}
+                </h1>
+                <div className="hidden md:block">
+                  <AccountBadge
+                    label={detail.accountDisplayName || detail.accountEmail}
+                    colorKey={detail.accountBadgeColor}
+                    isDark={isDark}
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 text-[12px]">
+                <div className="min-w-0 space-y-0.5 break-words">
+                  <div className="break-all">
+                    <span className="font-semibold text-[var(--md-text)]">
+                      {detail.fromName || detail.fromAddress}
+                    </span>
+                    {detail.fromName && detail.fromAddress && (
+                      <span className="ml-1.5 text-[var(--md-text-3)]">
+                        &lt;{detail.fromAddress}&gt;
+                      </span>
+                    )}
+                  </div>
+                  <div className="break-all text-[11.5px] text-[var(--md-text-3)]">
+                    {tr("reader.toLabel")}
+                    {detail.to
+                      .map((t) => (t.name ? `${t.name} <${t.address}>` : t.address))
+                      .join(locale === "en" ? ", " : "，") || detail.accountEmail}
+                    {detail.cc.length > 0 && (
+                      <span className="ml-3">
+                        {tr("reader.ccLabel")}
+                        {detail.cc.map((c) => c.address).join(locale === "en" ? ", " : "，")}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <span className="shrink-0 tabular-nums text-[12px] text-[var(--md-text-3)]">
+                  {formatDate(detail.dateMs)}
+                </span>
+              </div>
+            </div>
+
+            {renderMessageContent(detail)}
+          </>
         )}
       </div>
 
@@ -482,16 +850,22 @@ export function MessageReaderPane({
                 className="h-3.5 w-3.5 shrink-0"
                 style={{ color: "var(--md-ok-icon)" }}
               />
-              <AccountDot colorKey={detail.accountBadgeColor} isDark={isDark} size={7} />
+              <AccountDot
+                colorKey={activeReplyTarget.accountBadgeColor}
+                isDark={isDark}
+                size={7}
+              />
               <span className="truncate">
                 {tr("reader.replyUsingPrefix")}{" "}
-                <strong className="text-[var(--md-text)]">{detail.accountEmail}</strong>{" "}
+                <strong className="text-[var(--md-text)]">
+                  {activeReplyTarget.accountEmail}
+                </strong>{" "}
                 {tr("reader.replyUsingSuffix")}
               </span>
             </div>
             <button
               type="button"
-              onClick={() => onExpandReply(false)}
+              onClick={() => onExpandReply(false, activeReplyTarget)}
               className="min-h-[36px] shrink-0 font-medium text-[var(--md-accent)] hover:underline md:min-h-0"
             >
               {tr("reader.expandCompose")}
@@ -511,7 +885,7 @@ export function MessageReaderPane({
               }}
               rows={2}
               placeholder={`${tr("reader.quickReplyToPrefix")} ${
-                detail.fromAddress || tr("reader.quickReplyRecipientFallback")
+                activeReplyTarget.fromAddress || tr("reader.quickReplyRecipientFallback")
               }${tr("reader.quickReplyPlaceholderSuffix")}`}
               className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
             />

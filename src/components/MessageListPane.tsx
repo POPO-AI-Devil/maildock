@@ -7,7 +7,11 @@ import type { Locale } from "@/lib/themes";
 import { AccountBadge } from "./AccountBadge";
 import {
   ArchiveIcon,
+  CalendarIcon,
   CheckSquareIcon,
+  LayersIcon,
+  LoaderIcon,
+  MailIcon,
   MailOpenIcon,
   PaperclipIcon,
   PlusIcon,
@@ -17,6 +21,7 @@ import {
 } from "./Icons";
 
 export type ListQuickFilter = "all" | "unread" | "attachments";
+export type ListGroupMode = "thread" | "message";
 
 function formatMailTime(ts: number, locale: Locale): string {
   const d = new Date(ts);
@@ -51,13 +56,17 @@ export function MessageListPane({
   selectedId,
   checkedIds,
   quickFilter,
+  groupMode,
   isDark,
   accountsCount,
   hasAccountFilter,
+  loadingOlder = false,
   mobileVisible = true,
   onClearAccountFilter,
   onOpenWizard,
   onChangeQuickFilter,
+  onChangeGroupMode,
+  onLoadOlder,
   onSelectMessage,
   onToggleCheck,
   onToggleCheckAll,
@@ -71,13 +80,17 @@ export function MessageListPane({
   selectedId: string | null;
   checkedIds: Set<string>;
   quickFilter: ListQuickFilter;
+  groupMode: ListGroupMode;
   isDark: boolean;
   accountsCount: number;
   hasAccountFilter: boolean;
+  loadingOlder?: boolean;
   mobileVisible?: boolean;
   onClearAccountFilter: () => void;
   onOpenWizard: () => void;
   onChangeQuickFilter: (f: ListQuickFilter) => void;
+  onChangeGroupMode: (m: ListGroupMode) => void;
+  onLoadOlder?: () => void;
   onSelectMessage: (msg: ClientMessageSummary) => void;
   onToggleCheck: (id: string) => void;
   onToggleCheckAll: () => void;
@@ -94,7 +107,7 @@ export function MessageListPane({
         mobileVisible ? "flex" : "hidden md:flex"
       } w-full min-w-0 shrink-0 flex-col border-[var(--md-border)] bg-[var(--md-list)] md:w-[300px] md:border-r lg:w-[344px]`}
     >
-      {/* List header + quick filters */}
+      {/* List header + quick filters + thread/message toggle */}
       <div className="space-y-2 border-b border-[var(--md-border)] px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-2">
@@ -129,6 +142,50 @@ export function MessageListPane({
               {total} {tr("list.countUnit")}
             </span>
           </div>
+        </div>
+
+        {/* Thread / Message view switch */}
+        <div className="flex items-center justify-between gap-2">
+          <div className="inline-flex items-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[11px]">
+            <button
+              type="button"
+              onClick={() => onChangeGroupMode("thread")}
+              aria-pressed={groupMode === "thread"}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                groupMode === "thread"
+                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
+                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
+              }`}
+            >
+              <LayersIcon className="h-3 w-3" />
+              <span>{tr("list.modeThread")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeGroupMode("message")}
+              aria-pressed={groupMode === "message"}
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+                groupMode === "message"
+                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
+                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
+              }`}
+            >
+              <MailIcon className="h-3 w-3" />
+              <span>{tr("list.modeMessage")}</span>
+            </button>
+          </div>
+
+          {accountsCount > 0 && onLoadOlder && (
+            <button
+              type="button"
+              disabled={loadingOlder}
+              onClick={onLoadOlder}
+              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] disabled:opacity-50"
+            >
+              {loadingOlder && <LoaderIcon className="h-3 w-3" />}
+              <span>{loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}</span>
+            </button>
+          )}
         </div>
 
         {checkedIds.size > 0 ? (
@@ -230,6 +287,11 @@ export function MessageListPane({
             const selected = msg.id === selectedId;
             const checked = checkedIds.has(msg.id);
             const senderLabel = msg.fromName || msg.fromAddress || tr("common.unknownSender");
+            const isUnread =
+              groupMode === "thread" && msg.threadUnreadCount !== undefined
+                ? msg.threadUnreadCount > 0
+                : !msg.isRead;
+            const threadCount = msg.threadCount ?? 1;
 
             return (
               <div
@@ -245,7 +307,7 @@ export function MessageListPane({
                     : "border-l-transparent hover:bg-[var(--md-hover)]"
                 }`}
               >
-                {/* Row 1: checkbox / unread dot / sender / date */}
+                {/* Row 1: checkbox / unread dot / sender / thread badge / date */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex min-w-0 items-center gap-2">
                     <button
@@ -268,7 +330,7 @@ export function MessageListPane({
                       )}
                     </button>
 
-                    {!msg.isRead && (
+                    {isUnread && (
                       <span
                         className="h-2 w-2 shrink-0 rounded-full bg-[var(--md-accent)]"
                         title={tr("list.unread")}
@@ -276,13 +338,18 @@ export function MessageListPane({
                     )}
                     <span
                       className={`truncate text-[var(--md-font-size-base)] ${
-                        msg.isRead
+                        !isUnread
                           ? "font-normal text-[var(--md-text-2)]"
                           : "font-semibold text-[var(--md-text)]"
                       }`}
                     >
                       {senderLabel}
                     </span>
+                    {groupMode === "thread" && threadCount > 1 && (
+                      <span className="shrink-0 rounded-full border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0 text-[10px] font-semibold tabular-nums text-[var(--md-text-2)]">
+                        {threadCount}
+                      </span>
+                    )}
                   </div>
 
                   <span className="shrink-0 tabular-nums text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
@@ -294,7 +361,7 @@ export function MessageListPane({
                 <div className="mt-1 flex items-center justify-between gap-2 pl-5">
                   <span
                     className={`truncate text-[var(--md-font-size-sm)] ${
-                      msg.isRead
+                      !isUnread
                         ? "font-normal text-[var(--md-text)]"
                         : "font-semibold text-[var(--md-text)]"
                     }`}
@@ -303,6 +370,9 @@ export function MessageListPane({
                   </span>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {msg.hasIcs && (
+                      <CalendarIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                    )}
                     {msg.hasAttachments && (
                       <PaperclipIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
                     )}

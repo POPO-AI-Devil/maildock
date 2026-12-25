@@ -335,6 +335,26 @@ export class MockImapServer {
               m.raw.toString("utf8").toLowerCase().includes(targetMsgId)
             );
           }
+          const sinceMatch = upper.match(/\bSINCE\s+(\d{1,2}-[A-Z]{3}-\d{4})/);
+          if (sinceMatch) {
+            const sinceMs = parseImapSearchDateMs(sinceMatch[1]!);
+            if (sinceMs !== null) {
+              matched = matched.filter((m) => {
+                const msgMs = extractMessageDateMs(m.raw);
+                return msgMs === null || msgMs >= sinceMs;
+              });
+            }
+          }
+          const beforeMatch = upper.match(/\bBEFORE\s+(\d{1,2}-[A-Z]{3}-\d{4})/);
+          if (beforeMatch) {
+            const beforeMs = parseImapSearchDateMs(beforeMatch[1]!);
+            if (beforeMs !== null) {
+              matched = matched.filter((m) => {
+                const msgMs = extractMessageDateMs(m.raw);
+                return msgMs === null || msgMs < beforeMs;
+              });
+            }
+          }
           const uids = matched.map((m) => m.uid).join(" ");
           socket.write(`* SEARCH${uids ? ` ${uids}` : ""}\r\n`);
           socket.write(`${tag} OK UID SEARCH completed\r\n`);
@@ -555,6 +575,40 @@ function parseImapTokens(input: string): string[] {
     }
   }
   return tokens;
+}
+
+function parseImapSearchDateMs(token: string): number | null {
+  const months: Record<string, number> = {
+    JAN: 0,
+    FEB: 1,
+    MAR: 2,
+    APR: 3,
+    MAY: 4,
+    JUN: 5,
+    JUL: 6,
+    AUG: 7,
+    SEP: 8,
+    OCT: 9,
+    NOV: 10,
+    DEC: 11,
+  };
+  const m = /^(\d{1,2})-([A-Z]{3})-(\d{4})$/i.exec(token.trim());
+  if (!m) return null;
+  const day = Number(m[1]);
+  const monthIdx = months[m[2]!.toUpperCase()];
+  const year = Number(m[3]);
+  if (monthIdx === undefined || !Number.isFinite(day) || !Number.isFinite(year)) return null;
+  return Date.UTC(year, monthIdx, day, 0, 0, 0);
+}
+
+function extractMessageDateMs(raw: Buffer): number | null {
+  const head = raw.subarray(0, Math.min(raw.length, 4096)).toString("utf8");
+  const m = /^Date:\s*(.+)$/im.exec(head);
+  if (!m) return null;
+  const parsed = Date.parse(m[1]!.trim());
+  if (!Number.isFinite(parsed)) return null;
+  const d = new Date(parsed);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate(), 0, 0, 0);
 }
 
 function filterByUidSet(messages: MockImapMessage[], setStr: string): MockImapMessage[] {

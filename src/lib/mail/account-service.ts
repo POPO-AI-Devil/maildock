@@ -29,6 +29,14 @@ const providerSchema = z.enum([
   "custom",
 ]);
 const badgeColorSchema = z.enum(["emerald", "coral", "sky", "amber", "violet", "cyan", "slate"]);
+export const ALLOWED_SYNC_WINDOW_DAYS = [0, 30, 90, 365] as const;
+export type SyncWindowDays = (typeof ALLOWED_SYNC_WINDOW_DAYS)[number];
+const syncWindowDaysSchema = z
+  .number()
+  .int()
+  .refine((v): v is SyncWindowDays => v === 0 || v === 30 || v === 90 || v === 365, {
+    message: "首次同步窗口仅支持 30、90、365 天或 0（全部）",
+  });
 
 const noControlChars = (val: string) => !/[\r\n\0]/.test(val);
 
@@ -39,6 +47,7 @@ export const createAccountSchema = z.object({
   username: z.string().trim().max(254).refine(noControlChars, "用户名包含非法控制字符").optional(),
   secret: z.string().min(1, "请输入邮箱授权码或密码").max(512).refine(noControlChars, "授权码包含非法控制字符"),
   badgeColor: badgeColorSchema.optional(),
+  syncWindowDays: syncWindowDaysSchema.optional(),
   imapHost: z.string().trim().max(255).optional(),
   imapPort: z.coerce.number().int().min(1).max(65535).optional(),
   imapSecurity: securityModeSchema.optional(),
@@ -53,6 +62,7 @@ export const updateAccountSchema = z.object({
   username: z.string().trim().min(1).max(254).refine(noControlChars, "用户名包含非法控制字符").optional(),
   secret: z.string().min(1).max(512).refine(noControlChars, "授权码包含非法控制字符").optional(),
   badgeColor: badgeColorSchema.optional(),
+  syncWindowDays: syncWindowDaysSchema.optional(),
   imapHost: z.string().trim().min(1).max(255).optional(),
   imapPort: z.coerce.number().int().min(1).max(65535).optional(),
   imapSecurity: securityModeSchema.optional(),
@@ -80,6 +90,7 @@ export interface PublicAccountDto {
   syncStatus: string;
   lastSyncedAt: number | null;
   lastError: string | null;
+  syncWindowDays: number;
   unreadCount: number;
   createdAt: number;
   updatedAt: number;
@@ -116,6 +127,7 @@ export function toPublicAccountDto(row: AccountRow, unreadCount = 0): PublicAcco
     syncStatus: row.syncStatus,
     lastSyncedAt: row.lastSyncedAt,
     lastError: row.lastError,
+    syncWindowDays: row.syncWindowDays ?? 90,
     unreadCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -216,7 +228,7 @@ export function createAccount(
     syncStatus: "idle",
     lastSyncedAt: null,
     lastError: null,
-    syncWindowDays: 90,
+    syncWindowDays: parsed.syncWindowDays ?? 90,
     signatureHtml: "",
     signatureText: "",
     authType: "password",
@@ -277,6 +289,7 @@ export function updateAccount(
       smtpPort: nextSmtpPort,
       smtpSecurity: nextSmtpSec,
       encryptedSecret: nextSecret,
+      syncWindowDays: parsed.syncWindowDays ?? existing.syncWindowDays,
       enabled: parsed.enabled ?? existing.enabled,
       updatedAt: now,
     })
