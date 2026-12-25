@@ -17,6 +17,7 @@ export interface StoragePaths {
   attachmentsDir: string;
   keyFilePath: string;
   sessionKeyFilePath: string;
+  authOverrideFilePath: string;
 }
 
 function resolveCanonicalPath(targetPath: string): string {
@@ -71,11 +72,19 @@ export function getStoragePaths(): StoragePaths {
     process.env.MAILDOCK_KEY_FILE?.trim() || path.resolve(process.cwd(), "secrets", "master.key");
 
   const { dataDir, keyFilePath } = assertKeyDataIsolation(rawDataDir, rawKeyFile);
-  const sessionKeyFilePath = path.join(path.dirname(keyFilePath), "session.key");
+  const keyDir = path.dirname(keyFilePath);
+  const sessionKeyFilePath = path.join(keyDir, "session.key");
+  const authOverrideFilePath = path.join(keyDir, "auth-override.enc");
   if (sessionKeyFilePath === dataDir || isSameOrInside(sessionKeyFilePath, dataDir)) {
     throw new SecurityConfigError(
       "KEY_DATA_ISOLATION_VIOLATION",
       "安全策略拒绝启动：会话密钥路径不得位于数据目录内部。"
+    );
+  }
+  if (authOverrideFilePath === dataDir || isSameOrInside(authOverrideFilePath, dataDir)) {
+    throw new SecurityConfigError(
+      "KEY_DATA_ISOLATION_VIOLATION",
+      "安全策略拒绝启动：认证覆盖配置路径不得位于数据目录内部。"
     );
   }
 
@@ -85,5 +94,6 @@ export function getStoragePaths(): StoragePaths {
     attachmentsDir: path.join(dataDir, "attachments"),
     keyFilePath,
     sessionKeyFilePath,
+    authOverrideFilePath,
   };
 }

@@ -45,6 +45,54 @@ export function parseCookieValue(cookieHeader: string | null, name: string): str
   return null;
 }
 
+export async function readBoundedJsonBody(
+  req: NextRequest,
+  maxBytes = 16 * 1024
+): Promise<{ ok: true; data: unknown } | { ok: false; status: number; error: string }> {
+  const contentLengthHeader = req.headers.get("content-length");
+  if (contentLengthHeader) {
+    const len = Number(contentLengthHeader);
+    if (Number.isFinite(len) && len > maxBytes) {
+      return { ok: false, status: 413, error: "请求体过大。" };
+    }
+  }
+
+  let rawText: string;
+  if (req.body) {
+    const reader = req.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let totalBytes = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value) {
+          totalBytes += value.byteLength;
+          if (totalBytes > maxBytes) {
+            await reader.cancel();
+            return { ok: false, status: 413, error: "请求体过大。" };
+          }
+          chunks.push(value);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    rawText = Buffer.concat(chunks.map((c) => Buffer.from(c))).toString("utf8");
+  } else {
+    rawText = await req.text();
+    if (Buffer.byteLength(rawText, "utf8") > maxBytes) {
+      return { ok: false, status: 413, error: "请求体过大。" };
+    }
+  }
+
+  try {
+    return { ok: true, data: JSON.parse(rawText) };
+  } catch {
+    return { ok: false, status: 400, error: "请求体必须为合法 JSON" };
+  }
+}
+
 export function getCookieFromRequest(
   req: Pick<Request, "headers"> | NextRequest,
   name: string

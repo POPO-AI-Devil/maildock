@@ -34,8 +34,17 @@ export function isContainerBridgeNatAddress(rawIp: string): boolean {
   return false;
 }
 
+function safeExtractLocalPathname(rawUrl?: string): string {
+  if (!rawUrl) return "";
+  try {
+    return new URL(rawUrl, "http://127.0.0.1").pathname;
+  } catch {
+    return "";
+  }
+}
+
 export function validateLocalHostAndOrigin(
-  req: Pick<Request, "headers" | "method">
+  req: Pick<Request, "headers" | "method"> & { url?: string }
 ): { ok: true } | { ok: false; status: number; error: string } {
   const hostHeader = req.headers.get("host");
   if (!isAllowedLocalHostHeader(hostHeader)) {
@@ -74,12 +83,22 @@ export function validateLocalHostAndOrigin(
     }
   }
 
+  const method = req.method.toUpperCase();
+  const pathname = safeExtractLocalPathname(req.url);
+  const isOAuthCallbackNav =
+    (method === "GET" || method === "HEAD") &&
+    /^\/api\/oauth\/(?:gmail|outlook)\/callback$/.test(pathname);
   const secFetchSite = req.headers.get("sec-fetch-site")?.toLowerCase();
-  if (secFetchSite && secFetchSite !== "same-origin" && secFetchSite !== "none") {
+  const secFetchMode = req.headers.get("sec-fetch-mode")?.toLowerCase();
+  if (
+    secFetchSite &&
+    secFetchSite !== "same-origin" &&
+    secFetchSite !== "none" &&
+    !(isOAuthCallbackNav && secFetchMode === "navigate")
+  ) {
     return { ok: false, status: 403, error: "跨站请求已被拦截（Sec-Fetch-Site）。" };
   }
 
-  const method = req.method.toUpperCase();
   if (method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
     const origin = req.headers.get("origin");
     const referer = req.headers.get("referer");

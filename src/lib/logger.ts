@@ -1,12 +1,13 @@
 const SENSITIVE_KEY_PATTERN =
-  /^(pass(word)?(hash)?|secret|authcode|encryptedsecret|token|authorization|cookie|masterkey|sessionsecret|key|privatekey|apikey|x-maildock-csrf|maildock_auth_password(_hash)?|maildock_session(_secret)?)$/i;
+  /^(pass(word)?(hash)?|currentpassword|newpassword|secret|authcode|encryptedsecret|token|authorization|cookie|masterkey|sessionsecret|key|privatekey|apikey|x-maildock-csrf|maildock_auth_password(_hash)?|maildock_session(_secret)?|totpsecret|pendingtotpsecret|totpcode|recoverycode(s|hashes)?|challengetoken|codeverifier|clientsecret|encryptedoauthtokens|accesstoken|refreshtoken|idtoken|otpauthuri)$/i;
 
 const SECRET_STRING_PATTERNS: Array<[RegExp, string]> = [
   [/v1:[A-Za-z0-9+/=_-]+:[A-Za-z0-9+/=_-]+:[A-Za-z0-9+/=_-]+/g, "[REDACTED_CIPHERTEXT]"],
   [/scrypt:\d+:\d+:\d+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+/g, "[REDACTED_PASSWORD_HASH]"],
+  [/\bt1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED_CHALLENGE_TOKEN]"],
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]"],
   [/((?:PASS|LOGIN|PLAIN)\s+)[^\r\n]+/gi, "$1[REDACTED]"],
-  [/(password|passwordHash|secret|authCode|token|masterKey|sessionSecret|maildock_session)=([^&\s;]+)/gi, "$1=[REDACTED]"],
+  [/(password|passwordHash|secret|authCode|token|masterKey|sessionSecret|maildock_session|maildock_oauth_tx|client_secret|code_verifier|refresh_token|access_token)=([^&\s;]+)/gi, "$1=[REDACTED]"],
 ];
 
 export function redactString(input: string): string {
