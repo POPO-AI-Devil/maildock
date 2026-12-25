@@ -21,6 +21,7 @@ export interface MockImapServerOptions {
   key: string;
   expectedUser: string;
   expectedPass: string;
+  expectedAccessToken?: string;
   requireIdBeforeSelect?: boolean;
   requirePostAuthId?: boolean;
   failNextConnectCount?: number;
@@ -42,6 +43,7 @@ export class MockImapServer {
   public port = 0;
   public mailboxes = new Map<string, MockImapMailbox>();
   public receivedIdCommands: Array<{ authenticated: boolean; raw: string }> = [];
+  public receivedAuthMethods: string[] = [];
   public remainingConnectFailures: number;
   private options: MockImapServerOptions;
 
@@ -135,17 +137,51 @@ export class MockImapServer {
     let receivedPostAuthId = false;
     let selectedMailbox: MockImapMailbox | null = null;
     let awaitingContinuationTag: string | null = null;
+    let awaitingAuthMechanism: "PLAIN" | "XOAUTH2" | null = null;
     let rawBuf = Buffer.alloc(0);
     let pendingLiteral: PendingLiteralCommand | null = null;
 
-    socket.write(
-      "* OK [CAPABILITY IMAP4rev1 AUTH=PLAIN ID SPECIAL-USE UIDPLUS MOVE LITERAL+] Maildock Mock IMAP ready\r\n"
-    );
+    const authCaps = this.options.expectedAccessToken ? "AUTH=XOAUTH2 AUTH=PLAIN SASL-IR" : "AUTH=PLAIN";
+    const capString = `IMAP4rev1 ${authCaps} ID SPECIAL-USE UIDPLUS MOVE LITERAL+`;
+
+    socket.write(`* OK [CAPABILITY ${capString}] Maildock Mock IMAP ready\r\n`);
+
+    const verifyXoauth2Payload = (rawBase64: string): boolean => {
+      if (!this.options.expectedAccessToken) return false;
+      const decoded = Buffer.from(rawBase64.trim(), "base64").toString("utf8");
+      const fields = decoded.split("\x01");
+      let user = "";
+      let authHeader = "";
+      for (const field of fields) {
+        if (field.toLowerCase().startsWith("user=")) {
+          user = field.slice(5);
+        } else if (field.toLowerCase().startsWith("auth=")) {
+          authHeader = field.slice(5);
+        }
+      }
+      return (
+        user === this.options.expectedUser &&
+        authHeader === `Bearer ${this.options.expectedAccessToken}`
+      );
+    };
 
     const processLine = (line: string) => {
       if (awaitingContinuationTag) {
         const tag = awaitingContinuationTag;
+        const mech = awaitingAuthMechanism ?? "PLAIN";
         awaitingContinuationTag = null;
+        awaitingAuthMechanism = null;
+        if (mech === "XOAUTH2") {
+          if (verifyXoauth2Payload(line)) {
+            authenticated = true;
+            socket.write(
+              `${tag} OK [CAPABILITY IMAP4rev1 ID SPECIAL-USE UIDPLUS MOVE LITERAL+] AUTHENTICATE completed\r\n`
+            );
+          } else {
+            socket.write(`${tag} NO [AUTHENTICATIONFAILED] Invalid XOAUTH2 token\r\n`);
+          }
+          return;
+        }
         const decoded = Buffer.from(line.trim(), "base64").toString("utf8");
         const parts = decoded.split("\0");
         const user = parts[1] ?? "";
@@ -168,7 +204,7 @@ export class MockImapServer {
       const rest = match[3] ?? "";
 
       if (cmd === "CAPABILITY") {
-        socket.write("* CAPABILITY IMAP4rev1 AUTH=PLAIN ID SPECIAL-USE UIDPLUS MOVE LITERAL+\r\n");
+        socket.write(`* CAPABILITY ${capString}\r\n`);
         socket.write(`${tag} OK CAPABILITY completed\r\n`);
         return;
       }
@@ -183,6 +219,7 @@ export class MockImapServer {
       }
 
       if (cmd === "LOGIN") {
+        this.receivedAuthMethods.push("LOGIN");
         const args = parseImapTokens(rest);
         const user = args[0] ?? "";
         const pass = args[1] ?? "";
@@ -197,7 +234,25 @@ export class MockImapServer {
 
       if (cmd === "AUTHENTICATE") {
         const args = rest.trim().split(/\s+/);
-        if (args[0]?.toUpperCase() === "PLAIN") {
+        const mech = args[0]?.toUpperCase();
+        if (mech === "XOAUTH2" && this.options.expectedAccessToken) {
+          this.receivedAuthMethods.push("XOAUTH2");
+          if (args[1]) {
+            if (verifyXoauth2Payload(args[1])) {
+              authenticated = true;
+              socket.write(`${tag} OK AUTHENTICATE completed\r\n`);
+            } else {
+              socket.write(`${tag} NO [AUTHENTICATIONFAILED] Invalid XOAUTH2 token\r\n`);
+            }
+          } else {
+            awaitingContinuationTag = tag;
+            awaitingAuthMechanism = "XOAUTH2";
+            socket.write("+ \r\n");
+          }
+          return;
+        }
+        if (mech === "PLAIN") {
+          this.receivedAuthMethods.push("PLAIN");
           if (args[1]) {
             const decoded = Buffer.from(args[1], "base64").toString("utf8");
             const parts = decoded.split("\0");
@@ -209,6 +264,7 @@ export class MockImapServer {
             }
           } else {
             awaitingContinuationTag = tag;
+            awaitingAuthMechanism = "PLAIN";
             socket.write("+ \r\n");
           }
           return;

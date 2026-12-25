@@ -1,15 +1,18 @@
 import { eq } from "drizzle-orm";
 import { getDbContext } from "@/db";
 import { appSettings } from "@/db/schema";
-import { logger } from "@/lib/logger";
+import { logger, redactString } from "@/lib/logger";
 import { listAccounts } from "./account-service";
 import { formatSafeImapError, syncAccount, type SyncAccountOptions } from "./imap-sync";
+import { processDueScheduledSends } from "./scheduled-send-service";
+import type { SendMailOptions } from "./smtp-send";
 
 export const SYNC_INTERVAL_SETTING_KEY = "sync_interval_minutes";
 export const ALLOWED_SYNC_INTERVAL_MINUTES = [0, 1, 3, 5, 10] as const;
 export type SyncIntervalMinutes = (typeof ALLOWED_SYNC_INTERVAL_MINUTES)[number];
 export const DEFAULT_SYNC_INTERVAL_MINUTES: SyncIntervalMinutes = 3;
 export const MAX_SYNC_BACKOFF_MS = 60 * 60 * 1000; // 1 hour max backoff
+export const SCHEDULED_SEND_CHECK_INTERVAL_MS = 60_000; // 1 minute lightweight scheduled-send check
 
 const ALLOWED_INTERVAL_SET = new Set<number>(ALLOWED_SYNC_INTERVAL_MINUTES);
 
@@ -33,17 +36,27 @@ export interface SyncTickAccountResult {
   error?: string;
 }
 
+export interface ScheduledSendTickReport {
+  processed: number;
+  sent: number;
+  failed: number;
+}
+
 export interface SyncTickReport {
   skipped: boolean;
   results: SyncTickAccountResult[];
   consecutiveFailures: number;
   backoffMs: number;
+  scheduledSends?: ScheduledSendTickReport;
 }
 
 interface SchedulerInternalState {
   timer: ReturnType<typeof setTimeout> | null;
+  scheduledSendTimer: ReturnType<typeof setTimeout> | null;
   running: boolean;
+  scheduledSendRunning: boolean;
   inFlightTick: Promise<SyncTickReport> | null;
+  inFlightScheduledSendTick: Promise<ScheduledSendTickReport> | null;
   consecutiveFailures: number;
   nextRunAt: number | null;
   lastRunAt: number | null;
@@ -60,8 +73,11 @@ function getSchedulerState(): SchedulerInternalState {
   if (!g[GLOBAL_KEY]) {
     g[GLOBAL_KEY] = {
       timer: null,
+      scheduledSendTimer: null,
       running: false,
+      scheduledSendRunning: false,
       inFlightTick: null,
+      inFlightScheduledSendTick: null,
       consecutiveFailures: 0,
       nextRunAt: null,
       lastRunAt: null,
@@ -127,6 +143,30 @@ function clearTimer(state: SchedulerInternalState): void {
     clearTimeout(state.timer);
     state.timer = null;
   }
+}
+
+function clearScheduledSendTimer(state: SchedulerInternalState): void {
+  if (state.scheduledSendTimer) {
+    clearTimeout(state.scheduledSendTimer);
+    state.scheduledSendTimer = null;
+  }
+}
+
+function scheduleNextScheduledSendTimer(state: SchedulerInternalState): void {
+  clearScheduledSendTimer(state);
+  if (!state.scheduledSendRunning) return;
+
+  const timer = setTimeout(() => {
+    void runScheduledSendTick().finally(() => {
+      const latest = getSchedulerState();
+      if (latest.scheduledSendRunning) {
+        scheduleNextScheduledSendTimer(latest);
+      }
+    });
+  }, SCHEDULED_SEND_CHECK_INTERVAL_MS);
+
+  timer.unref?.();
+  state.scheduledSendTimer = timer;
 }
 
 function scheduleNextTimer(state: SchedulerInternalState, interval: SyncIntervalMinutes): void {
@@ -206,15 +246,67 @@ export function setSyncIntervalMinutes(
     state.running = false;
     state.nextRunAt = null;
   } else if (options.applySchedule !== false && (state.running || !isTestEnv || options.forceStartInTest)) {
-    startSyncScheduler();
+    startSyncScheduler({ forceStartInTest: options.forceStartInTest });
   }
 
   return getSyncSchedulerStatus();
 }
 
+/**
+ * Single-flight guarded background check for due scheduled sends.
+ * Isolates exceptions so scheduled-send failures never disrupt sync ticks or timers.
+ */
+export async function runScheduledSendTick(options: {
+  processFn?: typeof processDueScheduledSends;
+  nowMs?: number;
+  limit?: number;
+  sendOptions?: SendMailOptions;
+} = {}): Promise<ScheduledSendTickReport> {
+  const state = getSchedulerState();
+  if (state.inFlightScheduledSendTick) {
+    return state.inFlightScheduledSendTick;
+  }
+
+  const processFn = options.processFn ?? processDueScheduledSends;
+  const task = (async (): Promise<ScheduledSendTickReport> => {
+    try {
+      const res = await processFn({
+        nowMs: options.nowMs,
+        limit: options.limit,
+        sendOptions: options.sendOptions,
+      });
+      if (res.processed > 0) {
+        logger.info("Processed due scheduled sends", {
+          processed: res.processed,
+          sent: res.sent,
+          failed: res.failed,
+        });
+      }
+      return {
+        processed: res.processed,
+        sent: res.sent,
+        failed: res.failed,
+      };
+    } catch (err) {
+      logger.warn("Scheduled send tick failed", {
+        error: redactString(err instanceof Error ? err.message : String(err)),
+      });
+      return { processed: 0, sent: 0, failed: 0 };
+    }
+  })().finally(() => {
+    state.inFlightScheduledSendTick = null;
+  });
+
+  state.inFlightScheduledSendTick = task;
+  return task;
+}
+
 export async function runScheduledSyncTick(options: {
   syncAccountFn?: (accountId: string, syncOpts?: SyncAccountOptions) => Promise<unknown>;
   syncOptions?: SyncAccountOptions;
+  processScheduledSends?: boolean;
+  processScheduledSendsFn?: typeof processDueScheduledSends;
+  sendOptions?: SendMailOptions;
 } = {}): Promise<SyncTickReport> {
   const state = getSchedulerState();
   if (state.inFlightTick) {
@@ -228,16 +320,26 @@ export async function runScheduledSyncTick(options: {
     const interval = getSyncIntervalMinutes();
     state.lastRunAt = Date.now();
 
+    const runDueSends = () =>
+      options.processScheduledSends === false
+        ? Promise.resolve(undefined)
+        : runScheduledSendTick({
+            processFn: options.processScheduledSendsFn,
+            sendOptions: options.sendOptions,
+          });
+
     if (enabledAccounts.length === 0) {
       state.consecutiveFailures = 0;
       state.backoffMs = 0;
       state.lastError = null;
       state.lastSuccessAt = Date.now();
+      const scheduledSends = await runDueSends();
       return {
         skipped: false,
         results: [],
         consecutiveFailures: 0,
         backoffMs: 0,
+        ...(scheduledSends ? { scheduledSends } : {}),
       };
     }
 
@@ -289,11 +391,14 @@ export async function runScheduledSyncTick(options: {
       state.lastSuccessAt = Date.now();
     }
 
+    const scheduledSends = await runDueSends();
+
     return {
       skipped: false,
       results,
       consecutiveFailures: state.consecutiveFailures,
       backoffMs: state.backoffMs,
+      ...(scheduledSends ? { scheduledSends } : {}),
     };
   })().finally(() => {
     state.inFlightTick = null;
@@ -303,8 +408,17 @@ export async function runScheduledSyncTick(options: {
   return task;
 }
 
-export function startSyncScheduler(): SyncSchedulerStatus {
+export function startSyncScheduler(options: { forceStartInTest?: boolean } = {}): SyncSchedulerStatus {
   const state = getSchedulerState();
+  const isTestEnv = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
+
+  if (!isTestEnv || options.forceStartInTest) {
+    state.scheduledSendRunning = true;
+    if (!state.scheduledSendTimer) {
+      scheduleNextScheduledSendTimer(state);
+    }
+  }
+
   const interval = getSyncIntervalMinutes();
   if (interval <= 0) {
     clearTimer(state);
@@ -325,15 +439,20 @@ export function startSyncScheduler(): SyncSchedulerStatus {
 export function stopSyncScheduler(): void {
   const state = getSchedulerState();
   clearTimer(state);
+  clearScheduledSendTimer(state);
   state.running = false;
+  state.scheduledSendRunning = false;
   state.nextRunAt = null;
 }
 
 export function resetSyncSchedulerForTest(): void {
   const state = getSchedulerState();
   clearTimer(state);
+  clearScheduledSendTimer(state);
   state.running = false;
+  state.scheduledSendRunning = false;
   state.inFlightTick = null;
+  state.inFlightScheduledSendTick = null;
   state.consecutiveFailures = 0;
   state.nextRunAt = null;
   state.lastRunAt = null;

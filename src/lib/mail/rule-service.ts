@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import { asc, eq } from "drizzle-orm";
 import { z } from "zod";
-import { getDbContext } from "@/db";
+import { getDbContext, type DbContext } from "@/db";
 import { accounts, mailRules, messages } from "@/db/schema";
 import { updateMessageFtsFolderRole } from "@/db/search";
 import type {
@@ -621,6 +621,170 @@ export function doesRuleMatchMessage(
   return rule.conditions.every((c) => evaluateRuleCondition(c, msg, compiledRegexCache));
 }
 
+export function precompileRulesRegexCache(rules: MailRuleRecord[]): Map<string, RegExp> {
+  const compiledRegexCache = new Map<string, RegExp>();
+  for (const rule of rules) {
+    for (const cond of rule.conditions) {
+      if (cond.operator === "matches_regex") {
+        const key = regexCacheKey(cond);
+        if (!compiledRegexCache.has(key)) {
+          compiledRegexCache.set(key, compileConditionRegex(cond));
+        }
+      }
+    }
+  }
+  return compiledRegexCache;
+}
+
+function applyRulesToMessageRow(
+  ctx: DbContext,
+  msg: typeof messages.$inferSelect,
+  enabledRules: MailRuleRecord[],
+  accountEmailMap: Map<string, string>,
+  compiledRegexCache: Map<string, RegExp>,
+  now: number
+): { matched: boolean; updated: boolean; matchedRuleIds: string[] } {
+  if (msg.folderRole === "trash" || msg.folderRole === "junk") {
+    return { matched: false, updated: false, matchedRuleIds: [] };
+  }
+
+  const matchCtx: RuleMatchMessageContext = {
+    accountId: msg.accountId,
+    accountEmail: accountEmailMap.get(msg.accountId),
+    fromName: msg.fromName,
+    fromAddress: msg.fromAddress,
+    toJson: msg.toJson,
+    ccJson: msg.ccJson,
+    subject: msg.subject,
+    textBody: msg.textBody,
+    hasAttachments: msg.hasAttachments,
+  };
+
+  const matchedRules = enabledRules.filter((rule) =>
+    doesRuleMatchMessage(rule, matchCtx, compiledRegexCache)
+  );
+  if (matchedRules.length === 0) {
+    return { matched: false, updated: false, matchedRuleIds: [] };
+  }
+
+  let nextRead = msg.isRead;
+  let nextStarred = msg.isStarred;
+  let nextArchived = msg.isArchived;
+  let nextRole = msg.folderRole;
+  let nextCustomFolder = msg.customFolder;
+  let nextSnoozedUntil = msg.snoozedUntil;
+
+  for (const rule of matchedRules) {
+    for (const action of rule.actions) {
+      if (action.type === "mark_read") {
+        nextRead = true;
+      } else if (action.type === "star") {
+        nextStarred = true;
+      } else if (action.type === "archive") {
+        nextRole = "archive";
+        nextArchived = true;
+      } else if (action.type === "delete") {
+        nextRole = "trash";
+        nextArchived = false;
+      } else if (action.type === "mark_junk") {
+        nextRole = "junk";
+        nextArchived = false;
+      } else if (action.type === "move_custom_folder" && action.value) {
+        nextCustomFolder = validateCustomFolderName(action.value);
+      } else if (action.type === "move_folder" && action.value) {
+        if (["inbox", "archive", "trash", "junk"].includes(action.value)) {
+          nextRole = action.value;
+          nextArchived = action.value === "archive";
+        } else {
+          nextCustomFolder = validateCustomFolderName(action.value);
+        }
+      } else if (action.type === "snooze") {
+        const minutes = Math.max(5, Math.min(Number(action.value || 1440) || 1440, 525600));
+        nextSnoozedUntil = now + minutes * 60_000;
+      }
+    }
+  }
+
+  const changed =
+    nextRead !== msg.isRead ||
+    nextStarred !== msg.isStarred ||
+    nextArchived !== msg.isArchived ||
+    nextRole !== msg.folderRole ||
+    nextCustomFolder !== msg.customFolder ||
+    nextSnoozedUntil !== msg.snoozedUntil;
+
+  if (changed) {
+    ctx.db
+      .update(messages)
+      .set({
+        isRead: nextRead,
+        isStarred: nextStarred,
+        isArchived: nextArchived,
+        folderRole: nextRole,
+        customFolder: nextCustomFolder,
+        snoozedUntil: nextSnoozedUntil,
+        updatedAt: now,
+      })
+      .where(eq(messages.id, msg.id))
+      .run();
+
+    if (nextRole !== msg.folderRole) {
+      updateMessageFtsFolderRole(ctx, msg.id, nextRole);
+    }
+  }
+
+  return {
+    matched: true,
+    updated: changed,
+    matchedRuleIds: matchedRules.map((r) => r.id),
+  };
+}
+
+/**
+ * Evaluates and applies enabled mail filtering rules to a single synced message.
+ */
+export function applyRulesToMessage(
+  messageId: string,
+  options: {
+    enabledRules?: MailRuleRecord[];
+    accountEmailMap?: Map<string, string>;
+    compiledRegexCache?: Map<string, RegExp>;
+    nowMs?: number;
+  } = {}
+): { matched: boolean; updated: boolean; matchedRuleIds: string[] } {
+  if (options.enabledRules && options.enabledRules.length === 0) {
+    return { matched: false, updated: false, matchedRuleIds: [] };
+  }
+
+  const ctx = getDbContext();
+  const msg = ctx.db.select().from(messages).where(eq(messages.id, messageId)).get();
+  if (!msg || msg.folderRole === "trash" || msg.folderRole === "junk") {
+    return { matched: false, updated: false, matchedRuleIds: [] };
+  }
+
+  const enabledRules = options.enabledRules ?? listRules().filter((r) => r.enabled);
+  if (enabledRules.length === 0) {
+    return { matched: false, updated: false, matchedRuleIds: [] };
+  }
+
+  let accountEmailMap = options.accountEmailMap;
+  if (!accountEmailMap) {
+    const acc = ctx.db
+      .select({ id: accounts.id, email: accounts.email })
+      .from(accounts)
+      .where(eq(accounts.id, msg.accountId))
+      .get();
+    accountEmailMap = new Map(acc ? [[acc.id, acc.email]] : []);
+  }
+
+  const compiledRegexCache = options.compiledRegexCache ?? precompileRulesRegexCache(enabledRules);
+  const now = options.nowMs ?? Date.now();
+
+  return ctx.sqlite.transaction(() =>
+    applyRulesToMessageRow(ctx, msg, enabledRules, accountEmailMap, compiledRegexCache, now)
+  )();
+}
+
 export function applyRulesToExistingMessages(options: { ruleId?: string; accountId?: string } = {}): {
   evaluated: number;
   matched: number;
@@ -632,19 +796,7 @@ export function applyRulesToExistingMessages(options: { ruleId?: string; account
     return { evaluated: 0, matched: 0, updated: 0 };
   }
 
-  // Pre-compile all safe regex conditions once outside the message loop
-  const compiledRegexCache = new Map<string, RegExp>();
-  for (const rule of allRules) {
-    for (const cond of rule.conditions) {
-      if (cond.operator === "matches_regex") {
-        const key = regexCacheKey(cond);
-        if (!compiledRegexCache.has(key)) {
-          compiledRegexCache.set(key, compileConditionRegex(cond));
-        }
-      }
-    }
-  }
-
+  const compiledRegexCache = precompileRulesRegexCache(allRules);
   const accountRows = ctx.db.select({ id: accounts.id, email: accounts.email }).from(accounts).all();
   const accountEmailMap = new Map(accountRows.map((a) => [a.id, a.email]));
 
@@ -658,92 +810,16 @@ export function applyRulesToExistingMessages(options: { ruleId?: string; account
 
   ctx.sqlite.transaction(() => {
     for (const msg of msgRows) {
-      if (msg.folderRole === "trash" || msg.folderRole === "junk") continue;
-
-      const matchCtx: RuleMatchMessageContext = {
-        accountId: msg.accountId,
-        accountEmail: accountEmailMap.get(msg.accountId),
-        fromName: msg.fromName,
-        fromAddress: msg.fromAddress,
-        toJson: msg.toJson,
-        ccJson: msg.ccJson,
-        subject: msg.subject,
-        textBody: msg.textBody,
-        hasAttachments: msg.hasAttachments,
-      };
-
-      const matchedRules = allRules.filter((rule) =>
-        doesRuleMatchMessage(rule, matchCtx, compiledRegexCache)
+      const outcome = applyRulesToMessageRow(
+        ctx,
+        msg,
+        allRules,
+        accountEmailMap,
+        compiledRegexCache,
+        now
       );
-      if (matchedRules.length === 0) continue;
-      matched += 1;
-
-      let nextRead = msg.isRead;
-      let nextStarred = msg.isStarred;
-      let nextArchived = msg.isArchived;
-      let nextRole = msg.folderRole;
-      let nextCustomFolder = msg.customFolder;
-      let nextSnoozedUntil = msg.snoozedUntil;
-
-      for (const rule of matchedRules) {
-        for (const action of rule.actions) {
-          if (action.type === "mark_read") {
-            nextRead = true;
-          } else if (action.type === "star") {
-            nextStarred = true;
-          } else if (action.type === "archive") {
-            nextRole = "archive";
-            nextArchived = true;
-          } else if (action.type === "delete") {
-            nextRole = "trash";
-            nextArchived = false;
-          } else if (action.type === "mark_junk") {
-            nextRole = "junk";
-            nextArchived = false;
-          } else if (action.type === "move_custom_folder" && action.value) {
-            nextCustomFolder = validateCustomFolderName(action.value);
-          } else if (action.type === "move_folder" && action.value) {
-            if (["inbox", "archive", "trash", "junk"].includes(action.value)) {
-              nextRole = action.value;
-              nextArchived = action.value === "archive";
-            } else {
-              nextCustomFolder = validateCustomFolderName(action.value);
-            }
-          } else if (action.type === "snooze") {
-            const minutes = Math.max(5, Math.min(Number(action.value || 1440) || 1440, 525600));
-            nextSnoozedUntil = now + minutes * 60_000;
-          }
-        }
-      }
-
-      const changed =
-        nextRead !== msg.isRead ||
-        nextStarred !== msg.isStarred ||
-        nextArchived !== msg.isArchived ||
-        nextRole !== msg.folderRole ||
-        nextCustomFolder !== msg.customFolder ||
-        nextSnoozedUntil !== msg.snoozedUntil;
-
-      if (changed) {
-        ctx.db
-          .update(messages)
-          .set({
-            isRead: nextRead,
-            isStarred: nextStarred,
-            isArchived: nextArchived,
-            folderRole: nextRole,
-            customFolder: nextCustomFolder,
-            snoozedUntil: nextSnoozedUntil,
-            updatedAt: now,
-          })
-          .where(eq(messages.id, msg.id))
-          .run();
-
-        if (nextRole !== msg.folderRole) {
-          updateMessageFtsFolderRole(ctx, msg.id, nextRole);
-        }
-        updated += 1;
-      }
+      if (outcome.matched) matched += 1;
+      if (outcome.updated) updated += 1;
     }
   })();
 

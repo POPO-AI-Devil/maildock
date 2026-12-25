@@ -2,6 +2,32 @@
 
 All notable changes to Maildock are documented in this file.
 
+## [2.0.0] - 2026-12-25
+
+Maildock `v2.0.0` 里程碑正式发布——全面升级移动端体验、企业级个人安全中心（2FA / 会话审计 / OAuth2 XOAUTH2）、会话串与 20GB 存储管控、智能化账单/规则/定时发信效率工具链，并保持对 `v1.0.0` SQLite 数据库的无损幂等迁移。
+
+### Highlights & New Capabilities
+
+- **移动端响应式工作台、安全 PWA 壳与 finance-tracker 账单联动**
+  - 新增桌面三栏 / 平板抽屉 / 手机单栏自适应响应式布局，配备底部移动导航栏（`MobileBottomBar`）、滑出式抽屉（`MobileDrawer`）、`100dvh` 与 iOS Safe Area 适配，触控目标 `≥ 40px`。
+  - 提供安全 PWA Manifest（`/manifest.webmanifest`）与严格离线外壳 Service Worker（`/sw.js`）：**仅缓存静态 UI 外壳，绝不缓存 `/api/*`、邮件正文或附件**，登出时主动清理缓存。
+  - 新增本地发票/账单/订阅智能解析（`bill-parser.ts`，含 ReDoS 防护）、JSON/CSV 一键导出及可选宿主机 `MAILDOCK_FINANCE_TRACKER_URL` 推送（严格 SSRF 白名单校验）。
+
+- **在线安全中心、TOTP 两步验证、设备审计与 Gmail/Outlook OAuth2 XOAUTH2**
+  - 「系统设置 → 安全中心」上线在线安全态势面板：支持 Web 登录密码在线修改（`scrypt` 盐值哈希写入隔离密钥目录 `auth-override.enc` 并强制下线其他设备）、RFC 6238 TOTP 两步验证（纯离线本地 SVG 二维码与 8 组一次性恢复码）、活跃设备会话查看/强制吊销以及最近 50 条安全审计日志（`auth_audit_logs`）。
+  - 可选集成 Google Gmail 与 Microsoft Outlook OAuth2（PKCE + CSRF `state` 会话绑定 + `AES-256-GCM` 令牌加密），并完整打通 `ImapFlow`、`nodemailer`、连接测试路由与工作台回调 Toast 的 `XOAUTH2` 自动续期闭环。
+
+- **会话串聚合、后台自动同步、内联 `cid:` / `.ics` 兼容与 20GB LRU 存储管控**
+  - 支持基于 `Message-ID` / `In-Reply-To` / `References` 与主题归一化的会话串视图（`thread` / `message` 切换）、折叠历史展开以及首次同步天数窗口（`30/90/365/全部`）和按需「加载更早邮件」回溯。
+  - 新增后台定时自动同步调度器（`sync_interval_minutes`: `0/1/3/5/10` 分钟，含单飞锁与指数退避），并协同 1 分钟轻量定时发送队列扫描。
+  - 增强邮件解析与展示兼容：支持邮件内联 `cid:` 图片安全还原（`data:`/`inline` 路由受限光栅图）、`.ics` 日程邀请解析卡片与防注入 `.ics` 导出。
+  - 新增左侧边栏与设置中心 20GB 存储配额监控（可通过 `MAILDOCK_STORAGE_QUOTA_GB` 调节），支持按账号统计、超过 90% 自动 LRU 淘汰可重拉 IMAP 附件缓存（严格保留本地已发送与草稿附件，拒绝符号链接越界）及手动清理缓存。
+
+- **联系人智能补全、签名档、附件预览、过滤规则、退订、Snooze 与非敏感备份**
+  - 写信与回复升级：自动聚合收发信联系人（`contacts`）实现模糊搜索与 Chip 输入补全（`RecipientChipInput`）、每账号签名档切换替换、复制/粘贴截图魔数安全校验上传、转发携带原安全附件与「定时发送」队列（`scheduled_sends`）。
+  - 阅读与分拣升级：支持图片/PDF 安全沙箱内联预览（严格独立 CSP）、RFC 5322 `.eml` 导出、安全校验 `List-Unsubscribe` 退订栏（拦截内网/混淆 SSRF 地址与 CRLF 注入）、稍后提醒（`snoozed`）、自定义文件夹与本地邮件过滤规则（`mail_rules`，内置 ReDoS 静态量词防线，新同步入库邮件自动命中执行）。
+  - 支持一键导出不含任何密码、授权码、OAuth 令牌与密钥的非敏感 JSON 备份（`/api/backup/export`）。
+
 ## [v1.0.0] - 2026-12-25
 
 Maildock `v1.0.0` 正式版发布——面向单用户场景的轻量、安全、可自托管多邮箱桌面级 Web 客户端。

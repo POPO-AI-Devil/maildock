@@ -16,6 +16,7 @@ import {
   fetchThreadDetailApi,
   logoutApi,
   moveMessageFolderApi,
+  parseOAuthCallbackSearch,
   patchMessageApi,
   processDueScheduledSendsApi,
   sendMessageJsonApi,
@@ -162,6 +163,7 @@ export function MaildockWorkspace({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
+  const oauthHandledRef = useRef(false);
 
   const showToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -197,6 +199,41 @@ export function MaildockWorkspace({
       showToast(err instanceof Error ? err.message : tr("workspace.loadAccountsFail"), "err");
     }
   }, [showToast, tr]);
+
+  // Handle OAuth2 callback redirect query (?oauth=connected / ?oauthError=... / ?provider=...)
+  useEffect(() => {
+    if (oauthHandledRef.current || typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    const parsed = parseOAuthCallbackSearch(url.search);
+    if (!parsed.hasParams) return;
+    oauthHandledRef.current = true;
+
+    url.searchParams.delete("oauth");
+    url.searchParams.delete("oauthError");
+    url.searchParams.delete("provider");
+    const nextUrl = `${url.pathname}${url.search}${url.hash}` || "/";
+    window.history.replaceState(window.history.state, "", nextUrl);
+
+    const providerLabel =
+      parsed.provider === "gmail"
+        ? "Gmail"
+        : parsed.provider === "outlook"
+          ? "Outlook"
+          : tr("workspace.oauthProviderFallback");
+
+    queueMicrotask(() => {
+      if (parsed.status === "connected") {
+        showToast(
+          `${tr("workspace.oauthConnectedPrefix")}${providerLabel}${tr("workspace.oauthConnectedSuffix")}`
+        );
+        void loadAccountsAndPresets();
+      } else if (parsed.error) {
+        showToast(`${providerLabel}${tr("workspace.oauthErrorPrefix")}${parsed.error}`, "err");
+      } else if (parsed.status) {
+        showToast(`${providerLabel}${tr("workspace.oauthErrorPrefix")}${parsed.status}`, "err");
+      }
+    });
+  }, [loadAccountsAndPresets, showToast, tr]);
 
   const loadPendingScheduled = useCallback(async () => {
     try {

@@ -78,6 +78,10 @@ export const I18N_DICTIONARY = {
     "workspace.toastBatchFail": "批量处理失败",
     "workspace.toastStarFail": "星标操作失败",
     "workspace.accountFallback": "账号",
+    "workspace.oauthConnectedPrefix": "已成功授权连接 ",
+    "workspace.oauthConnectedSuffix": " OAuth2 邮箱账号",
+    "workspace.oauthErrorPrefix": " OAuth2 授权失败：",
+    "workspace.oauthProviderFallback": "邮箱",
 
     // Message List Pane
     "list.selectAll": "全选当前列表",
@@ -703,6 +707,10 @@ export const I18N_DICTIONARY = {
     "workspace.toastBatchFail": "Batch action failed",
     "workspace.toastStarFail": "Failed to update star",
     "workspace.accountFallback": "Account",
+    "workspace.oauthConnectedPrefix": "Connected ",
+    "workspace.oauthConnectedSuffix": " via OAuth2",
+    "workspace.oauthErrorPrefix": " OAuth2 authorization failed: ",
+    "workspace.oauthProviderFallback": "Mailbox",
 
     // Message List Pane
     "list.selectAll": "Select all in view",

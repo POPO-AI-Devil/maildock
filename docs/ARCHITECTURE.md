@@ -473,3 +473,49 @@ sequenceDiagram
      1. **本地模式容器**：验证 `/api/health`、`/api/csrf`、首页渲染，并确认伪造 `Host` 或 `X-Forwarded-For` 返回 `403`；
      2. **在线域名模式容器**：验证缺失配置时容器 Fail-Closed 退出（非 0 且非超时）、未登录访问业务 API 返回 `401`、伪造 `Host` / userinfo `@` / `X-Forwarded-Proto: http` 返回 `403`、错误密码返回 `401`、正确登录签发 `HttpOnly; SameSite=Lax; Secure; Path=/` Cookie、登出吊销后重放旧 Cookie 返回 `401`；
      3. **在线裸 IP 模式容器**：验证仅允许目标公网 IP 的 `Host` 通过验证并完成全套 CSRF + 登录 + 业务访问闭环。
+
+---
+
+## 8. v2.0.0 新增架构增补（数据表、扩展列与新增路由）
+
+Maildock `v2.0.0` 在保持 `v1.0.0` SQLite 数据库无损幂等迁移（`src/db/index.ts`）的基础上，新增了 5 张业务/安全表、扩展列以及对应受守卫保护的 REST API 路由。
+
+### 8.1 新增与扩展 SQLite 表结构（`src/db/schema.ts`）
+
+- **`accounts` 扩展列**：`sync_window_days`（默认 `90`）、`signature_html`、`signature_text`、`auth_type`（`password | oauth2`）、`oauth_provider`（`gmail | outlook | null`）、`encrypted_oauth_tokens`（`AES-256-GCM` + `account:<id>:oauth` AAD 密文）。
+- **`messages` 扩展列**：`thread_id`（索引 `idx_messages_thread_id`）、`snoozed_until`（索引 `idx_messages_snoozed_until`）、`list_unsubscribe_url`、`ics_json`、`custom_folder`、`bill_meta_json`。
+- **`attachments` 扩展列**：`last_accessed_at`（用于 20GB 配额下的 LRU 缓存淘汰）。
+- **`contacts`**：常用联系人自动聚合表（`id`, `email` 唯一索引, `display_name`, `account_id`, `hit_count`, `last_used_at`, `created_at`）。
+- **`mail_rules`**：本地邮件过滤规则表（`id`, `name`, `enabled`, `priority`, `account_id`, `conditions_json`, `actions_json`, `created_at`, `updated_at`）。
+- **`scheduled_sends`**：定时发送持久化队列表（`id`, `account_id`, `payload_json`, `send_at`, `status` [`pending|sending|sent|failed|canceled`], `error_message`, `retry_count`, `created_at`, `updated_at`，复合索引 `idx_scheduled_sends_due`）。
+- **`auth_audit_logs`**：安全审计日志表（`id`, `event_type`, `username`, `ip`, `user_agent`, `detail`, `created_at`）。
+- **`app_settings`**：键值配置表（存储自动同步间隔 `sync_interval_minutes` 与自定义文件夹列表 `custom_folders`）。
+
+### 8.2 v2.0.0 新增 API 路由矩阵
+
+| 方法与路径 | 路由文件 | 在线模式需鉴权 | 需同源与 CSRF | 职责与安全边界 |
+| --- | --- | --- | --- | --- |
+| `POST /api/auth/password` | `src/app/api/auth/password/route.ts` | 是 | 是 | 在线改密（校验原密码 + 防爆破 429 + 写入隔离 `auth-override.enc` 并吊销其他会话） |
+| `GET /api/auth/sessions` | `src/app/api/auth/sessions/route.ts` | 是 | 否 | 返回当前安全态势（在线/本地模式、TOTP 状态、活跃设备、最近 50 条审计日志） |
+| `DELETE /api/auth/sessions/[id]` | `src/app/api/auth/sessions/[id]/route.ts` | 是 | 是 | 强制下线指定会话或 `others` 全部其他设备并记录审计日志 |
+| `POST /api/auth/totp/setup` / `verify` / `disable` | `src/app/api/auth/totp/*/route.ts` | 是 | 是 | 本地离线生成 TOTP SVG 二维码、激活校验并签发 8 组一次性恢复码、密码+动态码关闭 2FA |
+| `GET /api/oauth/status` | `src/app/api/oauth/status/route.ts` | 是 | 否 | 返回 Gmail / Outlook OAuth2 环境变量就绪状态、回调 URL 与已绑定账号列表 |
+| `GET /api/oauth/[provider]/start` | `src/app/api/oauth/[provider]/start/route.ts` | 是 | 否 | 生成 PKCE + 随机 `state` + 会话哈希绑定加密 Cookie 并 302 跳转至提供商授权页 |
+| `GET /api/oauth/[provider]/callback` | `src/app/api/oauth/[provider]/callback/route.ts` | 是 | 否（state + 会话校验） | 验证加密事务 Cookie 与 `email_verified` 后换取令牌并加密入库，跳转 `/?oauth=...` |
+| `GET /api/threads/[threadId]` | `src/app/api/threads/[threadId]/route.ts` | 是 | 否 | 返回聚合会话串摘要及按时间序排列的消息详情列表 |
+| `GET /api/messages/[id]/inline/[cid]` | `src/app/api/messages/[id]/inline/[cid]/route.ts` | 是 | 否 | 安全读取邮件内联光栅图片（`nosniff` + 沙箱 CSP） |
+| `GET /api/messages/[id]/attachments/[attId]/preview` | `src/app/api/messages/[id]/attachments/[attId]/preview/route.ts` | 是 | 否 | 白名单与魔数校验后的图片/PDF 安全沙箱内联预览（独立 CSP） |
+| `GET /api/messages/[id]/export` | `src/app/api/messages/[id]/export/route.ts` | 是 | 否 | 导出标准 RFC 5322 `.eml` 原始邮件文件 |
+| `POST /api/messages/[id]/snooze` | `src/app/api/messages/[id]/snooze/route.ts` | 是 | 是 | 设置或取消邮件稍后提醒时间戳（`snoozed_until`） |
+| `POST /api/messages/[id]/move` | `src/app/api/messages/[id]/move/route.ts` | 是 | 是 | 将邮件移入或移出自定义文件夹 |
+| `GET /api/messages/[id]/bill` | `src/app/api/messages/[id]/bill/route.ts` | 是 | 否 | 解析邮件账单/订阅元数据并生成 JSON / CSV 导出负载 |
+| `POST /api/integrations/finance-tracker/push` | `src/app/api/integrations/finance-tracker/push/route.ts` | 是 | 是 | 将确认账单推送至经 SSRF 严格校验的宿主机 `MAILDOCK_FINANCE_TRACKER_URL` |
+| `GET /api/contacts` | `src/app/api/contacts/route.ts` | 是 | 否 | 按命中频次与最近使用时间模糊检索联系人补全列表（支持首次自动回溯） |
+| `GET / POST / DELETE /api/folders/custom` | `src/app/api/folders/custom/route.ts` | 是 | 变更请求需 CSRF | 查询、创建与删除自定义文件夹（路径字符白名单校验） |
+| `GET / POST / PATCH / DELETE /api/rules` | `src/app/api/rules/route.ts` | 是 | 变更请求需 CSRF | 管理本地邮件过滤规则（正则静态 ReDoS 量词与嵌套上限校验） |
+| `POST /api/rules/apply` | `src/app/api/rules/apply/route.ts` | 是 | 是 | 手动扫描存量邮件并应用已启用的本地过滤规则 |
+| `GET / POST / DELETE /api/scheduled-sends` | `src/app/api/scheduled-sends/route.ts` | 是 | 变更请求需 CSRF | 查询、创建（含队列上限 50 保护）与取消定时发送任务 |
+| `POST /api/scheduled-sends/process` | `src/app/api/scheduled-sends/process/route.ts` | 是 | 是 | 立即扫描并执行到期的定时发送队列 |
+| `GET /api/storage` & `POST /api/storage/purge-cache` | `src/app/api/storage/route.ts`, `src/app/api/storage/purge-cache/route.ts` | 是 | 清理需 CSRF | 统计 20GB 存储配额占比并安全清理可重拉 IMAP 附件缓存（保留本地发件与草稿） |
+| `GET / PATCH /api/settings/sync` | `src/app/api/settings/sync/route.ts` | 是 | PATCH 需 CSRF | 读取与更新后台自动同步频率（`0/1/3/5/10` 分钟）及调度器运行状态 |
+| `POST /api/backup/export` | `src/app/api/backup/export/route.ts` | 是 | 是 | 导出不含凭据、授权码、OAuth 令牌与密钥的非敏感 JSON 备份 |
