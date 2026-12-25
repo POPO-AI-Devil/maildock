@@ -114,6 +114,18 @@ function sanitizeInlineStyle(rawStyle: string | undefined, onBlockedRemote: () =
   return safeParts.length > 0 ? safeParts.join("; ") : undefined;
 }
 
+function lookupInlineCidSource(cid: string, inlineCidMap: Map<string, string>): string | null {
+  if (!cid) return null;
+  const direct = inlineCidMap.get(cid);
+  if (direct) return direct;
+
+  const lower = cid.toLowerCase();
+  for (const [k, v] of inlineCidMap.entries()) {
+    if (k.toLowerCase() === lower) return v;
+  }
+  return null;
+}
+
 export function sanitizeEmailHtml(rawHtml: string, options: SanitizeEmailOptions = {}): SanitizedEmailResult {
   const allowRemoteImages = Boolean(options.allowRemoteImages);
   const inlineCidMap = options.inlineCidMap ?? new Map<string, string>();
@@ -178,10 +190,10 @@ export function sanitizeEmailHtml(rawHtml: string, options: SanitizeEmailOptions
           return { tagName: "img", attribs: baseAttribs };
         }
 
-        // Resolve inline cid: attachments to validated safe raster data URIs
+        // Resolve inline cid: attachments strictly to validated safe raster data URIs
         if (/^cid:/i.test(rawSrc)) {
           const cid = rawSrc.slice(4).replace(/^<|>$/g, "").trim();
-          const resolved = inlineCidMap.get(cid);
+          const resolved = lookupInlineCidSource(cid, inlineCidMap);
           if (resolved && SAFE_DATA_IMAGE_RE.test(resolved)) {
             return {
               tagName: "img",

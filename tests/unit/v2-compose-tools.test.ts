@@ -215,6 +215,15 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
     ).toBe(false);
   });
 
+  it("limits variable-width bounded quantifiers to at most 2 without restricting fixed repetition counts", () => {
+    expect(() => assertSafeRegexPattern("a{1,20}b{1,20}c{1,20}")).toThrow();
+    expect(() => assertSafeRegexPattern("[a-z]{1,20}[a-z]{1,20}[a-z]{1,20}")).toThrow();
+    expect(() =>
+      assertSafeRegexPattern("^\\d{4}-\\d{2}-\\d{2}-[a-z]{1,10}-[a-z]{1,10}$")
+    ).not.toThrow();
+    expect(() => assertSafeRegexPattern("^\\d{4}-\\d{2}-\\d{2}-\\w{2,2}$")).not.toThrow();
+  });
+
   it("blocks ReDoS regex patterns, enforces max rules cap, and evaluates/applies safe rules", () => {
     const dangerousPatterns = [
       "(a+)+$",

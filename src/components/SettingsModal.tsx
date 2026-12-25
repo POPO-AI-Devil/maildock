@@ -19,6 +19,7 @@ import {
   DownloadIcon,
   FilterIcon,
   GlobeIcon,
+  HardDriveIcon,
   InfoCircleIcon,
   KeyboardIcon,
   LoaderIcon,
@@ -31,29 +32,45 @@ import {
 } from "./Icons";
 import { RulesSettingsPanel } from "./RulesSettingsPanel";
 import { SecurityCenterPanel } from "./SecurityCenterPanel";
+import { StorageSettingsPanel } from "./StorageSettingsPanel";
 
-type SettingsTab = "appearance" | "language" | "reading" | "rules" | "security" | "system";
+export type SettingsTab =
+  | "appearance"
+  | "language"
+  | "reading"
+  | "rules"
+  | "storage"
+  | "security"
+  | "system";
 
-export function SettingsModal({
-  open,
-  onClose,
-  authMode,
-  username,
-  accounts,
-  onOpenAccounts,
-  onOpenShortcuts,
-  onRulesApplied,
-}: {
+interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   authMode: "local" | "online";
   username: string | null;
   accounts?: ClientAccount[];
+  initialTab?: SettingsTab;
   onOpenAccounts: () => void;
   onOpenShortcuts: () => void;
   onRulesApplied?: () => void;
-}) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("appearance");
+}
+
+export function SettingsModal(props: SettingsModalProps) {
+  if (!props.open) return null;
+  return <SettingsModalContent key={props.initialTab ?? "appearance"} {...props} />;
+}
+
+function SettingsModalContent({
+  onClose,
+  authMode,
+  username,
+  accounts,
+  initialTab = "appearance",
+  onOpenAccounts,
+  onOpenShortcuts,
+  onRulesApplied,
+}: SettingsModalProps) {
+  const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
   const [exportingBackup, setExportingBackup] = useState(false);
   const [backupNotice, setBackupNotice] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
@@ -70,8 +87,6 @@ export function SettingsModal({
     setShortcutsEnabled,
   } = useMaildockPreferences();
 
-  if (!open) return null;
-
   const tr = getTranslator(locale);
 
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof PaletteIcon }> = [
@@ -79,6 +94,7 @@ export function SettingsModal({
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
     { id: "rules", label: tr("settings.tab.rules"), icon: FilterIcon },
+    { id: "storage", label: tr("settings.tab.storage"), icon: HardDriveIcon },
     { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
     { id: "system", label: tr("settings.tab.system"), icon: InfoCircleIcon },
   ];
@@ -572,6 +588,8 @@ export function SettingsModal({
             {activeTab === "rules" && (
               <RulesSettingsPanel accounts={accounts} onRulesApplied={onRulesApplied} />
             )}
+
+            {activeTab === "storage" && <StorageSettingsPanel />}
 
             {activeTab === "security" && (
               <SecurityCenterPanel

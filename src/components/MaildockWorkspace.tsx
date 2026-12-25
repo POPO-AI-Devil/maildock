@@ -13,6 +13,7 @@ import {
   fetchMessagesApi,
   fetchPresets,
   fetchScheduledSendsApi,
+  fetchThreadDetailApi,
   logoutApi,
   moveMessageFolderApi,
   patchMessageApi,
@@ -25,6 +26,7 @@ import {
   type ClientMessageDetail,
   type ClientMessageSummary,
   type CustomFolderSummary,
+  type ClientThreadDetail,
   type FolderCounts,
 } from "@/lib/client/api";
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
@@ -61,12 +63,13 @@ import {
   TrashIcon,
   UserIcon,
 } from "./Icons";
-import { MessageListPane, type ListQuickFilter } from "./MessageListPane";
+import { MessageListPane, type ListGroupMode, type ListQuickFilter } from "./MessageListPane";
 import { MessageReaderPane } from "./MessageReaderPane";
 import { MobileBottomBar } from "./MobileBottomBar";
 import { MobileDrawer } from "./MobileDrawer";
-import { SettingsModal } from "./SettingsModal";
+import { SettingsModal, type SettingsTab } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
+import { StorageMeterCard } from "./StorageMeterCard";
 
 type ViewFolder = "inbox" | "starred" | "snoozed" | "sent" | "drafts" | "archive" | "trash";
 
@@ -92,7 +95,7 @@ export function MaildockWorkspace({
   initialUsername?: string | null;
 } = {}) {
   const router = useRouter();
-  const { isDark } = useMaildockTheme();
+  const { isDark, themeId } = useMaildockTheme();
   const { locale, shortcutsEnabled } = useMaildockPreferences();
   const tr = getTranslator(locale);
 
@@ -103,6 +106,7 @@ export function MaildockWorkspace({
   const [activeCustomFolder, setActiveCustomFolder] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<ListQuickFilter>("all");
+  const [groupMode, setGroupMode] = useState<ListGroupMode>("thread");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedQuery, setDebouncedQuery] = useState("");
 
@@ -125,6 +129,7 @@ export function MaildockWorkspace({
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ClientMessageDetail | null>(null);
+  const [threadDetail, setThreadDetail] = useState<ClientThreadDetail | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
 
   // Custom folder creation UI
@@ -136,6 +141,8 @@ export function MaildockWorkspace({
   const [listLoading, setListLoading] = useState(true);
   const [detailLoading, setDetailLoading] = useState(false);
   const [syncing, setSyncing] = useState(false);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [storageRefreshToken, setStorageRefreshToken] = useState(0);
   const [toast, setToast] = useState<{ type: "ok" | "err"; text: string } | null>(null);
 
   // Quick reply state
@@ -149,6 +156,7 @@ export function MaildockWorkspace({
   const [composeInitial, setComposeInitial] = useState<ComposeInitialData | null>(null);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("appearance");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<"list" | "reader">("list");
 
@@ -208,6 +216,7 @@ export function MaildockWorkspace({
         customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
         unreadOnly: quickFilter === "unread",
         hasAttachments: quickFilter === "attachments",
+        groupBy: groupMode,
       });
       setMessages(data.messages);
       setTotalMessages(data.total);
@@ -219,7 +228,7 @@ export function MaildockWorkspace({
     } finally {
       setListLoading(false);
     }
-  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, quickFilter, showToast, tr]);
+  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
 
   useEffect(() => {
     let active = true;
@@ -267,6 +276,7 @@ export function MaildockWorkspace({
       customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
       unreadOnly: quickFilter === "unread",
       hasAttachments: quickFilter === "attachments",
+      groupBy: groupMode,
     })
       .then((data) => {
         if (!active) return;
@@ -286,7 +296,7 @@ export function MaildockWorkspace({
     return () => {
       active = false;
     };
-  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, quickFilter, showToast, tr]);
+  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
 
   const openMessage = useCallback(
     async (msg: ClientMessageSummary, allowRemote = false) => {
@@ -295,13 +305,40 @@ export function MaildockWorkspace({
       setDetailLoading(true);
       setQuickReplyText("");
       try {
-        const d = await fetchMessageDetailApi(msg.id, allowRemote);
-        setDetail(d);
-        if (!msg.isRead) {
-          await patchMessageApi(msg.id, { isRead: true });
-          setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, isRead: true } : m)));
-          setDetail((prev) => (prev && prev.id === msg.id ? { ...prev, isRead: true } : prev));
-          void loadAccountsAndPresets();
+        if (groupMode === "thread" && msg.threadId) {
+          const threadRes = await fetchThreadDetailApi(msg.threadId, allowRemote, themeId);
+          const latestMsg = threadRes.messages[threadRes.messages.length - 1] ?? null;
+          setThreadDetail(threadRes);
+          setDetail(latestMsg);
+          const unreadMsgs = threadRes.messages.filter((m) => !m.isRead);
+          if (unreadMsgs.length > 0) {
+            await Promise.all(unreadMsgs.map((m) => patchMessageApi(m.id, { isRead: true })));
+            setMessages((prev) =>
+              prev.map((m) =>
+                m.id === msg.id ? { ...m, isRead: true, threadUnreadCount: 0 } : m
+              )
+            );
+            setThreadDetail((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    messages: prev.messages.map((m) => ({ ...m, isRead: true })),
+                  }
+                : null
+            );
+            setDetail((prev) => (prev ? { ...prev, isRead: true } : prev));
+            void loadAccountsAndPresets();
+          }
+        } else {
+          const d = await fetchMessageDetailApi(msg.id, allowRemote, themeId);
+          setThreadDetail(null);
+          setDetail(d);
+          if (!msg.isRead) {
+            await patchMessageApi(msg.id, { isRead: true });
+            setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, isRead: true } : m)));
+            setDetail((prev) => (prev && prev.id === msg.id ? { ...prev, isRead: true } : prev));
+            void loadAccountsAndPresets();
+          }
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : tr("workspace.loadDetailFail"), "err");
@@ -309,7 +346,7 @@ export function MaildockWorkspace({
         setDetailLoading(false);
       }
     },
-    [loadAccountsAndPresets, showToast, tr]
+    [groupMode, loadAccountsAndPresets, showToast, themeId, tr]
   );
 
   const handleSyncAll = useCallback(async () => {
@@ -324,6 +361,7 @@ export function MaildockWorkspace({
       const res = await syncAllApi();
       const failed = res.results.filter((r) => !r.ok);
       await Promise.all([loadAccountsAndPresets(), loadMessages()]);
+      setStorageRefreshToken((v) => v + 1);
       if (failed.length > 0) {
         showToast(
           `${tr("workspace.syncPartialFail")}${failed[0]?.email} (${failed[0]?.error})`,
@@ -344,6 +382,7 @@ export function MaildockWorkspace({
     try {
       await syncAccountApi(id);
       await Promise.all([loadAccountsAndPresets(), loadMessages()]);
+      setStorageRefreshToken((v) => v + 1);
       showToast(tr("workspace.syncAccountDone"));
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr("workspace.syncFail"), "err");
@@ -352,29 +391,74 @@ export function MaildockWorkspace({
     }
   };
 
+  const handleLoadOlder = async () => {
+    if (loadingOlder) return;
+    const targetAcc = activeAccountId
+      ? accounts.find((a) => a.id === activeAccountId)
+      : accounts.find((a) => a.enabled) ?? accounts[0];
+    if (!targetAcc) return;
+    setLoadingOlder(true);
+    try {
+      const res = await syncAccountApi(targetAcc.id, { loadOlder: true, olderBatchSize: 50 });
+      await Promise.all([loadAccountsAndPresets(), loadMessages()]);
+      setStorageRefreshToken((v) => v + 1);
+      const count = res.result?.syncedMessages ?? 0;
+      showToast(
+        count > 0
+          ? `${tr("list.loadOlderDonePrefix")} ${count} ${tr("list.loadOlderDoneSuffix")}`
+          : tr("list.loadOlderNone")
+      );
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr("workspace.syncFail"), "err");
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
   const handleDetailAction = useCallback(
-    async (action: {
-      isRead?: boolean;
-      isStarred?: boolean;
-      archive?: boolean;
-      trash?: boolean;
-    }) => {
-      if (!detail) return;
+    async (
+      action: {
+        isRead?: boolean;
+        isStarred?: boolean;
+        archive?: boolean;
+        trash?: boolean;
+      },
+      targetMessage?: ClientMessageDetail
+    ) => {
+      const target = targetMessage ?? detail;
+      if (!target) return;
       try {
         if (action.trash) {
-          await deleteMessageApi(detail.id);
-          setDetail(null);
-          setSelectedId(null);
-          setMobilePane("list");
+          await deleteMessageApi(target.id);
+          if (!threadDetail || threadDetail.messages.length <= 1) {
+            setDetail(null);
+            setThreadDetail(null);
+            setSelectedId(null);
+            setMobilePane("list");
+          } else if (target.threadId) {
+            const remaining = await fetchThreadDetailApi(target.threadId, false, themeId).catch(
+              () => null
+            );
+            setThreadDetail(remaining);
+            const nextDetail = remaining
+              ? remaining.messages[remaining.messages.length - 1] ?? null
+              : null;
+            setDetail(nextDetail);
+            if (!nextDetail) {
+              setSelectedId(null);
+              setMobilePane("list");
+            }
+          }
           showToast(
-            detail.folderRole === "trash" || detail.folderRole === "drafts"
+            target.folderRole === "trash" || target.folderRole === "drafts"
               ? tr("workspace.toastDeletedPermanently")
               : tr("workspace.toastMovedToTrash")
           );
           await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+          setStorageRefreshToken((v) => v + 1);
           return;
         }
-        await patchMessageApi(detail.id, {
+        await patchMessageApi(target.id, {
           isRead: action.isRead,
           isStarred: action.isStarred,
           archive: action.archive,
@@ -382,6 +466,7 @@ export function MaildockWorkspace({
 
         if (action.archive) {
           setDetail(null);
+          setThreadDetail(null);
           setSelectedId(null);
           setMobilePane("list");
           showToast(tr("workspace.toastArchived"));
@@ -389,18 +474,36 @@ export function MaildockWorkspace({
           return;
         }
 
-        setDetail((prev) =>
+        if (detail && detail.id === target.id) {
+          setDetail((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  isRead: action.isRead ?? prev.isRead,
+                  isStarred: action.isStarred ?? prev.isStarred,
+                }
+              : null
+          );
+        }
+        setThreadDetail((prev) =>
           prev
             ? {
                 ...prev,
-                isRead: action.isRead ?? prev.isRead,
-                isStarred: action.isStarred ?? prev.isStarred,
+                messages: prev.messages.map((m) =>
+                  m.id === target.id
+                    ? {
+                        ...m,
+                        isRead: action.isRead ?? m.isRead,
+                        isStarred: action.isStarred ?? m.isStarred,
+                      }
+                    : m
+                ),
               }
             : null
         );
         setMessages((prev) =>
           prev.map((m) =>
-            m.id === detail.id
+            m.id === target.id
               ? {
                   ...m,
                   isRead: action.isRead ?? m.isRead,
@@ -414,7 +517,7 @@ export function MaildockWorkspace({
         showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
       }
     },
-    [detail, loadAccountsAndPresets, loadMessages, showToast, tr]
+    [detail, loadAccountsAndPresets, loadMessages, showToast, themeId, threadDetail, tr]
   );
 
   const handleSnoozeMessage = async (snoozedUntil: number | null) => {
@@ -507,76 +610,81 @@ export function MaildockWorkspace({
   );
 
   const openReplyCompose = useCallback(
-    (replyAll: boolean, prefillText = "") => {
-      if (!detail) return;
-      const acc = accounts.find((a) => a.id === detail.accountId);
+    (replyAll: boolean, prefillText = "", targetMessage?: ClientMessageDetail) => {
+      const target = targetMessage ?? detail;
+      if (!target) return;
+      const acc = accounts.find((a) => a.id === target.accountId);
       const recipients = buildReplyRecipients({
-        fromAddress: detail.fromAddress,
-        to: detail.to,
-        cc: detail.cc,
-        selfEmail: detail.accountEmail,
+        fromAddress: target.fromAddress,
+        to: target.to,
+        cc: target.cc,
+        selfEmail: target.accountEmail,
         replyAll,
       });
-      const subj = detail.subject.startsWith("Re:") ? detail.subject : `Re: ${detail.subject}`;
-      const formattedOrigDate = new Date(detail.dateMs).toLocaleString(
+      const subj = target.subject.startsWith("Re:") ? target.subject : `Re: ${target.subject}`;
+      const formattedOrigDate = new Date(target.dateMs).toLocaleString(
         locale === "en" ? "en-US" : "zh-CN"
       );
       const quoted =
         locale === "en"
-          ? `\n\n---- Original Message ----\nFrom: ${detail.fromAddress}\nDate: ${formattedOrigDate}\n\n${detail.textBody}`
-          : `\n\n---- 原始邮件 ----\n发件人: ${detail.fromAddress}\n时间: ${formattedOrigDate}\n\n${detail.textBody}`;
+          ? `\n\n---- Original Message ----\nFrom: ${target.fromAddress}\nDate: ${formattedOrigDate}\n\n${target.textBody}`
+          : `\n\n---- 原始邮件 ----\n发件人: ${target.fromAddress}\n时间: ${formattedOrigDate}\n\n${target.textBody}`;
 
       setComposeInitial({
         mode: replyAll ? "replyAll" : "reply",
-        accountId: detail.accountId,
+        accountId: target.accountId,
         lockSenderAccount: true,
         to: recipients.to,
         cc: recipients.cc,
         subject: subj,
         textBody: buildComposeBodyWithSignature(prefillText, acc?.signatureText, quoted),
-        inReplyTo: detail.messageId ?? undefined,
-        references: detail.referencesHeader
-          ? `${detail.referencesHeader} ${detail.messageId ?? ""}`.trim()
-          : detail.messageId ?? undefined,
+        inReplyTo: target.messageId ?? undefined,
+        references: target.referencesHeader
+          ? `${target.referencesHeader} ${target.messageId ?? ""}`.trim()
+          : target.messageId ?? undefined,
       });
       setComposeOpen(true);
     },
     [accounts, detail, locale]
   );
 
-  const openForwardCompose = useCallback(() => {
-    if (!detail) return;
-    const acc = accounts.find((a) => a.id === detail.accountId);
-    const subj =
-      detail.subject.startsWith("Fwd:") || detail.subject.startsWith("转发:")
-        ? detail.subject
-        : `Fwd: ${detail.subject}`;
-    const formattedOrigDate = new Date(detail.dateMs).toLocaleString(
-      locale === "en" ? "en-US" : "zh-CN"
-    );
-    const toText = detail.to.map((t) => t.address).join(", ");
-    const quoted =
-      locale === "en"
-        ? `\n\n---- Forwarded Message ----\nFrom: ${detail.fromAddress}\nTo: ${toText}\nSubject: ${detail.subject}\nDate: ${formattedOrigDate}\n\n${detail.textBody}`
-        : `\n\n---- 转发邮件 ----\n发件人: ${detail.fromAddress}\n收件人: ${toText}\n主题: ${detail.subject}\n时间: ${formattedOrigDate}\n\n${detail.textBody}`;
+  const openForwardCompose = useCallback(
+    (targetMessage?: ClientMessageDetail) => {
+      const target = targetMessage ?? detail;
+      if (!target) return;
+      const acc = accounts.find((a) => a.id === target.accountId);
+      const subj =
+        target.subject.startsWith("Fwd:") || target.subject.startsWith("转发:")
+          ? target.subject
+          : `Fwd: ${target.subject}`;
+      const formattedOrigDate = new Date(target.dateMs).toLocaleString(
+        locale === "en" ? "en-US" : "zh-CN"
+      );
+      const toText = target.to.map((t) => t.address).join(", ");
+      const quoted =
+        locale === "en"
+          ? `\n\n---- Forwarded Message ----\nFrom: ${target.fromAddress}\nTo: ${toText}\nSubject: ${target.subject}\nDate: ${formattedOrigDate}\n\n${target.textBody}`
+          : `\n\n---- 转发邮件 ----\n发件人: ${target.fromAddress}\n收件人: ${toText}\n主题: ${target.subject}\n时间: ${formattedOrigDate}\n\n${target.textBody}`;
 
-    setComposeInitial({
-      mode: "forward",
-      accountId: detail.accountId,
-      to: [],
-      subject: subj,
-      textBody: buildComposeBodyWithSignature("", acc?.signatureText, quoted),
-      forwardAttachments: detail.attachments.map((att) => ({
-        id: att.id,
-        messageId: detail.id,
-        filename: att.filename,
-        mimeType: att.mimeType,
-        size: att.size,
-        isBlocked: att.isBlocked,
-      })),
-    });
-    setComposeOpen(true);
-  }, [accounts, detail, locale]);
+      setComposeInitial({
+        mode: "forward",
+        accountId: target.accountId,
+        to: [],
+        subject: subj,
+        textBody: buildComposeBodyWithSignature("", acc?.signatureText, quoted),
+        forwardAttachments: target.attachments.map((att) => ({
+          id: att.id,
+          messageId: target.id,
+          filename: att.filename,
+          mimeType: att.mimeType,
+          size: att.size,
+          isBlocked: att.isBlocked,
+        })),
+      });
+      setComposeOpen(true);
+    },
+    [accounts, detail, locale]
+  );
 
   const handleContinueDraft = (draftDetail: ClientMessageDetail) => {
     setComposeInitial({
@@ -594,27 +702,39 @@ export function MaildockWorkspace({
   };
 
   const handleSendQuickReply = async () => {
-    if (!detail || !quickReplyText.trim() || quickReplySending) return;
+    const replyTarget = threadDetail?.messages[threadDetail.messages.length - 1] ?? detail;
+    if (!replyTarget || !quickReplyText.trim() || quickReplySending) return;
     setQuickReplySending(true);
     try {
-      const subj = detail.subject.startsWith("Re:") ? detail.subject : `Re: ${detail.subject}`;
+      const subj = replyTarget.subject.startsWith("Re:")
+        ? replyTarget.subject
+        : `Re: ${replyTarget.subject}`;
       await sendMessageJsonApi({
-        accountId: detail.accountId,
-        to: [detail.fromAddress],
+        accountId: replyTarget.accountId,
+        to: [replyTarget.fromAddress],
         subject: subj,
         textBody: quickReplyText.trim(),
-        inReplyTo: detail.messageId ?? undefined,
-        references: detail.referencesHeader
-          ? `${detail.referencesHeader} ${detail.messageId ?? ""}`.trim()
-          : detail.messageId ?? undefined,
+        inReplyTo: replyTarget.messageId ?? undefined,
+        references: replyTarget.referencesHeader
+          ? `${replyTarget.referencesHeader} ${replyTarget.messageId ?? ""}`.trim()
+          : replyTarget.messageId ?? undefined,
       });
       setQuickReplyText("");
       const suffix = tr("workspace.toastQuickReplySentSuffix");
       showToast(
-        `${tr("workspace.toastQuickReplySentPrefix")} ${detail.accountEmail}${
+        `${tr("workspace.toastQuickReplySentPrefix")} ${replyTarget.accountEmail}${
           suffix ? ` ${suffix}` : ""
         }`
       );
+      if (groupMode === "thread" && replyTarget.threadId) {
+        const updatedThread = await fetchThreadDetailApi(replyTarget.threadId, false, themeId).catch(
+          () => null
+        );
+        if (updatedThread) {
+          setThreadDetail(updatedThread);
+          setDetail(updatedThread.messages[updatedThread.messages.length - 1] ?? replyTarget);
+        }
+      }
       void loadMessages();
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr("workspace.toastQuickReplyFail"), "err");
@@ -632,10 +752,14 @@ export function MaildockWorkspace({
       await batchMessagesApi(ids, action);
       if (detail && ids.includes(detail.id) && (action === "archive" || action === "moveToTrash")) {
         setDetail(null);
+        setThreadDetail(null);
         setSelectedId(null);
         setMobilePane("list");
       }
       await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+      if (action === "archive" || action === "moveToTrash") {
+        setStorageRefreshToken((v) => v + 1);
+      }
       showToast(
         `${tr("workspace.toastBatchDonePrefix")} ${ids.length} ${tr("workspace.toastBatchDoneSuffix")}`
       );
@@ -690,6 +814,7 @@ export function MaildockWorkspace({
 
       if (e.key === ",") {
         e.preventDefault();
+        setSettingsInitialTab("appearance");
         setSettingsOpen(true);
         return;
       }
@@ -896,7 +1021,10 @@ export function MaildockWorkspace({
 
           <button
             type="button"
-            onClick={() => setSettingsOpen(true)}
+            onClick={() => {
+              setSettingsInitialTab("appearance");
+              setSettingsOpen(true);
+            }}
             title={tr("workspace.settingsWithShortcut")}
             aria-label={tr("workspace.settings")}
             className="hidden h-8 w-8 items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:inline-flex"
@@ -1256,11 +1384,22 @@ export function MaildockWorkspace({
             )}
           </div>
 
-          {/* Sidebar Bottom: System Settings Entry + Security Footer */}
+          {/* Sidebar Bottom: Storage Meter + System Settings Entry + Security Footer */}
           <div className="mt-2 space-y-2 border-t border-[var(--md-border-soft)] pt-2.5">
+            <StorageMeterCard
+              refreshToken={storageRefreshToken}
+              onOpenStorageSettings={() => {
+                setSettingsInitialTab("storage");
+                setSettingsOpen(true);
+              }}
+            />
+
             <button
               type="button"
-              onClick={() => setSettingsOpen(true)}
+              onClick={() => {
+                setSettingsInitialTab("appearance");
+                setSettingsOpen(true);
+              }}
               className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
             >
               <span className="flex items-center gap-2">
@@ -1295,9 +1434,11 @@ export function MaildockWorkspace({
           selectedId={selectedId}
           checkedIds={checkedIds}
           quickFilter={quickFilter}
+          groupMode={groupMode}
           isDark={isDark}
           accountsCount={accounts.length}
           hasAccountFilter={Boolean(activeAccountId)}
+          loadingOlder={loadingOlder}
           mobileVisible={mobilePane === "list"}
           onClearAccountFilter={() => setActiveAccountId(null)}
           onOpenWizard={() => {
@@ -1305,6 +1446,13 @@ export function MaildockWorkspace({
             setWizardOpen(true);
           }}
           onChangeQuickFilter={setQuickFilter}
+          onChangeGroupMode={(mode) => {
+            setGroupMode(mode);
+            setDetail(null);
+            setThreadDetail(null);
+            setSelectedId(null);
+          }}
+          onLoadOlder={() => void handleLoadOlder()}
           onSelectMessage={(msg) => void openMessage(msg)}
           onToggleCheck={(id) =>
             setCheckedIds((prev) => {
@@ -1328,6 +1476,7 @@ export function MaildockWorkspace({
         {/* Right Reading Pane */}
         <MessageReaderPane
           detail={detail}
+          threadDetail={threadDetail}
           loading={detailLoading}
           isDark={isDark}
           customFolders={customFolders}
@@ -1339,9 +1488,11 @@ export function MaildockWorkspace({
           onNotify={showToast}
           onChangeQuickReply={setQuickReplyText}
           onSendQuickReply={() => void handleSendQuickReply()}
-          onExpandReply={(replyAll) => openReplyCompose(replyAll, quickReplyText)}
-          onForward={openForwardCompose}
-          onAction={(act) => void handleDetailAction(act)}
+          onExpandReply={(replyAll, targetMsg) =>
+            openReplyCompose(replyAll, quickReplyText, targetMsg)
+          }
+          onForward={(targetMsg) => openForwardCompose(targetMsg)}
+          onAction={(act, targetMsg) => void handleDetailAction(act, targetMsg)}
           onSnooze={(until) => void handleSnoozeMessage(until)}
           onMoveCustomFolder={(folder) => void handleMoveCustomFolder(folder)}
           onComposeMailto={openComposeMailto}
@@ -1372,7 +1523,10 @@ export function MaildockWorkspace({
           }}
           onOpenCompose={openComposeNew}
           onOpenDrawer={() => setDrawerOpen(true)}
-          onOpenSettings={() => setSettingsOpen(true)}
+          onOpenSettings={() => {
+            setSettingsInitialTab("appearance");
+            setSettingsOpen(true);
+          }}
         />
       )}
 
@@ -1415,7 +1569,10 @@ export function MaildockWorkspace({
           setWizardOpen(true);
         }}
         onSyncAccount={(accountId) => void handleSyncSingleAccount(accountId)}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={() => {
+          setSettingsInitialTab("appearance");
+          setSettingsOpen(true);
+        }}
       />
 
       {/* Toast Feedback */}
@@ -1480,6 +1637,7 @@ export function MaildockWorkspace({
         authMode={initialAuthMode}
         username={initialUsername}
         accounts={accounts}
+        initialTab={settingsInitialTab}
         onOpenAccounts={() => {
           setEditingAccount(null);
           setWizardOpen(true);

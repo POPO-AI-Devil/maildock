@@ -2,14 +2,17 @@
 
 import type { AccountBadgeColorKey, MailProviderId, MailProviderPreset, SecurityMode } from "@/lib/presets";
 import type {
+  AccountStorageBreakdown,
   BillCategory,
   ContactRecord,
+  IcsEventSummary,
   MailRuleAction,
   MailRuleCondition,
   MailRuleRecord,
   OAuthProviderId,
   ScheduledSendRecord,
   SecurityCenterStatus,
+  ThreadSummary,
 } from "@/lib/v2-types";
 
 export interface ClientAccount {
@@ -30,6 +33,7 @@ export interface ClientAccount {
   syncStatus: string;
   lastSyncedAt: number | null;
   lastError: string | null;
+  syncWindowDays: number;
   signatureText: string;
   signatureHtml: string;
   unreadCount: number;
@@ -49,6 +53,10 @@ export interface ClientMessageSummary {
   accountBadgeColor: AccountBadgeColorKey;
   folderRole: string;
   remoteFolder: string;
+  threadId?: string | null;
+  hasIcs?: boolean;
+  threadCount?: number;
+  threadUnreadCount?: number;
   subject: string;
   fromName: string;
   fromAddress: string;
@@ -69,9 +77,11 @@ export interface ClientAttachment {
   filename: string;
   mimeType: string;
   size: number;
+  contentId?: string | null;
   isInline: boolean;
   isBlocked: boolean;
   blockReason: string | null;
+  isCached?: boolean;
 }
 
 export interface ClientMessageDetail extends ClientMessageSummary {
@@ -84,7 +94,14 @@ export interface ClientMessageDetail extends ClientMessageSummary {
   sandboxedHtml: string;
   blockedRemoteCount: number;
   allowRemoteImages: boolean;
+  ics?: IcsEventSummary | null;
+  icsAttachmentId?: string | null;
   attachments: ClientAttachment[];
+}
+
+export interface ClientThreadDetail {
+  thread: ThreadSummary;
+  messages: ClientMessageDetail[];
 }
 
 export interface FolderCounts {
@@ -100,6 +117,55 @@ export interface FolderCounts {
 export interface CustomFolderSummary {
   name: string;
   count: number;
+}
+
+export interface ClientStorageStats {
+  quotaGb: number;
+  quotaBytes: number;
+  usedBytes: number;
+  dbBytes: number;
+  mainDbBytes: number;
+  walBytes: number;
+  shmBytes: number;
+  attachmentsBytes: number;
+  cachedAttachmentsBytes: number;
+  cachedAttachmentsCount: number;
+  purgeableCacheBytes: number;
+  purgeableCacheCount: number;
+  localRetainedBytes: number;
+  localRetainedCount: number;
+  inlineCachedBytes: number;
+  nonInlineCachedBytes: number;
+  lruThresholdBytes: number;
+  usageRatio: number;
+  isOverQuota: boolean;
+  alertLevel: "normal" | "warning" | "critical";
+  totalMessages: number;
+  totalAttachments: number;
+  accounts: AccountStorageBreakdown[];
+  computedAt: number;
+}
+
+export interface ClientPurgeCacheResult {
+  ok: true;
+  scope: "non_inline" | "all";
+  purgedCount: number;
+  freedBytes: number;
+  stats: ClientStorageStats;
+}
+
+export interface ClientSyncSettingsStatus {
+  syncIntervalMinutes: 0 | 1 | 3 | 5 | 10;
+  enabled: boolean;
+  running: boolean;
+  isTicking: boolean;
+  consecutiveFailures: number;
+  nextRunAt: number | null;
+  lastRunAt: number | null;
+  lastSuccessAt: number | null;
+  lastError: string | null;
+  backoffMs: number;
+  allowedIntervals: ReadonlyArray<number>;
 }
 
 export class ApiRequestError extends Error {
@@ -366,8 +432,24 @@ export async function testAccountApi(
   });
 }
 
-export async function syncAccountApi(id: string): Promise<void> {
-  await apiRequest(`/api/accounts/${id}/sync`, { method: "POST" });
+export async function syncAccountApi(
+  id: string,
+  options?: {
+    loadOlder?: boolean;
+    olderWindowDays?: number;
+    olderBatchSize?: number;
+    syncWindowDays?: number;
+  }
+): Promise<{ ok: boolean; result?: { syncedMessages: number } }> {
+  return apiRequest(`/api/accounts/${id}/sync`, {
+    method: "POST",
+    ...(options
+      ? {
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(options),
+        }
+      : {}),
+  });
 }
 
 export async function syncAllApi(): Promise<{
@@ -380,33 +462,90 @@ export async function fetchMessagesApi(params: {
   q?: string;
   accountId?: string;
   folder?: string;
-  customFolder?: string;
   unreadOnly?: boolean;
   hasAttachments?: boolean;
+  groupBy?: "message" | "thread";
+  from?: string;
+  dateFrom?: string | number;
+  dateTo?: string | number;
+  customFolder?: string;
 }): Promise<{
   total: number;
   unreadInboxCount: number;
   folderCounts: FolderCounts;
   customFolders: CustomFolderSummary[];
+  groupBy?: "message" | "thread";
   messages: ClientMessageSummary[];
+  threads?: ThreadSummary[];
 }> {
   const qs = new URLSearchParams();
   if (params.q?.trim()) qs.set("q", params.q.trim());
   if (params.accountId) qs.set("accountId", params.accountId);
   if (params.folder) qs.set("folder", params.folder);
-  if (params.customFolder) qs.set("customFolder", params.customFolder);
   if (params.unreadOnly) qs.set("unread", "1");
   if (params.hasAttachments) qs.set("attachments", "1");
+  if (params.groupBy) qs.set("groupBy", params.groupBy);
+  if (params.from?.trim()) qs.set("from", params.from.trim());
+  if (params.dateFrom !== undefined && params.dateFrom !== "") qs.set("dateFrom", String(params.dateFrom));
+  if (params.dateTo !== undefined && params.dateTo !== "") qs.set("dateTo", String(params.dateTo));
+  if (params.customFolder?.trim()) qs.set("customFolder", params.customFolder.trim());
   return apiRequest(`/api/messages?${qs.toString()}`);
 }
 
 export async function fetchMessageDetailApi(
   id: string,
-  allowRemote = false
+  allowRemote = false,
+  theme?: string
 ): Promise<ClientMessageDetail> {
-  const qs = allowRemote ? "?allowRemote=1" : "";
-  const data = await apiRequest<{ message: ClientMessageDetail }>(`/api/messages/${id}${qs}`);
+  const qs = new URLSearchParams();
+  if (allowRemote) qs.set("allowRemote", "1");
+  if (theme) qs.set("theme", theme);
+  const query = qs.toString();
+  const data = await apiRequest<{ message: ClientMessageDetail }>(
+    `/api/messages/${encodeURIComponent(id)}${query ? `?${query}` : ""}`
+  );
   return data.message;
+}
+
+export async function fetchThreadDetailApi(
+  threadId: string,
+  allowRemote = false,
+  theme?: string
+): Promise<ClientThreadDetail> {
+  const qs = new URLSearchParams();
+  if (allowRemote) qs.set("allowRemote", "1");
+  if (theme) qs.set("theme", theme);
+  const query = qs.toString();
+  return apiRequest(`/api/threads/${encodeURIComponent(threadId)}${query ? `?${query}` : ""}`);
+}
+
+export async function fetchStorageStatsApi(): Promise<ClientStorageStats> {
+  return apiRequest("/api/storage");
+}
+
+export async function purgeStorageCacheApi(
+  scope: "non_inline" | "all" = "non_inline",
+  accountId?: string
+): Promise<ClientPurgeCacheResult> {
+  return apiRequest("/api/storage/purge-cache", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ scope, ...(accountId ? { accountId } : {}) }),
+  });
+}
+
+export async function fetchSyncSettingsApi(): Promise<ClientSyncSettingsStatus> {
+  return apiRequest("/api/settings/sync");
+}
+
+export async function updateSyncSettingsApi(
+  syncIntervalMinutes: 0 | 1 | 3 | 5 | 10
+): Promise<ClientSyncSettingsStatus> {
+  return apiRequest("/api/settings/sync", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ syncIntervalMinutes }),
+  });
 }
 
 export async function patchMessageApi(

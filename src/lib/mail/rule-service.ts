@@ -19,6 +19,7 @@ export const MAX_REGEX_PATTERN_LENGTH = 120;
 export const MAX_REGEX_UNBOUNDED_QUANTIFIERS = 1;
 export const MAX_REGEX_TOTAL_QUANTIFIERS = 6;
 export const MAX_REGEX_OPTIONAL_QUANTIFIERS = 3;
+export const MAX_REGEX_VARIABLE_BOUNDED_QUANTIFIERS = 2;
 export const MAX_REGEX_EVAL_TEXT_LENGTH = 4096;
 
 const noNullOrCrLf = (val: string) => !/[\r\n\0]/.test(val);
@@ -134,20 +135,25 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
   const isQuantifierAt = (
     src: string,
     idx: number
-  ): { len: number; unbounded: boolean; canBeEmpty: boolean } | null => {
+  ): {
+    len: number;
+    unbounded: boolean;
+    canBeEmpty: boolean;
+    variableBounded: boolean;
+  } | null => {
     const ch = src[idx];
     if (!ch) return null;
     if (ch === "*") {
       const lazy = src[idx + 1] === "?" ? 2 : 1;
-      return { len: lazy, unbounded: true, canBeEmpty: true };
+      return { len: lazy, unbounded: true, canBeEmpty: true, variableBounded: false };
     }
     if (ch === "+") {
       const lazy = src[idx + 1] === "?" ? 2 : 1;
-      return { len: lazy, unbounded: true, canBeEmpty: false };
+      return { len: lazy, unbounded: true, canBeEmpty: false, variableBounded: false };
     }
     if (ch === "?") {
       const lazy = src[idx + 1] === "?" ? 2 : 1;
-      return { len: lazy, unbounded: false, canBeEmpty: true };
+      return { len: lazy, unbounded: false, canBeEmpty: true, variableBounded: false };
     }
     if (ch === "{") {
       const tail = src.slice(idx);
@@ -157,7 +163,8 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
         const upper = m[2];
         const unbounded = upper === "" || (upper !== undefined && Number(upper) > 20);
         const canBeEmpty = lower === 0;
-        return { len: m[0].length, unbounded, canBeEmpty };
+        const variableBounded = !unbounded && upper !== undefined && Number(upper) > lower;
+        return { len: m[0].length, unbounded, canBeEmpty, variableBounded };
       }
     }
     return null;
@@ -167,10 +174,11 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
   let totalUnboundedQuantifiers = 0;
   let totalQuantifiers = 0;
   let totalOptionalQuantifiers = 0;
+  let totalVariableBoundedQuantifiers = 0;
 
   const applyQuantifier = (
     frame: { hasQuantifier: boolean; hasAlternation: boolean; prevAtomUnbounded: boolean },
-    q: { len: number; unbounded: boolean; canBeEmpty: boolean }
+    q: { len: number; unbounded: boolean; canBeEmpty: boolean; variableBounded: boolean }
   ) => {
     totalQuantifiers += 1;
     if (totalQuantifiers > MAX_REGEX_TOTAL_QUANTIFIERS) {
@@ -183,6 +191,14 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
       if (totalOptionalQuantifiers > MAX_REGEX_OPTIONAL_QUANTIFIERS) {
         throw new Error(
           `为防止 ReDoS，单条正则最多允许 ${MAX_REGEX_OPTIONAL_QUANTIFIERS} 个可空量词（? / * / {0,n}）。`
+        );
+      }
+    }
+    if (q.variableBounded) {
+      totalVariableBoundedQuantifiers += 1;
+      if (totalVariableBoundedQuantifiers > MAX_REGEX_VARIABLE_BOUNDED_QUANTIFIERS) {
+        throw new Error(
+          `为防止 ReDoS，单条正则最多允许 ${MAX_REGEX_VARIABLE_BOUNDED_QUANTIFIERS} 个可变区间量词（{m,n} 且 n > m）。`
         );
       }
     }

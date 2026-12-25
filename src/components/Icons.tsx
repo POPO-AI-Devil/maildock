@@ -494,3 +494,41 @@ export function BellOffIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function CalendarIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <rect x="3" y="4.25" width="14" height="12.5" rx="2.25" />
+      <path d="M6.5 2.75V5.5M13.5 2.75V5.5M3.25 8.25H16.75" />
+    </svg>
+  );
+}
+
+export function HardDriveIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2.25" />
+      <path d="M3.25 11.25H16.75" />
+      <circle cx="13.5" cy="13.5" r="0.7" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
+
+export function LayersIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M10 3L17 6.5L10 10L3 6.5L10 3Z" />
+      <path d="M3 10L10 13.5L17 10" />
+      <path d="M3 13.5L10 17L17 13.5" />
+    </svg>
+  );
+}
+
+export function MapPinIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M10 17.25C10 17.25 15.25 12.6 15.25 8.5C15.25 5.6 12.9 3.25 10 3.25C7.1 3.25 4.75 5.6 4.75 8.5C4.75 12.6 10 17.25 10 17.25Z" />
+      <circle cx="10" cy="8.5" r="1.9" />
+    </svg>
+  );
+}

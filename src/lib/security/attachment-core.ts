@@ -83,6 +83,7 @@ export const DANGEROUS_MIME_TYPES = new Set([
 export const ALLOWED_EXTENSION_MIMES: Record<string, Set<string>> = {
   ".pdf": new Set(["application/pdf", "application/octet-stream"]),
   ".txt": new Set(["text/plain", "application/octet-stream"]),
+  ".ics": new Set(["text/calendar", "application/ics", "text/plain", "application/octet-stream"]),
   ".md": new Set(["text/markdown", "text/plain", "application/octet-stream"]),
   ".csv": new Set([
     "text/csv",
@@ -123,6 +124,28 @@ export const ALLOWED_EXTENSION_MIMES: Record<string, Set<string>> = {
 };
 
 export const INLINE_RASTER_MIMES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+export const RASTER_MIME_EXTENSION_MAP: Record<string, string> = {
+  "image/png": ".png",
+  "image/jpeg": ".jpg",
+  "image/gif": ".gif",
+  "image/webp": ".webp",
+};
+
+export function normalizeAttachmentMime(rawMime: string | undefined | null): string {
+  const base = (rawMime || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+  if (base === "image/jpg" || base === "image/pjpeg") {
+    return "image/jpeg";
+  }
+  return base;
+}
+
+export function isValidRasterImageMagicBytes(mimeType: string, content: Uint8Array): boolean {
+  const normalized = normalizeAttachmentMime(mimeType);
+  const ext = RASTER_MIME_EXTENSION_MAP[normalized];
+  if (!ext) return false;
+  return checkMagicBytes(ext, content);
+}
 
 export const PREVIEWABLE_ATTACHMENT_MIMES = new Set([
   "application/pdf",
@@ -243,8 +266,7 @@ export function validateAttachmentPolicy(
   input: AttachmentValidationInput
 ): AttachmentValidationResult {
   const safeFilename = sanitizeFilename(input.filename);
-  const rawMime = (input.mimeType || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
-  const normalizedMime = rawMime === "image/jpg" || rawMime === "image/pjpeg" ? "image/jpeg" : rawMime;
+  const normalizedMime = normalizeAttachmentMime(input.mimeType);
   const ext = posixExtname(safeFilename).toLowerCase();
 
   if (input.size <= 0) {
