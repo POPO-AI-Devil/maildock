@@ -108,6 +108,18 @@ function bootstrapSchema(sqlite: Database.Database): void {
     CREATE INDEX IF NOT EXISTS attachments_message_idx ON attachments(message_id);
     CREATE INDEX IF NOT EXISTS attachments_account_idx ON attachments(account_id);
 
+    CREATE TABLE IF NOT EXISTS sessions (
+      id TEXT PRIMARY KEY,
+      token_hash TEXT NOT NULL,
+      username TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      expires_at INTEGER NOT NULL,
+      revoked_at INTEGER
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS sessions_token_hash_idx ON sessions(token_hash);
+    CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
+
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       message_id UNINDEXED,
       account_id UNINDEXED,

@@ -1,8 +1,17 @@
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
+import { logger } from "@/lib/logger";
+import {
+  SESSION_COOKIE_NAME,
+  verifyAuthSessionToken,
+  type AuthenticatedSession,
+} from "./auth";
+import { SecurityConfigError } from "./config-isolation";
 import { deriveSubKey } from "./crypto";
 import { isAllowedLocalHostHeader, validateLocalHostAndOrigin } from "./local-request";
+import { validateOnlineHostAndOrigin } from "./online-request";
+import { getRuntimeSecurityConfig, type RuntimeSecurityConfig } from "./runtime-config";
 
 export { isAllowedLocalHostHeader, validateLocalHostAndOrigin };
 
@@ -36,18 +45,51 @@ export function parseCookieValue(cookieHeader: string | null, name: string): str
   return null;
 }
 
-export function verifyCsrfRequest(
+export function getCookieFromRequest(
+  req: Pick<Request, "headers"> | NextRequest,
+  name: string
+): string | null {
+  if ("cookies" in req && typeof req.cookies?.get === "function") {
+    return req.cookies.get(name)?.value ?? null;
+  }
+  return parseCookieValue(req.headers.get("cookie"), name);
+}
+
+export function loadRuntimeConfigSafe():
+  | { ok: true; config: RuntimeSecurityConfig }
+  | { ok: false; response: NextResponse } {
+  try {
+    return { ok: true, config: getRuntimeSecurityConfig() };
+  } catch (err) {
+    const message =
+      err instanceof SecurityConfigError
+        ? err.message
+        : "在线模式安全配置校验失败，服务拒绝放行请求（Fail-Closed）。";
+    logger.error("Fail-closed security config error", { err });
+    return {
+      ok: false,
+      response: NextResponse.json({ error: message }, { status: 503 }),
+    };
+  }
+}
+
+export function validateModeHostAndOrigin(
+  req: (Pick<Request, "headers" | "method"> & { url?: string }) | NextRequest,
+  config: RuntimeSecurityConfig,
+  options?: { isHealthCheck?: boolean; isApiRequest?: boolean }
+): { ok: true } | { ok: false; status: number; error: string } {
+  if (config.mode === "local") {
+    return validateLocalHostAndOrigin(req);
+  }
+  return validateOnlineHostAndOrigin(req, config, options);
+}
+
+export function verifyCsrfTokenOnly(
   req: Pick<Request, "headers" | "method"> | NextRequest
 ): { ok: true } | { ok: false; status: number; error: string } {
-  const hostCheck = validateLocalHostAndOrigin(req);
-  if (!hostCheck.ok) return hostCheck;
-
-  const cookieNonce =
-    "cookies" in req && typeof req.cookies?.get === "function"
-      ? req.cookies.get(CSRF_COOKIE_NAME)?.value ?? null
-      : parseCookieValue(req.headers.get("cookie"), CSRF_COOKIE_NAME);
-
+  const cookieNonce = getCookieFromRequest(req, CSRF_COOKIE_NAME);
   const headerToken = req.headers.get(CSRF_HEADER_NAME)?.trim();
+
   if (!cookieNonce || !headerToken) {
     return { ok: false, status: 403, error: "缺少 CSRF 安全令牌，请刷新页面后重试。" };
   }
@@ -63,18 +105,111 @@ export function verifyCsrfRequest(
   return { ok: true };
 }
 
-export function guardReadRequest(req: Pick<Request, "headers" | "method">): NextResponse | null {
-  const check = validateLocalHostAndOrigin(req);
-  if (!check.ok) {
-    return NextResponse.json({ error: check.error }, { status: check.status });
+export function verifyCsrfRequest(
+  req: (Pick<Request, "headers" | "method"> & { url?: string }) | NextRequest
+): { ok: true } | { ok: false; status: number; error: string } {
+  let config: RuntimeSecurityConfig;
+  try {
+    config = getRuntimeSecurityConfig();
+  } catch (err) {
+    return {
+      ok: false,
+      status: 503,
+      error: err instanceof SecurityConfigError ? err.message : "安全配置无效。",
+    };
+  }
+
+  const hostCheck = validateModeHostAndOrigin(req, config, { isApiRequest: true });
+  if (!hostCheck.ok) return hostCheck;
+
+  return verifyCsrfTokenOnly(req);
+}
+
+export function authenticateRequestSession(
+  req: Pick<Request, "headers"> | NextRequest,
+  config: RuntimeSecurityConfig,
+  options?: { touchLastSeen?: boolean }
+): { ok: true; session: AuthenticatedSession | null } | { ok: false; response: NextResponse } {
+  if (config.mode === "local") {
+    return { ok: true, session: null };
+  }
+
+  const rawToken = getCookieFromRequest(req, SESSION_COOKIE_NAME);
+  const verified = verifyAuthSessionToken(rawToken, config.sessionSecret, {
+    touchLastSeen: options?.touchLastSeen,
+  });
+
+  if (!verified.valid) {
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: "未登录或会话已过期，请先登录。" },
+        { status: 401 }
+      ),
+    };
+  }
+
+  return { ok: true, session: verified.session };
+}
+
+export function guardHealthRequest(
+  req: (Pick<Request, "headers" | "method"> & { url?: string }) | NextRequest
+): NextResponse | null {
+  const cfg = loadRuntimeConfigSafe();
+  if (!cfg.ok) return cfg.response;
+
+  const hostCheck = validateModeHostAndOrigin(req, cfg.config, {
+    isHealthCheck: true,
+    isApiRequest: true,
+  });
+  if (!hostCheck.ok) {
+    return NextResponse.json({ error: hostCheck.error }, { status: hostCheck.status });
   }
   return null;
 }
 
-export function guardMutatingRequest(req: Pick<Request, "headers" | "method"> | NextRequest): NextResponse | null {
-  const check = verifyCsrfRequest(req);
-  if (!check.ok) {
-    return NextResponse.json({ error: check.error }, { status: check.status });
+export function guardReadRequest(
+  req: (Pick<Request, "headers" | "method"> & { url?: string }) | NextRequest,
+  options?: { allowUnauthenticated?: boolean }
+): NextResponse | null {
+  const cfg = loadRuntimeConfigSafe();
+  if (!cfg.ok) return cfg.response;
+
+  const hostCheck = validateModeHostAndOrigin(req, cfg.config, { isApiRequest: true });
+  if (!hostCheck.ok) {
+    return NextResponse.json({ error: hostCheck.error }, { status: hostCheck.status });
   }
+
+  if (!options?.allowUnauthenticated) {
+    const auth = authenticateRequestSession(req, cfg.config);
+    if (!auth.ok) return auth.response;
+  }
+
+  return null;
+}
+
+export function guardMutatingRequest(
+  req: (Pick<Request, "headers" | "method"> & { url?: string }) | NextRequest,
+  options?: { allowUnauthenticated?: boolean }
+): NextResponse | null {
+  const cfg = loadRuntimeConfigSafe();
+  if (!cfg.ok) return cfg.response;
+
+  const hostCheck = validateModeHostAndOrigin(req, cfg.config, { isApiRequest: true });
+  if (!hostCheck.ok) {
+    return NextResponse.json({ error: hostCheck.error }, { status: hostCheck.status });
+  }
+
+  // Verify authenticated session before CSRF on protected APIs so unauthenticated calls return 401
+  if (!options?.allowUnauthenticated) {
+    const auth = authenticateRequestSession(req, cfg.config);
+    if (!auth.ok) return auth.response;
+  }
+
+  const csrfCheck = verifyCsrfTokenOnly(req);
+  if (!csrfCheck.ok) {
+    return NextResponse.json({ error: csrfCheck.error }, { status: csrfCheck.status });
+  }
+
   return null;
 }

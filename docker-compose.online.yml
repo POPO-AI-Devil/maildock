@@ -1,0 +1,71 @@
+services:
+  maildock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: maildock-online
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    # 严禁将 3000 端口映射到宿主机公网，仅在内部 Docker 网络向 Caddy 暴露
+    expose:
+      - "3000"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      MAILDOCK_CONTAINER: "1"
+      MAILDOCK_MODE: "online"
+      MAILDOCK_TRUST_PROXY: "true"
+      # 强制密钥与数据路径隔离，严禁合用同一卷或目录
+      MAILDOCK_DATA_DIR: /var/lib/maildock/data
+      MAILDOCK_KEY_FILE: /var/lib/maildock/keys/master.key
+      MAILDOCK_ALLOW_LOCAL_MOCK_MAIL: "0"
+      MAILDOCK_PUBLIC_ORIGIN: "https://${MAILDOCK_DOMAIN:?请在 .env.online 中配置 MAILDOCK_DOMAIN}"
+      MAILDOCK_AUTH_USERNAME: "${MAILDOCK_AUTH_USERNAME:?请在 .env.online 中配置 MAILDOCK_AUTH_USERNAME}"
+      MAILDOCK_AUTH_PASSWORD_HASH: "${MAILDOCK_AUTH_PASSWORD_HASH:-}"
+      MAILDOCK_AUTH_PASSWORD: "${MAILDOCK_AUTH_PASSWORD:-}"
+      MAILDOCK_SESSION_SECRET: "${MAILDOCK_SESSION_SECRET:-}"
+    volumes:
+      - maildock_online_data:/var/lib/maildock/data
+      - maildock_online_keys:/var/lib/maildock/keys
+    networks:
+      - maildock_net
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  caddy:
+    image: caddy:2-alpine
+    container_name: maildock-caddy
+    restart: unless-stopped
+    depends_on:
+      maildock:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      MAILDOCK_DOMAIN: "${MAILDOCK_DOMAIN:?请在 .env.online 中配置 MAILDOCK_DOMAIN}"
+      CADDY_ACME_EMAIL: "${CADDY_ACME_EMAIL:?请在 .env.online 中配置 CADDY_ACME_EMAIL}"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - maildock_net
+    security_opt:
+      - no-new-privileges:true
+
+networks:
+  maildock_net:
+    driver: bridge
+
+volumes:
+  maildock_online_data:
+  maildock_online_keys:
+  caddy_data:
+  caddy_config:

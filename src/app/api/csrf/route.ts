@@ -6,9 +6,10 @@ import {
   guardReadRequest,
   parseCookieValue,
 } from "@/lib/security/http-guard";
+import { isOnlineMode } from "@/lib/security/runtime-config";
 
 export async function GET(req: NextRequest): Promise<NextResponse> {
-  const denied = guardReadRequest(req);
+  const denied = guardReadRequest(req, { allowUnauthenticated: true });
   if (denied) return denied;
 
   const existingNonce =
@@ -26,7 +27,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     value: nonce,
     httpOnly: true,
     sameSite: "strict",
-    secure: false, // Localhost HTTP access
+    secure: isOnlineMode(),
     path: "/",
   });
   return res;

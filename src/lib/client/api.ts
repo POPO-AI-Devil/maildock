@@ -81,6 +81,18 @@ export interface FolderCounts {
   trash: number;
 }
 
+export class ApiRequestError extends Error {
+  public readonly status: number;
+  public readonly retryAfterSeconds?: number;
+
+  constructor(message: string, status: number, retryAfterSeconds?: number) {
+    super(message);
+    this.name = "ApiRequestError";
+    this.status = status;
+    this.retryAfterSeconds = retryAfterSeconds;
+  }
+}
+
 let cachedCsrfToken: string | null = null;
 
 async function ensureCsrfToken(forceRefresh = false): Promise<string> {
@@ -121,11 +133,50 @@ export async function apiRequest<T>(url: string, init: RequestInit = {}): Promis
     });
   }
 
-  const data = (await res.json().catch(() => ({}))) as T & { error?: string };
+  const data = (await res.json().catch(() => ({}))) as T & {
+    error?: string;
+    retryAfterSeconds?: number;
+  };
   if (!res.ok) {
-    throw new Error(data.error || `请求失败 (${res.status})`);
+    if (res.status === 401 && url !== "/api/auth/login" && typeof window !== "undefined") {
+      if (window.location.pathname !== "/login") {
+        window.dispatchEvent(new Event("maildock-unauthorized"));
+      }
+    }
+    const retryHeader = res.headers.get("retry-after");
+    const retrySec =
+      typeof data.retryAfterSeconds === "number"
+        ? data.retryAfterSeconds
+        : retryHeader && /^\d+$/.test(retryHeader)
+          ? Number(retryHeader)
+          : undefined;
+    throw new ApiRequestError(data.error || `请求失败 (${res.status})`, res.status, retrySec);
   }
   return data;
+}
+
+export async function loginApi(
+  username: string,
+  password: string
+): Promise<{ ok: boolean; user: { username: string } }> {
+  return apiRequest("/api/auth/login", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ username, password }),
+  });
+}
+
+export async function logoutApi(): Promise<void> {
+  await apiRequest("/api/auth/logout", { method: "POST" });
+  cachedCsrfToken = null;
+}
+
+export async function fetchSessionApi(): Promise<{
+  mode: "local" | "online";
+  authenticated: boolean;
+  username: string | null;
+}> {
+  return apiRequest("/api/auth/session");
 }
 
 export async function fetchPresets(): Promise<MailProviderPreset[]> {

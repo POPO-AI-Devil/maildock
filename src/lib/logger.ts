@@ -1,11 +1,12 @@
 const SENSITIVE_KEY_PATTERN =
-  /^(pass(word)?|secret|authcode|encryptedsecret|token|authorization|cookie|masterkey|key|privatekey|apikey|x-maildock-csrf)$/i;
+  /^(pass(word)?(hash)?|secret|authcode|encryptedsecret|token|authorization|cookie|masterkey|sessionsecret|key|privatekey|apikey|x-maildock-csrf|maildock_auth_password(_hash)?|maildock_session(_secret)?)$/i;
 
 const SECRET_STRING_PATTERNS: Array<[RegExp, string]> = [
   [/v1:[A-Za-z0-9+/=_-]+:[A-Za-z0-9+/=_-]+:[A-Za-z0-9+/=_-]+/g, "[REDACTED_CIPHERTEXT]"],
+  [/scrypt:\d+:\d+:\d+:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+/g, "[REDACTED_PASSWORD_HASH]"],
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]"],
   [/((?:PASS|LOGIN|PLAIN)\s+)[^\r\n]+/gi, "$1[REDACTED]"],
-  [/(password|secret|authCode|token|masterKey)=([^&\s]+)/gi, "$1=[REDACTED]"],
+  [/(password|passwordHash|secret|authCode|token|masterKey|sessionSecret|maildock_session)=([^&\s;]+)/gi, "$1=[REDACTED]"],
 ];
 
 export function redactString(input: string): string {

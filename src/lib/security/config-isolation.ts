@@ -16,6 +16,7 @@ export interface StoragePaths {
   dbPath: string;
   attachmentsDir: string;
   keyFilePath: string;
+  sessionKeyFilePath: string;
 }
 
 function resolveCanonicalPath(targetPath: string): string {
@@ -70,11 +71,19 @@ export function getStoragePaths(): StoragePaths {
     process.env.MAILDOCK_KEY_FILE?.trim() || path.resolve(process.cwd(), "secrets", "master.key");
 
   const { dataDir, keyFilePath } = assertKeyDataIsolation(rawDataDir, rawKeyFile);
+  const sessionKeyFilePath = path.join(path.dirname(keyFilePath), "session.key");
+  if (sessionKeyFilePath === dataDir || isSameOrInside(sessionKeyFilePath, dataDir)) {
+    throw new SecurityConfigError(
+      "KEY_DATA_ISOLATION_VIOLATION",
+      "安全策略拒绝启动：会话密钥路径不得位于数据目录内部。"
+    );
+  }
 
   return {
     dataDir,
     dbPath: path.join(dataDir, "maildock.db"),
     attachmentsDir: path.join(dataDir, "attachments"),
     keyFilePath,
+    sessionKeyFilePath,
   };
 }

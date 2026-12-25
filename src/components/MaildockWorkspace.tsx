@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   Archive,
   FileEdit,
   Inbox,
   Keyboard,
   Lock,
+  LogOut,
   Mail,
   Moon,
   PenSquare,
@@ -18,6 +20,7 @@ import {
   Star,
   Sun,
   Trash2,
+  User,
   X,
 } from "lucide-react";
 import {
@@ -27,6 +30,7 @@ import {
   fetchMessageDetailApi,
   fetchMessagesApi,
   fetchPresets,
+  logoutApi,
   patchMessageApi,
   sendMessageJsonApi,
   syncAccountApi,
@@ -36,6 +40,7 @@ import {
   type ClientMessageSummary,
   type FolderCounts,
 } from "@/lib/client/api";
+import { useMaildockTheme } from "@/lib/client/theme";
 import type { MailProviderPreset } from "@/lib/presets";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
@@ -59,21 +64,17 @@ const FOLDER_ITEMS: Array<{
   { id: "trash", label: "回收站", icon: Trash2 },
 ];
 
-const subscribeTheme = (callback: () => void) => {
-  window.addEventListener("storage", callback);
-  window.addEventListener("maildock-theme-change", callback);
-  return () => {
-    window.removeEventListener("storage", callback);
-    window.removeEventListener("maildock-theme-change", callback);
-  };
-};
-
-const getThemeSnapshot = () => window.localStorage.getItem("maildock_theme") === "dark";
-const getServerThemeSnapshot = () => false;
-
-export function MaildockWorkspace() {
+export function MaildockWorkspace({
+  initialAuthMode = "local",
+  initialUsername = null,
+}: {
+  initialAuthMode?: "local" | "online";
+  initialUsername?: string | null;
+} = {}) {
   // Theme state (Light Paper default + Graphite Dark toggle persisted in localStorage)
-  const isDark = useSyncExternalStore(subscribeTheme, getThemeSnapshot, getServerThemeSnapshot);
+  const router = useRouter();
+  const { isDark, toggleTheme } = useMaildockTheme();
+  const [loggingOut, setLoggingOut] = useState(false);
 
   // Navigation & filter state
   const [activeFolder, setActiveFolder] = useState<ViewFolder>("inbox");
@@ -130,16 +131,14 @@ export function MaildockWorkspace() {
     return () => clearTimeout(timer);
   }, [toast]);
 
-  // Sync DOM class whenever theme snapshot changes
   useEffect(() => {
-    document.documentElement.classList.toggle("dark", isDark);
-  }, [isDark]);
-
-  const toggleTheme = () => {
-    const next = !isDark;
-    window.localStorage.setItem("maildock_theme", next ? "dark" : "light");
-    window.dispatchEvent(new Event("maildock-theme-change"));
-  };
+    const onUnauthorized = () => {
+      router.replace("/login");
+      router.refresh();
+    };
+    window.addEventListener("maildock-unauthorized", onUnauthorized);
+    return () => window.removeEventListener("maildock-unauthorized", onUnauthorized);
+  }, [router]);
 
   // Search debounce
   useEffect(() => {
@@ -611,7 +610,7 @@ export function MaildockWorkspace() {
           </div>
           <span className="text-[15px] font-semibold tracking-tight">Maildock</span>
           <span className="hidden rounded-md border border-[var(--md-border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--md-text-muted)] sm:inline-block">
-            LOCAL
+            {initialAuthMode === "online" ? "ONLINE" : "LOCAL"}
           </span>
         </div>
 
@@ -681,6 +680,39 @@ export function MaildockWorkspace() {
             <PenSquare className="h-3.5 w-3.5" />
             <span>写信 (C)</span>
           </button>
+
+          {initialAuthMode === "online" && (
+            <div className="flex items-center gap-1.5 border-l border-[var(--md-border)] pl-2">
+              <span
+                className="hidden items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text-secondary)] md:inline-flex"
+                title={`当前登录用户：${initialUsername ?? "admin"}`}
+              >
+                <User className="h-3.5 w-3.5 text-[var(--md-text-muted)]" />
+                <span className="max-w-[110px] truncate font-medium">
+                  {initialUsername ?? "admin"}
+                </span>
+              </span>
+              <button
+                type="button"
+                disabled={loggingOut}
+                onClick={() => {
+                  if (loggingOut) return;
+                  setLoggingOut(true);
+                  void logoutApi()
+                    .catch(() => undefined)
+                    .finally(() => {
+                      router.replace("/login");
+                      router.refresh();
+                    });
+                }}
+                title="退出登录"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text-secondary)] hover:border-rose-500/40 hover:text-rose-600 dark:hover:text-rose-400 disabled:opacity-50"
+              >
+                <LogOut className="h-3.5 w-3.5" />
+                <span>{loggingOut ? "退出中" : "退出登录"}</span>
+              </button>
+            </div>
+          )}
         </div>
       </header>
 
@@ -811,7 +843,11 @@ export function MaildockWorkspace() {
           {/* Local encryption footer */}
           <div className="mt-2 flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[10.5px] text-[var(--md-text-muted)]">
             <Lock className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-            <span className="leading-tight">凭据本地 AES-256-GCM 加密 · 密钥隔离 · 仅本机访问</span>
+            <span className="leading-tight">
+              {initialAuthMode === "online"
+                ? "凭据 AES-256-GCM 加密 · 密钥隔离 · 会话鉴权保护"
+                : "凭据本地 AES-256-GCM 加密 · 密钥隔离 · 仅本机访问"}
+            </span>
           </div>
         </aside>
 
