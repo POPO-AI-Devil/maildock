@@ -224,6 +224,11 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
       "a*a*a*a*a*a*c",
       "[a-z]+[a-z]+",
       "a+b+c+",
+      ".*a.*b",
+      "a?".repeat(35) + "b",
+      "a{0,20}".repeat(12) + "b",
+      "a{1,2}".repeat(7) + "b",
+      "a?b?c?d?",
       "([a-zA-Z]+)*",
       "(.*a){2,}",
       ".*.*foo",
@@ -238,7 +243,8 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
 
     expect(() => assertSafeRegexPattern("^invoice-\\d{4}-(paid|due)$")).not.toThrow();
     expect(() => assertSafeRegexPattern("(?:paid|due)-\\d{4}")).not.toThrow();
-    expect(() => assertSafeRegexPattern("^foo.*bar.*baz$")).not.toThrow();
+    expect(() => assertSafeRegexPattern("^foo.*bar$")).not.toThrow();
+    expect(() => assertSafeRegexPattern("^order-\\d{1,10}-[a-z]+$")).not.toThrow();
 
     const ctx = getDbContext();
     const acc = createAccount({

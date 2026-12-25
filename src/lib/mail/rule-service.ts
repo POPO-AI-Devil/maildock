@@ -16,7 +16,9 @@ export const MAX_CONDITIONS_PER_RULE = 10;
 export const MAX_ACTIONS_PER_RULE = 5;
 export const MAX_RULE_VALUE_LENGTH = 200;
 export const MAX_REGEX_PATTERN_LENGTH = 120;
-export const MAX_REGEX_UNBOUNDED_QUANTIFIERS = 2;
+export const MAX_REGEX_UNBOUNDED_QUANTIFIERS = 1;
+export const MAX_REGEX_TOTAL_QUANTIFIERS = 6;
+export const MAX_REGEX_OPTIONAL_QUANTIFIERS = 3;
 export const MAX_REGEX_EVAL_TEXT_LENGTH = 4096;
 
 const noNullOrCrLf = (val: string) => !/[\r\n\0]/.test(val);
@@ -163,11 +165,27 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
 
   let inCharClass = false;
   let totalUnboundedQuantifiers = 0;
+  let totalQuantifiers = 0;
+  let totalOptionalQuantifiers = 0;
 
   const applyQuantifier = (
     frame: { hasQuantifier: boolean; hasAlternation: boolean; prevAtomUnbounded: boolean },
     q: { len: number; unbounded: boolean; canBeEmpty: boolean }
   ) => {
+    totalQuantifiers += 1;
+    if (totalQuantifiers > MAX_REGEX_TOTAL_QUANTIFIERS) {
+      throw new Error(
+        `为防止 ReDoS，单条正则最多允许 ${MAX_REGEX_TOTAL_QUANTIFIERS} 个量词。`
+      );
+    }
+    if (q.canBeEmpty) {
+      totalOptionalQuantifiers += 1;
+      if (totalOptionalQuantifiers > MAX_REGEX_OPTIONAL_QUANTIFIERS) {
+        throw new Error(
+          `为防止 ReDoS，单条正则最多允许 ${MAX_REGEX_OPTIONAL_QUANTIFIERS} 个可空量词（? / * / {0,n}）。`
+        );
+      }
+    }
     if (q.unbounded) {
       totalUnboundedQuantifiers += 1;
       if (totalUnboundedQuantifiers > MAX_REGEX_UNBOUNDED_QUANTIFIERS) {
