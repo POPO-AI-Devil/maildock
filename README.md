@@ -75,3 +75,7 @@ npm run build
 - 当前版本聚焦本地单用户单容器运行场景，未实现多用户登录体系或远程云端同步。
 - 宿主机若未安装 Docker，无法在本地直接运行容器构建测试，需通过 GitHub Actions CI 中的 Docker 任务完成验证。
 - 邮件推送依赖外部服务商开启 IMAP/SMTP 与应用专用授权码（暂不支持 OAuth2 交互式授权流）。
+
+## License
+
+本项目采用 [MIT License](LICENSE) 开源协议。
