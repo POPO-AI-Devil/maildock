@@ -324,6 +324,32 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(trEn("settings.title")).toBe("系统设置");
     expect(t("en", "settings.title")).toBe("System Settings");
   });
+
+  it("locks SettingsModal dimensions, keeps workspace topbar free of ThemePicker, and preserves LoginForm ThemePicker", () => {
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/SettingsModal.tsx"),
+      "utf8"
+    );
+    expect(settingsSrc).toContain("w-[740px]");
+    expect(settingsSrc).toContain("max-w-[94vw]");
+    expect(settingsSrc).toContain("h-[580px]");
+    expect(settingsSrc).toContain("max-h-[86vh]");
+    expect(settingsSrc).toContain("min-h-0 flex-1");
+    expect(settingsSrc).toContain("md:w-48");
+    expect(settingsSrc).toContain("overflow-y-auto");
+
+    const workspaceSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MaildockWorkspace.tsx"),
+      "utf8"
+    );
+    expect(workspaceSrc).not.toContain("ThemePicker");
+
+    const loginSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/LoginForm.tsx"),
+      "utf8"
+    );
+    expect(loginSrc).toContain("<ThemePicker");
+  });
 });
 
 describe("API /api/messages/[id]/body?theme=... Allowlist Security", () => {

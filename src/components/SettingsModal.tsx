@@ -232,11 +232,11 @@ export function SettingsModal({
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex max-h-[88vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
+        className="md-glass-panel flex h-[580px] max-h-[86vh] w-[740px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3.5">
+        <div className="flex shrink-0 items-center justify-between border-b border-[var(--md-border)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--md-surface-2)] text-[var(--md-accent)]">
               <SettingsIcon className="h-4 w-4" />
@@ -262,12 +262,12 @@ export function SettingsModal({
         </div>
 
         {/* Body: Apple System Settings 2-Column Split */}
-        <div className="flex min-h-0 flex-1 flex-col md:flex-row">
+        <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
           {/* Left Navigation Rail */}
           <nav
             role="tablist"
             aria-label={tr("settings.title")}
-            className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--md-border)] bg-[var(--md-sidebar)]/70 p-2.5 md:w-[196px] md:flex-col md:border-b-0 md:border-r"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--md-border)] bg-[var(--md-sidebar)]/70 p-2.5 md:w-48 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r"
           >
             {tabs.map((tab) => {
               const Icon = tab.icon;
@@ -297,7 +297,7 @@ export function SettingsModal({
           </nav>
 
           {/* Right Content Panel */}
-          <div className="flex-1 overflow-y-auto p-5">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5">
             {activeTab === "appearance" && (
               <div className="space-y-6">
                 <div className="space-y-3">
