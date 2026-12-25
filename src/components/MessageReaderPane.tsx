@@ -1,24 +1,28 @@
 "use client";
 
 import { useState, type RefObject } from "react";
-import {
-  Archive,
-  Code2,
-  Download,
-  FileText,
-  Lock,
-  Mail,
-  MailOpen,
-  Paperclip,
-  Reply,
-  ReplyAll,
-  Send,
-  ShieldAlert,
-  Star,
-  Trash2,
-} from "lucide-react";
 import type { ClientMessageDetail } from "@/lib/client/api";
+import { getTranslator } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
+import { useMaildockTheme } from "@/lib/client/theme";
 import { AccountBadge, AccountDot } from "./AccountBadge";
+import {
+  ArchiveIcon,
+  CodeIcon,
+  ComposeIcon,
+  DownloadIcon,
+  FileTextIcon,
+  LockIcon,
+  MailIcon,
+  MailOpenIcon,
+  PaperclipIcon,
+  ReplyAllIcon,
+  ReplyIcon,
+  SendIcon,
+  ShieldAlertIcon,
+  StarIcon,
+  TrashIcon,
+} from "./Icons";
 
 function formatFileSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -49,16 +53,36 @@ export function MessageReaderPane({
   onChangeQuickReply: (val: string) => void;
   onSendQuickReply: () => void;
   onExpandReply: (replyAll: boolean) => void;
-  onAction: (action: { isRead?: boolean; isStarred?: boolean; archive?: boolean; trash?: boolean }) => void;
+  onAction: (action: {
+    isRead?: boolean;
+    isStarred?: boolean;
+    archive?: boolean;
+    trash?: boolean;
+  }) => void;
   onLoadRemoteImages: () => void;
   onContinueDraft: (detail: ClientMessageDetail) => void;
 }) {
-  const [viewMode, setViewMode] = useState<"html" | "text">("html");
+  const { themeId } = useMaildockTheme();
+  const { locale, defaultView } = useMaildockPreferences();
+  const tr = getTranslator(locale);
+
+  const [viewOverride, setViewOverride] = useState<{
+    id: string;
+    mode: "html" | "text";
+  } | null>(null);
+
+  const viewMode: "html" | "text" =
+    detail && viewOverride?.id === detail.id ? viewOverride.mode : defaultView;
+
+  const setViewMode = (mode: "html" | "text") => {
+    if (!detail) return;
+    setViewOverride({ id: detail.id, mode });
+  };
 
   if (loading) {
     return (
-      <main className="flex flex-1 items-center justify-center bg-[var(--md-surface)] text-[13px] text-[var(--md-text-muted)]">
-        正在安全解析与消毒邮件内容...
+      <main className="flex flex-1 items-center justify-center bg-[var(--md-surface)] text-[13px] text-[var(--md-text-3)]">
+        {tr("reader.loading")}
       </main>
     );
   }
@@ -66,33 +90,47 @@ export function MessageReaderPane({
   if (!detail) {
     return (
       <main className="flex flex-1 flex-col items-center justify-center bg-[var(--md-surface)] p-8 text-center">
-        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--md-border)] bg-[var(--md-bg)]">
-          <Mail className="h-5 w-5 text-[var(--md-text-muted)]" />
+        <div className="flex h-12 w-12 items-center justify-center rounded-2xl border border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text-3)]">
+          <MailIcon className="h-5 w-5" />
         </div>
-        <h3 className="mt-3 text-[14px] font-semibold">选择一封邮件开始阅读</h3>
-        <p className="mt-1 max-w-sm text-[12px] text-[var(--md-text-muted)]">
-          HTML 邮件将在严格消毒 + 沙箱 iframe 中隔离渲染，默认阻止远程图片追踪像素；按{" "}
-          <kbd className="rounded border border-[var(--md-border)] px-1 font-mono text-[11px]">j</kbd> /{" "}
-          <kbd className="rounded border border-[var(--md-border)] px-1 font-mono text-[11px]">k</kbd> 切换邮件，按{" "}
-          <kbd className="rounded border border-[var(--md-border)] px-1 font-mono text-[11px]">?</kbd> 查看全部快捷键。
+        <h3 className="mt-3 text-[14px] font-semibold tracking-apple text-[var(--md-text)]">
+          {tr("reader.emptyTitle")}
+        </h3>
+        <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-[var(--md-text-3)]">
+          {tr("reader.emptyDescBefore")}{" "}
+          <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-bg)] px-1 font-mono text-[11px] text-[var(--md-text-2)]">
+            j
+          </kbd>{" "}
+          /{" "}
+          <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-bg)] px-1 font-mono text-[11px] text-[var(--md-text-2)]">
+            k
+          </kbd>{" "}
+          {tr("reader.emptyDescMiddle")}{" "}
+          <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-bg)] px-1 font-mono text-[11px] text-[var(--md-text-2)]">
+            ?
+          </kbd>{" "}
+          {tr("reader.emptyDescAfter")}
         </p>
       </main>
     );
   }
 
-  const formattedDate = new Date(detail.dateMs).toLocaleString("zh-CN", {
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  });
+  const formattedDate = new Date(detail.dateMs).toLocaleString(
+    locale === "en" ? "en-US" : "zh-CN",
+    {
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    }
+  );
 
   const isDraft = detail.folderRole === "drafts";
 
   return (
-    <main className="flex flex-1 min-w-0 flex-col bg-[var(--md-surface)]">
+    <main className="flex min-w-0 flex-1 flex-col bg-[var(--md-surface)]">
       {/* Top Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--md-border)] px-5 py-2.5">
         <div className="flex flex-wrap items-center gap-1.5">
@@ -100,51 +138,52 @@ export function MessageReaderPane({
             <button
               type="button"
               onClick={() => onContinueDraft(detail)}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary-bg)] px-3 py-1 text-[12px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)]"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3 py-1 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)]"
             >
-              <span>继续编辑草稿</span>
+              <ComposeIcon className="h-3.5 w-3.5" />
+              <span>{tr("reader.continueDraft")}</span>
             </button>
           ) : (
             <>
               <button
                 type="button"
                 onClick={() => onAction({ archive: true })}
-                title="归档 (E)"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] px-2.5 py-1 text-[12px] hover:bg-[var(--md-surface-subtle)]"
+                title={tr("reader.archiveTitle")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
               >
-                <Archive className="h-3.5 w-3.5" />
-                <span>归档</span>
-                <kbd className="text-[10px] text-[var(--md-text-muted)] font-mono">E</kbd>
+                <ArchiveIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                <span>{tr("reader.archive")}</span>
+                <kbd className="font-mono text-[10px] text-[var(--md-text-3)]">E</kbd>
               </button>
 
               <button
                 type="button"
                 onClick={() => onAction({ isRead: !detail.isRead })}
-                title="切换已读/未读 (U)"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] px-2.5 py-1 text-[12px] hover:bg-[var(--md-surface-subtle)]"
+                title={tr("reader.toggleReadTitle")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
               >
                 {detail.isRead ? (
-                  <Mail className="h-3.5 w-3.5" />
+                  <MailIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 ) : (
-                  <MailOpen className="h-3.5 w-3.5" />
+                  <MailOpenIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 )}
-                <span>{detail.isRead ? "标为未读" : "标为已读"}</span>
-                <kbd className="text-[10px] text-[var(--md-text-muted)] font-mono">U</kbd>
+                <span>{detail.isRead ? tr("reader.markUnread") : tr("reader.markRead")}</span>
+                <kbd className="font-mono text-[10px] text-[var(--md-text-3)]">U</kbd>
               </button>
 
               <button
                 type="button"
                 onClick={() => onAction({ isStarred: !detail.isStarred })}
-                title="星标 (S)"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] px-2.5 py-1 text-[12px] hover:bg-[var(--md-surface-subtle)]"
+                title={tr("reader.starTitle")}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
               >
-                <Star
-                  className={`h-3.5 w-3.5 ${
-                    detail.isStarred ? "fill-amber-400 text-amber-400" : ""
-                  }`}
+                <StarIcon
+                  filled={detail.isStarred}
+                  style={detail.isStarred ? { color: "var(--md-star)" } : undefined}
+                  className={`h-3.5 w-3.5 ${detail.isStarred ? "" : "text-[var(--md-text-2)]"}`}
                 />
-                <span>{detail.isStarred ? "已星标" : "星标"}</span>
-                <kbd className="text-[10px] text-[var(--md-text-muted)] font-mono">S</kbd>
+                <span>{detail.isStarred ? tr("reader.starred") : tr("reader.star")}</span>
+                <kbd className="font-mono text-[10px] text-[var(--md-text-3)]">S</kbd>
               </button>
             </>
           )}
@@ -152,12 +191,17 @@ export function MessageReaderPane({
           <button
             type="button"
             onClick={() => onAction({ trash: true })}
-            title="移至回收站 / 删除 (#)"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] px-2.5 py-1 text-[12px] text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+            title={tr("reader.trashTitle")}
+            style={{ color: "var(--md-danger-text)" }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] transition hover:bg-[var(--md-danger-bg)]"
           >
-            <Trash2 className="h-3.5 w-3.5" />
-            <span>{detail.folderRole === "trash" || isDraft ? "彻底删除" : "回收站"}</span>
-            <kbd className="text-[10px] opacity-70 font-mono">#</kbd>
+            <TrashIcon className="h-3.5 w-3.5" />
+            <span>
+              {detail.folderRole === "trash" || isDraft
+                ? tr("reader.deleteForever")
+                : tr("reader.moveToTrash")}
+            </span>
+            <kbd className="font-mono text-[10px] opacity-75">#</kbd>
           </button>
         </div>
 
@@ -167,57 +211,67 @@ export function MessageReaderPane({
               <button
                 type="button"
                 onClick={() => onExpandReply(false)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] px-2.5 py-1 text-[12px] hover:bg-[var(--md-surface-subtle)]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
               >
-                <Reply className="h-3.5 w-3.5" />
-                <span>回复</span>
+                <ReplyIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                <span>{tr("reader.reply")}</span>
               </button>
               <button
                 type="button"
                 onClick={() => onExpandReply(true)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] px-2.5 py-1 text-[12px] hover:bg-[var(--md-surface-subtle)]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
               >
-                <ReplyAll className="h-3.5 w-3.5" />
-                <span>全部回复</span>
+                <ReplyAllIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                <span>{tr("reader.replyAll")}</span>
               </button>
             </>
           )}
 
-          <div className="flex items-center rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] p-0.5 text-[11px]">
+          <div className="flex items-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[11px]">
             <button
               type="button"
               onClick={() => setViewMode("html")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
                 viewMode === "html"
-                  ? "bg-[var(--md-surface)] shadow-sm text-[var(--md-text)]"
-                  : "text-[var(--md-text-muted)]"
+                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
+                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
               }`}
             >
-              <Code2 className="h-3 w-3" />
-              <span>安全 HTML</span>
+              <CodeIcon className="h-3 w-3" />
+              <span>{tr("reader.safeHtml")}</span>
             </button>
             <button
               type="button"
               onClick={() => setViewMode("text")}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium ${
+              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
                 viewMode === "text"
-                  ? "bg-[var(--md-surface)] shadow-sm text-[var(--md-text)]"
-                  : "text-[var(--md-text-muted)]"
+                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
+                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
               }`}
             >
-              <FileText className="h-3 w-3" />
-              <span>纯文本</span>
+              <FileTextIcon className="h-3 w-3" />
+              <span>{tr("reader.plainText")}</span>
             </button>
           </div>
         </div>
       </div>
 
       {/* Email Header + Remote Resource Banner + Body + Attachments */}
-      <div className="flex flex-1 min-h-0 flex-col overflow-y-auto px-6 py-4 space-y-4">
+      <div
+        style={{
+          paddingLeft: "var(--md-reader-px)",
+          paddingRight: "var(--md-reader-px)",
+          paddingTop: "var(--md-reader-py)",
+          paddingBottom: "var(--md-reader-py)",
+        }}
+        className="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto"
+      >
         {/* Header Metadata */}
-        <div className="space-y-2.5 border-b border-[var(--md-border)] pb-4">
+        <div className="space-y-2.5 border-b border-[var(--md-border-soft)] pb-4">
           <div className="flex items-start justify-between gap-3">
-            <h1 className="text-[18px] font-semibold leading-snug">{detail.subject}</h1>
+            <h1 className="text-[18px] font-semibold leading-snug tracking-apple text-[var(--md-text)]">
+              {detail.subject}
+            </h1>
             <AccountBadge
               label={detail.accountDisplayName || detail.accountEmail}
               colorKey={detail.accountBadgeColor}
@@ -232,23 +286,25 @@ export function MessageReaderPane({
                   {detail.fromName || detail.fromAddress}
                 </span>
                 {detail.fromName && detail.fromAddress && (
-                  <span className="ml-1.5 text-[var(--md-text-muted)]">
+                  <span className="ml-1.5 text-[var(--md-text-3)]">
                     &lt;{detail.fromAddress}&gt;
                   </span>
                 )}
               </div>
-              <div className="text-[11.5px] text-[var(--md-text-muted)]">
-                收件人：
-                {detail.to.map((t) => (t.name ? `${t.name} <${t.address}>` : t.address)).join("，") ||
-                  detail.accountEmail}
+              <div className="text-[11.5px] text-[var(--md-text-3)]">
+                {tr("reader.toLabel")}
+                {detail.to
+                  .map((t) => (t.name ? `${t.name} <${t.address}>` : t.address))
+                  .join(locale === "en" ? ", " : "，") || detail.accountEmail}
                 {detail.cc.length > 0 && (
                   <span className="ml-3">
-                    抄送：{detail.cc.map((c) => c.address).join("，")}
+                    {tr("reader.ccLabel")}
+                    {detail.cc.map((c) => c.address).join(locale === "en" ? ", " : "，")}
                   </span>
                 )}
               </div>
             </div>
-            <span className="text-[12px] tabular-nums text-[var(--md-text-muted)]">
+            <span className="tabular-nums text-[12px] text-[var(--md-text-3)]">
               {formattedDate}
             </span>
           </div>
@@ -256,62 +312,86 @@ export function MessageReaderPane({
 
         {/* Remote resource blocking privacy bar */}
         {detail.blockedRemoteCount > 0 && !detail.allowRemoteImages && (
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-[12px] text-amber-800 dark:text-amber-300">
+          <div
+            style={{
+              borderColor: "var(--md-warn-border)",
+              backgroundColor: "var(--md-warn-bg)",
+              color: "var(--md-warn-text)",
+            }}
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border px-3.5 py-2.5 text-[12px]"
+          >
             <div className="flex items-center gap-2">
-              <ShieldAlert className="h-4 w-4 shrink-0" />
+              <ShieldAlertIcon className="h-4 w-4 shrink-0" />
               <span>
-                默认拦截远程图片与追踪像素（已安全阻止 {detail.blockedRemoteCount} 处外部资源加载与 SSRF 探测）。
+                {tr("reader.blockedImagesBefore")}{" "}
+                <span className="tabular-nums font-semibold">{detail.blockedRemoteCount}</span>{" "}
+                {tr("reader.blockedImagesAfter")}
               </span>
             </div>
             <button
               type="button"
               onClick={onLoadRemoteImages}
-              className="rounded-md border border-amber-600/30 bg-white/80 px-2.5 py-1 text-[11.5px] font-medium text-amber-900 hover:bg-white dark:bg-amber-950/50 dark:text-amber-200"
+              style={{
+                borderColor: "var(--md-warn-border)",
+                color: "var(--md-warn-text)",
+              }}
+              className="rounded-lg border bg-[var(--md-surface)] px-2.5 py-1 text-[11.5px] font-medium transition hover:bg-[var(--md-hover)]"
             >
-              加载此封图片
+              {tr("reader.loadRemoteImages")}
             </button>
           </div>
         )}
 
         {/* Sandboxed Body */}
         {viewMode === "html" ? (
-          <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--md-border)] bg-white">
+          <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)]">
             <iframe
-              key={`${detail.id}-${detail.allowRemoteImages ? "remote" : "safe"}`}
-              title="安全沙箱邮件正文"
+              key={`${detail.id}-${detail.allowRemoteImages ? "remote" : "safe"}-${themeId}`}
+              title={tr("reader.iframeTitle")}
               sandbox="allow-popups allow-popups-to-escape-sandbox"
               src={`/api/messages/${encodeURIComponent(detail.id)}/body?allowRemote=${
                 detail.allowRemoteImages ? "1" : "0"
-              }`}
-              className="h-full min-h-[280px] w-full border-0 bg-white"
+              }&theme=${encodeURIComponent(themeId)}`}
+              className="h-full min-h-[280px] w-full border-0 bg-[var(--md-surface)]"
             />
           </div>
         ) : (
-          <pre className="flex-1 whitespace-pre-wrap rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 font-sans text-[13px] leading-relaxed text-[var(--md-text)]">
-            {detail.textBody || "（无纯文本正文内容）"}
+          <pre
+            style={{ fontFamily: "var(--md-font-sans)" }}
+            className="flex-1 whitespace-pre-wrap rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 text-[var(--md-font-size-base)] leading-relaxed text-[var(--md-text)]"
+          >
+            {detail.textBody || tr("reader.emptyBody")}
           </pre>
         )}
 
         {/* Attachments Section */}
         {detail.attachments.length > 0 && (
-          <div className="space-y-2 border-t border-[var(--md-border)] pt-3">
-            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--md-text-secondary)]">
-              <Paperclip className="h-3.5 w-3.5" />
-              <span>附件 ({detail.attachments.length})</span>
+          <div className="space-y-2 border-t border-[var(--md-border-soft)] pt-3">
+            <div className="flex items-center gap-1.5 text-[12px] font-medium text-[var(--md-text-2)]">
+              <PaperclipIcon className="h-3.5 w-3.5" />
+              <span className="tabular-nums">
+                {tr("reader.attachments")} ({detail.attachments.length})
+              </span>
             </div>
             <div className="flex flex-wrap gap-2">
               {detail.attachments.map((att) =>
                 att.isBlocked ? (
                   <div
                     key={att.id}
-                    className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-700 dark:text-rose-300"
-                    title={att.blockReason || "已拦截"}
+                    style={{
+                      borderColor: "var(--md-danger-border)",
+                      backgroundColor: "var(--md-danger-bg)",
+                      color: "var(--md-danger-text)",
+                    }}
+                    className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px]"
+                    title={att.blockReason || tr("reader.blockedReasonFallback")}
                   >
-                    <ShieldAlert className="h-4 w-4 shrink-0" />
+                    <ShieldAlertIcon className="h-4 w-4 shrink-0" />
                     <div className="min-w-0">
                       <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
                       <div className="text-[11px] opacity-85">
-                        已拦截下载 · {att.blockReason || "高风险类型"}
+                        {tr("reader.blockedDownloadPrefix")}{" "}
+                        {att.blockReason || tr("reader.blockedRiskFallback")}
                       </div>
                     </div>
                   </div>
@@ -320,12 +400,12 @@ export function MessageReaderPane({
                     key={att.id}
                     href={`/api/messages/${detail.id}/attachments/${att.id}`}
                     download={att.filename}
-                    className="flex items-center gap-2.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12px] transition hover:border-[var(--md-selected-border)]"
+                    className="flex items-center gap-2.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12px] text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)]"
                   >
-                    <Download className="h-4 w-4 shrink-0 text-[var(--md-selected-border)]" />
+                    <DownloadIcon className="h-4 w-4 shrink-0 text-[var(--md-accent)]" />
                     <div className="min-w-0">
                       <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
-                      <div className="text-[11px] text-[var(--md-text-muted)]">
+                      <div className="tabular-nums text-[11px] text-[var(--md-text-3)]">
                         {formatFileSize(att.size)} · {att.mimeType}
                       </div>
                     </div>
@@ -339,21 +419,26 @@ export function MessageReaderPane({
 
       {/* Persistent Quick Reply Bar (Anti-misaddressing reminder) */}
       {!isDraft && (
-        <div className="border-t border-[var(--md-border)] bg-[var(--md-bg)] px-5 py-3">
+        <div className="border-t border-[var(--md-border)] bg-[var(--md-list)] px-5 py-3">
           <div className="mb-2 flex items-center justify-between gap-2 text-[11.5px]">
-            <div className="flex items-center gap-1.5 text-[var(--md-text-secondary)]">
-              <Lock className="h-3.5 w-3.5 text-emerald-600" />
+            <div className="flex items-center gap-1.5 text-[var(--md-text-2)]">
+              <LockIcon
+                className="h-3.5 w-3.5 shrink-0"
+                style={{ color: "var(--md-ok-icon)" }}
+              />
               <AccountDot colorKey={detail.accountBadgeColor} isDark={isDark} size={7} />
               <span>
-                回复将自动使用 <strong className="text-[var(--md-text)]">{detail.accountEmail}</strong>（防发错邮箱）
+                {tr("reader.replyUsingPrefix")}{" "}
+                <strong className="text-[var(--md-text)]">{detail.accountEmail}</strong>{" "}
+                {tr("reader.replyUsingSuffix")}
               </span>
             </div>
             <button
               type="button"
               onClick={() => onExpandReply(false)}
-              className="text-[var(--md-selected-border)] hover:underline"
+              className="font-medium text-[var(--md-accent)] hover:underline"
             >
-              展开完整编辑 / 添加附件
+              {tr("reader.expandCompose")}
             </button>
           </div>
 
@@ -369,17 +454,19 @@ export function MessageReaderPane({
                 }
               }}
               rows={2}
-              placeholder={`快捷回复给 ${detail.fromAddress || "发件人"}...（按 r 聚焦，⌘+Enter 发送）`}
-              className="flex-1 resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[12.5px] outline-none focus:border-[var(--md-selected-border)]"
+              placeholder={`${tr("reader.quickReplyToPrefix")} ${
+                detail.fromAddress || tr("reader.quickReplyRecipientFallback")
+              }${tr("reader.quickReplyPlaceholderSuffix")}`}
+              className="flex-1 resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
             />
             <button
               type="button"
               disabled={quickReplySending || !quickReplyText.trim()}
               onClick={onSendQuickReply}
-              className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--md-primary-bg)] px-3.5 text-[12.5px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
+              className="inline-flex h-[38px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3.5 text-[12.5px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
             >
-              <Send className="h-3.5 w-3.5" />
-              <span>{quickReplySending ? "发送中" : "发送"}</span>
+              <SendIcon className="h-3.5 w-3.5" />
+              <span>{quickReplySending ? tr("reader.sending") : tr("reader.send")}</span>
             </button>
           </div>
         </div>

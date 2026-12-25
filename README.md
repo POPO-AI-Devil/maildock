@@ -29,9 +29,11 @@
 - **沙箱隔离与默认防追踪**：服务端 `sanitize-html` 剥离脚本、`on*` 事件与 CSS `url(...)` 追踪，HTML 正文在 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` + 严格 CSP（`script-src 'none'; connect-src 'none'; object-src 'none'`）独立路由中渲染；默认拦截所有远程图片并显示隐私横幅，仅在用户主动点击「加载此封图片」后放行该封公网图片（持续阻断内网 SSRF 地址）。
 - **防发错回复与草稿箱**：基于 `nodemailer` SMTP 收发，支持 `In-Reply-To` / `References` 线程回复与抄送/密送；回复及底部快捷回复栏默认锁定原收件账号并显示防撞色标识，防止误用错误邮箱发信；支持 1.5s 防抖自动保存本地草稿与安全附件上传（白名单 + 文件头魔数校验 + 拦截双扩展名与可执行文件，单文件 `≤ 10MB`、单封 `≤ 25MB`、最多 `10` 个）。
 
-### 4. 方案 A 双主题与键盘效率流
-- **双主题切换**：默认极简纸感浅色（`#FCFCFB`），支持一键切换护眼石墨深色（`#111317`，`localStorage` 持久化）。
-- **全局效率快捷键**：`j / k` 上下切换邮件、`/` 聚焦跨账号搜索、`0` 切回统一收件箱、`1-9` 快速筛选账号、`c` 写信、`r` 快捷回复、`e` 归档、`s` 星标、`u` 切换已读、`#` 移至回收站、`⌘ / Ctrl + Enter` 立即发送、`?` 查看全部快捷键。
+### 4. 多主题系统、系统设置与苹果级桌面体验
+- **8 套精选浅/深色主题**：内置 4 套浅色主题（极简纸感 `paper-light`、晨雾玫瑰纸 `rose-pine-dawn`、拿铁粉彩 `catppuccin-latte`、北欧冰雾白 `arc-frost`）与 4 套深色主题（护眼石墨 `graphite-dark`、摩卡丝绒 `catppuccin-mocha`、东京午夜 `tokyo-night`、迷雾森林 `everforest-dark`），支持无闪烁初始化、旧版 `"light"`/`"dark"` 迁移、独立阅读沙箱自适应与账号防撞色徽章联动。
+- **系统设置中心与中英双语**：支持顶部/侧栏或快捷键 `,` 打开「系统设置」，实时切换主题色卡、列表密度与字号（紧凑 / 舒适 / 大字护眼）、简体中文 / English 双语界面、默认邮件视图偏好与快捷键开关。
+- **Apple 排版与 SF Symbols 矢量图标**：采用 `SF Pro + PingFang SC` 字体排版、`tabular-nums` 等宽数字对齐、克制 Liquid Glass 通透浮层质感及纯手写轻量 SF Symbols 风格线性 SVG 图标集。
+- **全局效率快捷键**：`j / k` 上下切换邮件、`/` 聚焦跨账号搜索、`0` 切回统一收件箱、`1-9` 快速筛选账号、`c` 写信、`r` 快捷回复、`e` 归档、`s` 星标、`u` 切换已读、`#` 移至回收站、`⌘ / Ctrl + Enter` 立即发送、`,` 打开系统设置、`?` 查看全部快捷键。
 
 ### 5. 本地 / 在线双模式纵深安全架构
 - **本地直连模式（`MAILDOCK_MODE=local`）**：仅绑定 `127.0.0.1:3000`，中间件 `src/proxy.ts` 与 API 守卫校验 `Host`、`X-Forwarded-Host`、`Forwarded` 与 `X-Forwarded-For`，拒收外部反代或 DNS 重绑定请求。

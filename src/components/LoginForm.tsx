@@ -2,13 +2,26 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { AlertTriangle, Eye, EyeOff, Loader2, Lock, Mail, Moon, ShieldCheck, Sun } from "lucide-react";
 import { ApiRequestError, loginApi } from "@/lib/client/api";
-import { useMaildockTheme } from "@/lib/client/theme";
+import { getTranslator } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
+import {
+  AlertTriangleIcon,
+  EyeIcon,
+  EyeOffIcon,
+  GlobeIcon,
+  LoaderIcon,
+  LockIcon,
+  MailIcon,
+  ShieldCheckIcon,
+} from "./Icons";
+import { ThemePicker } from "./ThemePicker";
 
 export function LoginForm() {
   const router = useRouter();
-  const { isDark, toggleTheme } = useMaildockTheme();
+  const { locale, toggleLocale } = useMaildockPreferences();
+  const tr = getTranslator(locale);
+
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -41,7 +54,7 @@ export function LoginForm() {
           setRetrySeconds(err.retryAfterSeconds);
         }
       } else {
-        setError(err instanceof Error ? err.message : "登录失败，请检查账号密码后重试。");
+        setError(err instanceof Error ? err.message : tr("login.errFallback"));
       }
       setSubmitting(false);
     }
@@ -50,53 +63,70 @@ export function LoginForm() {
   return (
     <div className="flex min-h-screen flex-col justify-between bg-[var(--md-bg)] px-4 py-6 text-[var(--md-text)]">
       {/* Top Bar */}
-      <div className="mx-auto flex w-full max-w-md items-center justify-between">
+      <div className="mx-auto flex w-full max-w-md items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--md-primary-bg)] text-[var(--md-primary-text)]">
-            <Mail className="h-4 w-4" />
+          <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--md-primary)] text-[var(--md-primary-fg)]">
+            <MailIcon className="h-4 w-4" />
           </div>
-          <span className="text-[16px] font-semibold tracking-tight">Maildock</span>
-          <span className="rounded-md border border-[var(--md-border)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--md-text-muted)]">
+          <span className="text-[16px] font-semibold tracking-apple">Maildock</span>
+          <span className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)]">
             ONLINE
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={toggleTheme}
-          title={isDark ? "切换极简纸感浅色" : "切换护眼石墨深色"}
-          className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] p-2 text-[var(--md-text-secondary)] hover:bg-[var(--md-surface-subtle)]"
-          aria-label="切换深浅色主题"
-        >
-          {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={toggleLocale}
+            title={tr("login.langToggleTitle")}
+            aria-label={tr("login.langToggleTitle")}
+            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+          >
+            <GlobeIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+            <span>{tr("login.langToggle")}</span>
+          </button>
+
+          <ThemePicker compact />
+        </div>
       </div>
 
       {/* Centered Login Card */}
       <main className="mx-auto my-8 w-full max-w-md">
-        <div className="rounded-2xl border border-[var(--md-border)] bg-[var(--md-surface)] p-7 shadow-sm">
+        <div
+          style={{ boxShadow: "var(--md-shadow-modal)" }}
+          className="md-glass-panel rounded-2xl border border-[var(--md-border)] p-7"
+        >
           <div className="mb-6 space-y-1.5">
-            <h1 className="text-[19px] font-semibold tracking-tight">登录您的邮箱工作台</h1>
-            <p className="text-[12.5px] text-[var(--md-text-muted)]">
-              当前处于在线安全模式，请输入管理员账号与密码以解锁多邮箱工作台。
+            <h1 className="text-[19px] font-semibold tracking-apple">{tr("login.title")}</h1>
+            <p className="text-[12.5px] leading-relaxed text-[var(--md-text-3)]">
+              {tr("login.subtitle")}
             </p>
           </div>
 
           {error && (
             <div
               role="alert"
-              className={`mb-5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[12.5px] ${
+              style={
                 retrySeconds
-                  ? "border-amber-500/35 bg-amber-500/10 text-amber-800 dark:text-amber-300"
-                  : "border-rose-500/35 bg-rose-500/10 text-rose-700 dark:text-rose-300"
-              }`}
+                  ? {
+                      borderColor: "var(--md-warn-border)",
+                      backgroundColor: "var(--md-warn-bg)",
+                      color: "var(--md-warn-text)",
+                    }
+                  : {
+                      borderColor: "var(--md-danger-border)",
+                      backgroundColor: "var(--md-danger-bg)",
+                      color: "var(--md-danger-text)",
+                    }
+              }
+              className="mb-5 flex items-start gap-2.5 rounded-xl border px-3.5 py-2.5 text-[12.5px]"
             >
-              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
               <div className="space-y-0.5">
                 <div>{error}</div>
                 {retrySeconds !== null && retrySeconds > 0 && (
-                  <div className="text-[11.5px] opacity-85">
-                    安全限流冷却中：请等待 {retrySeconds} 秒后再试。
+                  <div className="text-[11.5px] tabular-nums opacity-85">
+                    {tr("login.retryPrefix")} {retrySeconds} {tr("login.retrySuffix")}
                   </div>
                 )}
               </div>
@@ -107,9 +137,9 @@ export function LoginForm() {
             <div className="space-y-1.5">
               <label
                 htmlFor="login-username"
-                className="block text-[12.5px] font-medium text-[var(--md-text-secondary)]"
+                className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
               >
-                用户名
+                {tr("login.usernameLabel")}
               </label>
               <input
                 id="login-username"
@@ -119,17 +149,17 @@ export function LoginForm() {
                 required
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                placeholder="请输入登录用户名"
-                className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] outline-none transition focus:border-[var(--md-selected-border)]"
+                placeholder={tr("login.usernamePlaceholder")}
+                className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
               />
             </div>
 
             <div className="space-y-1.5">
               <label
                 htmlFor="login-password"
-                className="block text-[12.5px] font-medium text-[var(--md-text-secondary)]"
+                className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
               >
-                登录密码
+                {tr("login.passwordLabel")}
               </label>
               <div className="relative">
                 <input
@@ -140,16 +170,20 @@ export function LoginForm() {
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="请输入登录密码"
-                  className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] py-2 pl-3 pr-10 text-[13px] outline-none transition focus:border-[var(--md-selected-border)]"
+                  placeholder={tr("login.passwordPlaceholder")}
+                  className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] py-2 pl-3 pr-10 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? "隐藏密码" : "显示密码"}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-[var(--md-text-muted)] hover:text-[var(--md-text)]"
+                  aria-label={showPassword ? tr("login.hidePassword") : tr("login.showPassword")}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showPassword ? (
+                    <EyeOffIcon className="h-4 w-4" />
+                  ) : (
+                    <EyeIcon className="h-4 w-4" />
+                  )}
                 </button>
               </div>
             </div>
@@ -157,31 +191,34 @@ export function LoginForm() {
             <button
               type="submit"
               disabled={submitting || !username.trim() || !password || (retrySeconds ?? 0) > 0}
-              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--md-primary-bg)] px-4 py-2.5 text-[13px] font-medium text-[var(--md-primary-text)] transition hover:bg-[var(--md-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55"
+              className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--md-primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55"
             >
               {submitting ? (
                 <>
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                  <span>正在验证身份...</span>
+                  <LoaderIcon className="h-4 w-4" />
+                  <span>{tr("login.submitting")}</span>
                 </>
               ) : (
                 <>
-                  <Lock className="h-4 w-4" />
-                  <span>安全登录</span>
+                  <LockIcon className="h-4 w-4" />
+                  <span>{tr("login.submit")}</span>
                 </>
               )}
             </button>
           </form>
 
-          <div className="mt-6 flex items-center gap-2 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[11.5px] text-[var(--md-text-muted)]">
-            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
-            <span>全程 HTTPS + HttpOnly 会话隔离 + 防爆破限流 + 邮件 XSS 沙箱保护</span>
+          <div className="mt-6 flex items-center gap-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[11.5px] text-[var(--md-text-3)]">
+            <ShieldCheckIcon
+              className="h-4 w-4 shrink-0"
+              style={{ color: "var(--md-ok-icon)" }}
+            />
+            <span>{tr("login.securityBanner")}</span>
           </div>
         </div>
       </main>
 
-      <footer className="mx-auto w-full max-w-md text-center text-[11.5px] text-[var(--md-text-muted)]">
-        Maildock · 单用户多邮箱安全工作台
+      <footer className="mx-auto w-full max-w-md text-center text-[11.5px] text-[var(--md-text-3)]">
+        {tr("login.footer")}
       </footer>
     </div>
   );

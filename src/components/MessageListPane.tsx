@@ -1,12 +1,24 @@
 "use client";
 
-import { Archive, CheckSquare, MailOpen, Paperclip, Square, Star, Trash2 } from "lucide-react";
 import type { ClientMessageSummary } from "@/lib/client/api";
+import { getTranslator } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
+import type { Locale } from "@/lib/themes";
 import { AccountBadge } from "./AccountBadge";
+import {
+  ArchiveIcon,
+  CheckSquareIcon,
+  MailOpenIcon,
+  PaperclipIcon,
+  PlusIcon,
+  SquareIcon,
+  StarIcon,
+  TrashIcon,
+} from "./Icons";
 
 export type ListQuickFilter = "all" | "unread" | "attachments";
 
-function formatMailTime(ts: number): string {
+function formatMailTime(ts: number, locale: Locale): string {
   const d = new Date(ts);
   const now = new Date();
   const sameDay =
@@ -15,10 +27,17 @@ function formatMailTime(ts: number): string {
     d.getDate() === now.getDate();
 
   if (sameDay) {
-    return d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false });
+    return d.toLocaleTimeString(locale === "en" ? "en-US" : "zh-CN", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false,
+    });
   }
   const sameYear = d.getFullYear() === now.getFullYear();
   if (sameYear) {
+    if (locale === "en") {
+      return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+    }
     return `${d.getMonth() + 1}月${d.getDate()}日`;
   }
   return `${d.getFullYear()}/${d.getMonth() + 1}/${d.getDate()}`;
@@ -63,73 +82,82 @@ export function MessageListPane({
   onBatchAction: (action: "markRead" | "markUnread" | "archive" | "moveToTrash") => void;
   onToggleStar: (msg: ClientMessageSummary) => void;
 }) {
+  const { locale } = useMaildockPreferences();
+  const tr = getTranslator(locale);
   const allChecked = messages.length > 0 && messages.every((m) => checkedIds.has(m.id));
 
   return (
-    <section className="flex w-[320px] shrink-0 flex-col border-r border-[var(--md-border)] bg-[var(--md-bg)] lg:w-[344px]">
+    <section className="flex w-[320px] shrink-0 flex-col border-r border-[var(--md-border)] bg-[var(--md-list)] lg:w-[344px]">
       {/* List header + quick filters */}
-      <div className="border-b border-[var(--md-border)] px-3.5 py-2.5 space-y-2">
+      <div className="space-y-2 border-b border-[var(--md-border)] px-3.5 py-2.5">
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex min-w-0 items-center gap-2">
             <button
               type="button"
               onClick={onToggleCheckAll}
-              title={allChecked ? "取消全选" : "全选当前列表"}
-              className="text-[var(--md-text-muted)] hover:text-[var(--md-text)]"
+              title={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
+              aria-label={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
+              className="text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
             >
               {allChecked ? (
-                <CheckSquare className="h-4 w-4 text-[var(--md-selected-border)]" />
+                <CheckSquareIcon className="h-4 w-4 text-[var(--md-selected-bar)]" />
               ) : (
-                <Square className="h-4 w-4" />
+                <SquareIcon className="h-4 w-4" />
               )}
             </button>
-            <h2 className="truncate text-[13px] font-semibold">{title}</h2>
+            <h2 className="truncate text-[13px] font-semibold tracking-apple text-[var(--md-text)]">
+              {title}
+            </h2>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
+          <div className="flex shrink-0 items-center gap-1.5">
             {hasAccountFilter && (
               <button
                 type="button"
                 onClick={onClearAccountFilter}
-                className="rounded px-1.5 py-0.5 text-[11px] text-[var(--md-selected-border)] hover:bg-[var(--md-selected-bg)]"
+                className="rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
               >
-                全部账号
+                {tr("list.allAccounts")}
               </button>
             )}
-            <span className="text-[11px] text-[var(--md-text-muted)]">
-              {total} 封
+            <span className="tabular-nums text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
+              {total} {tr("list.countUnit")}
             </span>
           </div>
         </div>
 
         {checkedIds.size > 0 ? (
-          <div className="flex items-center justify-between rounded-lg border border-[var(--md-selected-border)]/40 bg-[var(--md-selected-bg)] px-2.5 py-1.5 text-[11px]">
-            <span className="font-semibold text-[var(--md-selected-border)]">
-              已选 {checkedIds.size} 封
+          <div className="flex items-center justify-between rounded-lg border border-[var(--md-selected-bar)]/40 bg-[var(--md-selected)] px-2.5 py-1.5 text-[11px]">
+            <span className="tabular-nums font-semibold text-[var(--md-text)]">
+              {tr("list.selectedPrefix")} {checkedIds.size} {tr("list.countUnit")}
             </span>
             <div className="flex items-center gap-1">
               <button
                 type="button"
                 onClick={() => onBatchAction("markRead")}
-                title="批量标为已读"
-                className="rounded px-1.5 py-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+                title={tr("list.batchMarkRead")}
+                aria-label={tr("list.batchMarkRead")}
+                className="rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
               >
-                <MailOpen className="h-3.5 w-3.5" />
+                <MailOpenIcon className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => onBatchAction("archive")}
-                title="批量归档"
-                className="rounded px-1.5 py-0.5 hover:bg-black/5 dark:hover:bg-white/10"
+                title={tr("list.batchArchive")}
+                aria-label={tr("list.batchArchive")}
+                className="rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
               >
-                <Archive className="h-3.5 w-3.5" />
+                <ArchiveIcon className="h-3.5 w-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => onBatchAction("moveToTrash")}
-                title="批量移至回收站"
-                className="rounded px-1.5 py-0.5 text-rose-600 hover:bg-rose-500/10 dark:text-rose-400"
+                title={tr("list.batchTrash")}
+                aria-label={tr("list.batchTrash")}
+                style={{ color: "var(--md-danger-text)" }}
+                className="rounded-md px-1.5 py-0.5 transition hover:bg-[var(--md-danger-bg)]"
               >
-                <Trash2 className="h-3.5 w-3.5" />
+                <TrashIcon className="h-3.5 w-3.5" />
               </button>
             </div>
           </div>
@@ -137,9 +165,9 @@ export function MessageListPane({
           <div className="flex items-center gap-1.5">
             {(
               [
-                { id: "all", label: "全部" },
-                { id: "unread", label: "仅未读" },
-                { id: "attachments", label: "带附件" },
+                { id: "all", label: tr("list.filterAll") },
+                { id: "unread", label: tr("list.filterUnread") },
+                { id: "attachments", label: tr("list.filterAttachments") },
               ] as const
             ).map((chip) => {
               const active = quickFilter === chip.id;
@@ -150,8 +178,8 @@ export function MessageListPane({
                   onClick={() => onChangeQuickFilter(chip.id)}
                   className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition ${
                     active
-                      ? "bg-[var(--md-primary-bg)] text-[var(--md-primary-text)]"
-                      : "bg-[var(--md-surface-subtle)] text-[var(--md-text-secondary)] hover:text-[var(--md-text)]"
+                      ? "bg-[var(--md-primary)] text-[var(--md-primary-fg)]"
+                      : "bg-[var(--md-surface-2)] text-[var(--md-text-2)] hover:text-[var(--md-text)]"
                   }`}
                 >
                   {chip.label}
@@ -163,28 +191,31 @@ export function MessageListPane({
       </div>
 
       {/* Scrollable Message Rows */}
-      <div className="flex-1 overflow-y-auto divide-y divide-[var(--md-border)]">
+      <div className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto">
         {loading && messages.length === 0 ? (
-          <div className="p-6 text-center text-[12px] text-[var(--md-text-muted)]">
-            正在加载邮件...
+          <div className="p-6 text-center text-[12px] text-[var(--md-text-3)]">
+            {tr("list.loading")}
           </div>
         ) : messages.length === 0 ? (
-          <div className="p-8 text-center space-y-2.5">
-            <div className="text-[13px] font-medium text-[var(--md-text-secondary)]">
-              {accountsCount === 0 ? "尚未绑定任何邮箱账号" : "当前视图暂无邮件"}
-            </div>
-            <p className="text-[11px] text-[var(--md-text-muted)]">
+          <div className="space-y-2.5 p-8 text-center">
+            <div className="text-[13px] font-medium text-[var(--md-text-2)]">
               {accountsCount === 0
-                ? "支持网易 163、Gmail、QQ 邮箱一键预设与授权码加密托管"
-                : "可尝试切换筛选条件、点击右上角同步或添加邮箱账号"}
+                ? tr("list.emptyNoAccountTitle")
+                : tr("list.emptyNoMessagesTitle")}
+            </div>
+            <p className="text-[11px] text-[var(--md-text-3)]">
+              {accountsCount === 0
+                ? tr("list.emptyNoAccountDesc")
+                : tr("list.emptyNoMessagesDesc")}
             </p>
             {accountsCount === 0 && (
               <button
                 type="button"
                 onClick={onOpenWizard}
-                className="inline-flex items-center rounded-lg bg-[var(--md-primary-bg)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)]"
+                className="inline-flex items-center gap-1 rounded-lg bg-[var(--md-primary)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)]"
               >
-                + 添加第一个邮箱
+                <PlusIcon className="h-3.5 w-3.5" />
+                <span>{tr("list.addFirstAccount")}</span>
               </button>
             )}
           </div>
@@ -192,51 +223,55 @@ export function MessageListPane({
           messages.map((msg) => {
             const selected = msg.id === selectedId;
             const checked = checkedIds.has(msg.id);
-            const senderLabel = msg.fromName || msg.fromAddress || "未知发件人";
+            const senderLabel = msg.fromName || msg.fromAddress || tr("common.unknownSender");
 
             return (
               <div
                 key={msg.id}
                 onClick={() => onSelectMessage(msg)}
-                className={`group relative cursor-pointer border-l-[3px] px-3 py-2.5 transition ${
+                style={{
+                  paddingTop: "var(--md-list-row-py)",
+                  paddingBottom: "var(--md-list-row-py)",
+                }}
+                className={`group relative cursor-pointer border-l-[3px] px-3 transition ${
                   selected
-                    ? "border-l-[var(--md-selected-border)] bg-[var(--md-selected-bg)]"
-                    : "border-l-transparent hover:bg-[var(--md-surface-subtle)]/70"
+                    ? "border-l-[var(--md-selected-bar)] bg-[var(--md-selected)]"
+                    : "border-l-transparent hover:bg-[var(--md-hover)]"
                 }`}
               >
                 {/* Row 1: checkbox / unread dot / sender / date */}
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 min-w-0">
+                  <div className="flex min-w-0 items-center gap-2">
                     <button
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
                         onToggleCheck(msg.id);
                       }}
-                      className={`shrink-0 ${
+                      className={`shrink-0 transition ${
                         checked
-                          ? "text-[var(--md-selected-border)]"
-                          : "text-[var(--md-text-muted)] opacity-0 group-hover:opacity-100"
+                          ? "text-[var(--md-selected-bar)]"
+                          : "text-[var(--md-text-3)] opacity-0 group-hover:opacity-100"
                       }`}
-                      aria-label="选择邮件"
+                      aria-label={tr("list.selectMessage")}
                     >
                       {checked ? (
-                        <CheckSquare className="h-3.5 w-3.5" />
+                        <CheckSquareIcon className="h-3.5 w-3.5" />
                       ) : (
-                        <Square className="h-3.5 w-3.5" />
+                        <SquareIcon className="h-3.5 w-3.5" />
                       )}
                     </button>
 
                     {!msg.isRead && (
                       <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-[var(--md-selected-border)]"
-                        title="未读"
+                        className="h-2 w-2 shrink-0 rounded-full bg-[var(--md-accent)]"
+                        title={tr("list.unread")}
                       />
                     )}
                     <span
-                      className={`truncate text-[13px] ${
+                      className={`truncate text-[var(--md-font-size-base)] ${
                         msg.isRead
-                          ? "font-normal text-[var(--md-text-secondary)]"
+                          ? "font-normal text-[var(--md-text-2)]"
                           : "font-semibold text-[var(--md-text)]"
                       }`}
                     >
@@ -244,15 +279,15 @@ export function MessageListPane({
                     </span>
                   </div>
 
-                  <span className="shrink-0 text-[11px] tabular-nums text-[var(--md-text-muted)]">
-                    {formatMailTime(msg.dateMs)}
+                  <span className="shrink-0 tabular-nums text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
+                    {formatMailTime(msg.dateMs, locale)}
                   </span>
                 </div>
 
                 {/* Row 2: subject + icons */}
                 <div className="mt-1 flex items-center justify-between gap-2 pl-5">
                   <span
-                    className={`truncate text-[12.5px] ${
+                    className={`truncate text-[var(--md-font-size-sm)] ${
                       msg.isRead
                         ? "font-normal text-[var(--md-text)]"
                         : "font-semibold text-[var(--md-text)]"
@@ -261,9 +296,9 @@ export function MessageListPane({
                     {msg.subject}
                   </span>
 
-                  <div className="flex items-center gap-1 shrink-0">
+                  <div className="flex shrink-0 items-center gap-1">
                     {msg.hasAttachments && (
-                      <Paperclip className="h-3 w-3 text-[var(--md-text-muted)]" />
+                      <PaperclipIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
                     )}
                     <button
                       type="button"
@@ -271,14 +306,16 @@ export function MessageListPane({
                         e.stopPropagation();
                         onToggleStar(msg);
                       }}
-                      className="rounded p-0.5 hover:bg-black/5 dark:hover:bg-white/10"
-                      aria-label={msg.isStarred ? "取消星标" : "加星标"}
+                      className="rounded-md p-0.5 transition hover:bg-[var(--md-hover)]"
+                      aria-label={msg.isStarred ? tr("list.unstar") : tr("list.star")}
                     >
-                      <Star
+                      <StarIcon
+                        filled={msg.isStarred}
+                        style={msg.isStarred ? { color: "var(--md-star)" } : undefined}
                         className={`h-3.5 w-3.5 ${
                           msg.isStarred
-                            ? "fill-amber-400 text-amber-400"
-                            : "text-[var(--md-text-muted)] opacity-0 group-hover:opacity-100"
+                            ? ""
+                            : "text-[var(--md-text-3)] opacity-0 group-hover:opacity-100"
                         }`}
                       />
                     </button>
@@ -287,8 +324,8 @@ export function MessageListPane({
 
                 {/* Row 3: snippet + anti-collision colored account badge */}
                 <div className="mt-1 flex items-center justify-between gap-2 pl-5">
-                  <span className="truncate text-[11.5px] text-[var(--md-text-muted)]">
-                    {msg.snippet || "（无正文摘要）"}
+                  <span className="truncate text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
+                    {msg.snippet || tr("list.emptySnippet")}
                   </span>
                   <AccountBadge
                     label={msg.accountDisplayName || msg.accountEmail}

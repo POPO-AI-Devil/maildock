@@ -2,16 +2,6 @@
 
 import { useState } from "react";
 import {
-  CheckCircle2,
-  Eye,
-  EyeOff,
-  Loader2,
-  RefreshCw,
-  ShieldCheck,
-  Trash2,
-  X,
-} from "lucide-react";
-import {
   ACCOUNT_BADGE_PALETTE,
   type AccountBadgeColorKey,
   type MailProviderId,
@@ -25,7 +15,22 @@ import {
   updateAccountApi,
   type ClientAccount,
 } from "@/lib/client/api";
+import { getTranslator, type I18nKey } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
 import { AccountBadge, AccountDot } from "./AccountBadge";
+import {
+  CheckCircleIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  CloseIcon,
+  EyeIcon,
+  EyeOffIcon,
+  LoaderIcon,
+  PlusIcon,
+  RefreshIcon,
+  ShieldCheckIcon,
+  TrashIcon,
+} from "./Icons";
 
 interface AccountWizardModalProps {
   open: boolean;
@@ -51,7 +56,11 @@ function AccountWizardContent({
   isDark,
   onSaved,
 }: AccountWizardModalProps) {
-  const initialPreset = presets.find((p) => p.id === (initialEditAccount?.provider ?? "163")) ?? presets[0];
+  const { locale } = useMaildockPreferences();
+  const tr = getTranslator(locale);
+
+  const initialPreset =
+    presets.find((p) => p.id === (initialEditAccount?.provider ?? "163")) ?? presets[0];
 
   const [editingId, setEditingId] = useState<string | null>(initialEditAccount?.id ?? null);
   const [provider, setProvider] = useState<MailProviderId>(initialEditAccount?.provider ?? "163");
@@ -155,13 +164,12 @@ function AccountWizardContent({
           smtpSecurity,
         };
         if (verifyBeforeSave) {
-          // Test candidate credentials/settings BEFORE overwriting saved account
           await testAccountApi(editingId, candidatePayload);
           await updateAccountApi(editingId, candidatePayload);
-          setNotice("连接测试通过，账号设置已更新。");
+          setNotice(tr("wizard.noticeUpdatedVerified"));
         } else {
           await updateAccountApi(editingId, candidatePayload);
-          setNotice("账号设置已保存。");
+          setNotice(tr("wizard.noticeSaved"));
         }
         await onSaved();
       } else {
@@ -184,7 +192,7 @@ function AccountWizardContent({
         onClose();
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "操作失败");
+      setError(err instanceof Error ? err.message : tr("wizard.errOpFail"));
     } finally {
       setBusy(null);
     }
@@ -196,16 +204,22 @@ function AccountWizardContent({
     setBusy("test");
     try {
       const res = await testAccountApi(id);
-      setNotice(`连接成功！IMAP 发现 ${res.imap?.foldersCount ?? 0} 个文件夹，SMTP 验证通过。`);
+      setNotice(
+        `${tr("wizard.noticeTestOkBefore")} ${res.imap?.foldersCount ?? 0} ${tr("wizard.noticeTestOkAfter")}`
+      );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "连接测试失败");
+      setError(err instanceof Error ? err.message : tr("wizard.errTestFail"));
     } finally {
       setBusy(null);
     }
   };
 
   const handleDeleteExisting = async (id: string, targetEmail: string) => {
-    if (!window.confirm(`确定移除邮箱 ${targetEmail}？这会清理本地缓存邮件与 FTS5 索引。`)) {
+    if (
+      !window.confirm(
+        `${tr("wizard.confirmDeletePrefix")} ${targetEmail}${tr("wizard.confirmDeleteSuffix")}`
+      )
+    ) {
       return;
     }
     setError(null);
@@ -216,9 +230,9 @@ function AccountWizardContent({
       if (editingId === id) {
         resetForCreate();
       }
-      setNotice(`已移除账号 ${targetEmail}`);
+      setNotice(`${tr("wizard.noticeRemovedPrefix")} ${targetEmail}`);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "删除账号失败");
+      setError(err instanceof Error ? err.message : tr("wizard.errDeleteFail"));
     } finally {
       setBusy(null);
     }
@@ -226,45 +240,50 @@ function AccountWizardContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="wizard-modal-title"
+        style={{ boxShadow: "var(--md-shadow-modal)" }}
+        className="md-glass-panel flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <h2 className="text-[15px] font-semibold">
-              {editingId ? "编辑邮箱账号" : "添加邮箱向导"}
+            <h2 id="wizard-modal-title" className="text-[15px] font-semibold tracking-apple">
+              {editingId ? tr("wizard.titleEdit") : tr("wizard.titleNew")}
             </h2>
             {editingId && (
               <button
                 type="button"
                 onClick={resetForCreate}
-                className="rounded-md border border-[var(--md-border)] px-2 py-0.5 text-[12px] text-[var(--md-text-secondary)] hover:bg-[var(--md-surface-subtle)]"
+                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-0.5 text-[12px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)]"
               >
-                + 切换到添加新邮箱
+                <PlusIcon className="h-3 w-3" />
+                <span>{tr("wizard.switchToCreate")}</span>
               </button>
             )}
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-[var(--md-text-muted)] hover:bg-[var(--md-surface-subtle)] hover:text-[var(--md-text)]"
-            aria-label="关闭"
+            className="rounded-lg p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            aria-label={tr("common.close")}
           >
-            <X className="h-4 w-4" />
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto p-5 space-y-5">
+        <div className="flex-1 space-y-5 overflow-y-auto p-5">
           {/* Existing accounts quick management bar */}
           {accounts.length > 0 && (
-            <div className="rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] p-3">
-              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--md-text-muted)]">
-                已配置账号（点击切换编辑或测试连接）
+            <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3">
+              <div className="mb-2 text-[11px] font-semibold uppercase tracking-wide text-[var(--md-text-3)]">
+                {tr("wizard.existingAccounts")}
               </div>
               <div className="flex flex-wrap gap-2">
                 {accounts.map((acc) => {
@@ -272,16 +291,16 @@ function AccountWizardContent({
                   return (
                     <div
                       key={acc.id}
-                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12px] ${
+                      className={`flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-[12px] transition ${
                         isEditing
-                          ? "border-[var(--md-selected-border)] bg-[var(--md-selected-bg)]"
+                          ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
                           : "border-[var(--md-border)] bg-[var(--md-surface)]"
                       }`}
                     >
                       <button
                         type="button"
                         onClick={() => loadAccountForEdit(acc)}
-                        className="flex items-center gap-1.5 font-medium"
+                        className="flex items-center gap-1.5 font-medium text-[var(--md-text)]"
                       >
                         <AccountDot colorKey={acc.badgeColor} isDark={isDark} size={8} />
                         <span>{acc.email}</span>
@@ -290,19 +309,21 @@ function AccountWizardContent({
                         type="button"
                         onClick={() => handleTestExisting(acc.id)}
                         disabled={busy !== null}
-                        title="测试连接"
-                        className="rounded p-0.5 text-[var(--md-text-muted)] hover:text-[var(--md-selected-border)]"
+                        title={tr("wizard.testConn")}
+                        aria-label={tr("wizard.testConn")}
+                        className="rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-accent)]"
                       >
-                        <RefreshCw className="h-3.5 w-3.5" />
+                        <RefreshIcon className="h-3.5 w-3.5" />
                       </button>
                       <button
                         type="button"
                         onClick={() => handleDeleteExisting(acc.id, acc.email)}
                         disabled={busy !== null}
-                        title="删除账号"
-                        className="rounded p-0.5 text-[var(--md-text-muted)] hover:text-rose-500"
+                        title={tr("wizard.deleteAccount")}
+                        aria-label={tr("wizard.deleteAccount")}
+                        className="rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)]"
                       >
-                        <Trash2 className="h-3.5 w-3.5" />
+                        <TrashIcon className="h-3.5 w-3.5" />
                       </button>
                     </div>
                   );
@@ -314,8 +335,8 @@ function AccountWizardContent({
           {/* Top provider cards */}
           {!editingId && (
             <div>
-              <div className="mb-2 text-[12px] font-medium text-[var(--md-text-secondary)]">
-                1. 选择邮箱服务商（自动匹配加密服务器与防撞色徽章）
+              <div className="mb-2 text-[12px] font-medium text-[var(--md-text-2)]">
+                {tr("wizard.step1Title")}
               </div>
               <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
                 {presets.map((p) => {
@@ -325,18 +346,20 @@ function AccountWizardContent({
                       key={p.id}
                       type="button"
                       onClick={() => applyPreset(p.id)}
-                      className={`flex flex-col items-start gap-1 rounded-lg border px-3 py-2.5 text-left transition ${
+                      className={`flex flex-col items-start gap-1 rounded-xl border px-3 py-2.5 text-left transition ${
                         active
-                          ? "border-[var(--md-selected-border)] bg-[var(--md-selected-bg)]"
-                          : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-surface-subtle)]"
+                          ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
+                          : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
                       }`}
                     >
                       <div className="flex w-full items-center justify-between">
-                        <span className="text-[13px] font-semibold">{p.label}</span>
+                        <span className="text-[13px] font-semibold text-[var(--md-text)]">
+                          {p.label}
+                        </span>
                         <AccountDot colorKey={p.defaultColorKey} isDark={isDark} size={8} />
                       </div>
-                      <span className="line-clamp-1 text-[11px] text-[var(--md-text-muted)]">
-                        {p.imapHost || "手动填写服务器"}
+                      <span className="line-clamp-1 text-[11px] text-[var(--md-text-3)]">
+                        {p.imapHost || tr("wizard.manualHost")}
                       </span>
                     </button>
                   );
@@ -351,8 +374,8 @@ function AccountWizardContent({
             <div className="space-y-3.5 lg:col-span-7">
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block space-y-1">
-                  <span className="text-[12px] font-medium text-[var(--md-text-secondary)]">
-                    邮箱地址 *
+                  <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                    {tr("wizard.emailLabel")}
                   </span>
                   <input
                     type="email"
@@ -360,27 +383,27 @@ function AccountWizardContent({
                     disabled={Boolean(editingId)}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="name@163.com"
-                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] outline-none focus:border-[var(--md-selected-border)] disabled:opacity-60"
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] disabled:opacity-60"
                   />
                 </label>
 
                 <label className="block space-y-1">
-                  <span className="text-[12px] font-medium text-[var(--md-text-secondary)]">
-                    显示名称
+                  <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                    {tr("wizard.displayNameLabel")}
                   </span>
                   <input
                     type="text"
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
-                    placeholder="例如：网易工作邮箱"
-                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] outline-none focus:border-[var(--md-selected-border)]"
+                    placeholder={tr("wizard.displayNamePlaceholder")}
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
                   />
                 </label>
               </div>
 
               <label className="block space-y-1">
-                <span className="text-[12px] font-medium text-[var(--md-text-secondary)]">
-                  {editingId ? "授权码 / 应用专用密码（留空则保持原密码不变）" : "授权码 / 应用专用密码 *"}
+                <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                  {editingId ? tr("wizard.secretLabelEdit") : tr("wizard.secretLabelNew")}
                 </span>
                 <div className="relative">
                   <input
@@ -388,16 +411,24 @@ function AccountWizardContent({
                     autoComplete="new-password"
                     value={secret}
                     onChange={(e) => setSecret(e.target.value)}
-                    placeholder={editingId ? "留空保持不变" : "填入 16 位授权码或应用专用密码"}
-                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 pr-9 text-[13px] outline-none focus:border-[var(--md-selected-border)]"
+                    placeholder={
+                      editingId
+                        ? tr("wizard.secretPlaceholderEdit")
+                        : tr("wizard.secretPlaceholderNew")
+                    }
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 pr-9 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSecret((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--md-text-muted)] hover:text-[var(--md-text)]"
-                    aria-label={showSecret ? "隐藏授权码" : "显示授权码"}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                    aria-label={showSecret ? tr("wizard.hideSecret") : tr("wizard.showSecret")}
                   >
-                    {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    {showSecret ? (
+                      <EyeOffIcon className="h-4 w-4" />
+                    ) : (
+                      <EyeIcon className="h-4 w-4" />
+                    )}
                   </button>
                 </div>
               </label>
@@ -405,11 +436,16 @@ function AccountWizardContent({
               {/* Anti-collision color customization */}
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between">
-                  <span className="text-[12px] font-medium text-[var(--md-text-secondary)]">
-                    账号徽章颜色（防撞色标识）
+                  <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                    {tr("wizard.badgeColorLabel")}
                   </span>
                   <AccountBadge
-                    label={displayName.trim() || email.trim() || activePreset?.shortLabel || "预览"}
+                    label={
+                      displayName.trim() ||
+                      email.trim() ||
+                      activePreset?.shortLabel ||
+                      tr("wizard.badgePreviewFallback")
+                    }
                     colorKey={badgeColor}
                     isDark={isDark}
                   />
@@ -424,12 +460,12 @@ function AccountWizardContent({
                         onClick={() => setBadgeColor(item.key)}
                         className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium transition ${
                           selected
-                            ? "border-[var(--md-selected-border)] bg-[var(--md-selected-bg)]"
-                            : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-surface-subtle)]"
+                            ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] text-[var(--md-text)]"
+                            : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text-2)] hover:bg-[var(--md-hover)]"
                         }`}
                       >
                         <AccountDot colorKey={item.key} isDark={isDark} size={8} />
-                        <span>{item.label}</span>
+                        <span>{tr(`badge.${item.key}` as I18nKey)}</span>
                       </button>
                     );
                   })}
@@ -441,48 +477,63 @@ function AccountWizardContent({
                 <button
                   type="button"
                   onClick={() => setShowAdvanced((v) => !v)}
-                  className="text-[12px] font-medium text-[var(--md-selected-border)] hover:underline"
+                  className="inline-flex items-center gap-1 text-[12px] font-medium text-[var(--md-accent)] hover:underline"
                 >
-                  {showAdvanced ? "收起服务器与端口配置 ▲" : "展开/微调 IMAP & SMTP 服务器配置 ▼"}
+                  <span>
+                    {showAdvanced ? tr("wizard.toggleServerHide") : tr("wizard.toggleServerShow")}
+                  </span>
+                  {showAdvanced ? (
+                    <ChevronUpIcon className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDownIcon className="h-3.5 w-3.5" />
+                  )}
                 </button>
 
                 {showAdvanced && (
-                  <div className="mt-2.5 grid grid-cols-1 gap-2.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] p-3 sm:grid-cols-3">
+                  <div className="mt-2.5 grid grid-cols-1 gap-2.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3 sm:grid-cols-3">
                     <label className="block space-y-1 sm:col-span-1">
-                      <span className="text-[11px] text-[var(--md-text-muted)]">登录用户名</span>
+                      <span className="text-[11px] text-[var(--md-text-3)]">
+                        {tr("wizard.usernameLabel")}
+                      </span>
                       <input
                         type="text"
                         value={username}
                         onChange={(e) => setUsername(e.target.value)}
-                        placeholder="默认同邮箱"
-                        className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px]"
+                        placeholder={tr("wizard.usernamePlaceholder")}
+                        className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px] text-[var(--md-text)]"
                       />
                     </label>
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--md-text-muted)]">IMAP 主机</span>
+                      <span className="text-[11px] text-[var(--md-text-3)]">
+                        {tr("wizard.imapHost")}
+                      </span>
                       <input
                         type="text"
                         value={imapHost}
                         onChange={(e) => setImapHost(e.target.value)}
-                        className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px]"
+                        className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px] text-[var(--md-text)]"
                       />
                     </label>
                     <div className="grid grid-cols-2 gap-1.5">
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-[var(--md-text-muted)]">IMAP 端口</span>
+                        <span className="text-[11px] text-[var(--md-text-3)]">
+                          {tr("wizard.imapPort")}
+                        </span>
                         <input
                           type="number"
                           value={imapPort}
                           onChange={(e) => setImapPort(Number(e.target.value))}
-                          className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px]"
+                          className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 tabular-nums text-[12px] text-[var(--md-text)]"
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-[var(--md-text-muted)]">加密</span>
+                        <span className="text-[11px] text-[var(--md-text-3)]">
+                          {tr("wizard.securityLabel")}
+                        </span>
                         <select
                           value={imapSecurity}
                           onChange={(e) => setImapSecurity(e.target.value as SecurityMode)}
-                          className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-1.5 text-[12px]"
+                          className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-1.5 text-[12px] text-[var(--md-text)]"
                         >
                           <option value="tls">TLS</option>
                           <option value="starttls">STARTTLS</option>
@@ -492,30 +543,36 @@ function AccountWizardContent({
 
                     <div className="hidden sm:block" />
                     <label className="block space-y-1">
-                      <span className="text-[11px] text-[var(--md-text-muted)]">SMTP 主机</span>
+                      <span className="text-[11px] text-[var(--md-text-3)]">
+                        {tr("wizard.smtpHost")}
+                      </span>
                       <input
                         type="text"
                         value={smtpHost}
                         onChange={(e) => setSmtpHost(e.target.value)}
-                        className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px]"
+                        className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px] text-[var(--md-text)]"
                       />
                     </label>
                     <div className="grid grid-cols-2 gap-1.5">
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-[var(--md-text-muted)]">SMTP 端口</span>
+                        <span className="text-[11px] text-[var(--md-text-3)]">
+                          {tr("wizard.smtpPort")}
+                        </span>
                         <input
                           type="number"
                           value={smtpPort}
                           onChange={(e) => setSmtpPort(Number(e.target.value))}
-                          className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 text-[12px]"
+                          className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1.5 tabular-nums text-[12px] text-[var(--md-text)]"
                         />
                       </label>
                       <label className="block space-y-1">
-                        <span className="text-[11px] text-[var(--md-text-muted)]">加密</span>
+                        <span className="text-[11px] text-[var(--md-text-3)]">
+                          {tr("wizard.securityLabel")}
+                        </span>
                         <select
                           value={smtpSecurity}
                           onChange={(e) => setSmtpSecurity(e.target.value as SecurityMode)}
-                          className="w-full rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-1.5 text-[12px]"
+                          className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-1.5 text-[12px] text-[var(--md-text)]"
                         >
                           <option value="tls">TLS</option>
                           <option value="starttls">STARTTLS</option>
@@ -531,8 +588,8 @@ function AccountWizardContent({
             <div className="flex flex-col justify-between rounded-xl border border-[var(--md-border)] bg-[var(--md-sidebar)] p-4 lg:col-span-5">
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-[13px] font-semibold">
-                    {activePreset?.label} 授权码获取指引
+                  <span className="text-[13px] font-semibold text-[var(--md-text)]">
+                    {activePreset?.label} {tr("wizard.guideSuffix")}
                   </span>
                   <AccountDot
                     colorKey={activePreset?.defaultColorKey ?? "slate"}
@@ -540,13 +597,11 @@ function AccountWizardContent({
                     size={8}
                   />
                 </div>
-                <p className="text-[12px] text-[var(--md-text-secondary)]">
-                  {activePreset?.description}
-                </p>
+                <p className="text-[12px] text-[var(--md-text-2)]">{activePreset?.description}</p>
                 <ol className="space-y-2.5 text-[12px] leading-relaxed">
                   {(activePreset?.authSteps ?? []).map((step, index) => (
                     <li key={step} className="flex items-start gap-2">
-                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--md-selected-border)] text-[10px] font-bold text-white">
+                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--md-primary)] text-[10px] font-bold tabular-nums text-[var(--md-primary-fg)]">
                         {index + 1}
                       </span>
                       <span className="text-[var(--md-text)]">{step}</span>
@@ -555,23 +610,38 @@ function AccountWizardContent({
                 </ol>
               </div>
 
-              <div className="mt-4 flex items-start gap-2 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] p-2.5 text-[11px] text-[var(--md-text-secondary)]">
-                <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0 text-emerald-600" />
-                <span>
-                  所有凭据在本地使用 AES-256-GCM + AAD 加密保存，主密钥文件独立于数据库目录存储，并强制开启防 SSRF 地址校验。
-                </span>
+              <div className="mt-4 flex items-start gap-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] p-2.5 text-[11px] text-[var(--md-text-2)]">
+                <ShieldCheckIcon
+                  className="mt-0.5 h-4 w-4 shrink-0"
+                  style={{ color: "var(--md-ok-icon)" }}
+                />
+                <span>{tr("wizard.securityNote")}</span>
               </div>
             </div>
           </div>
 
           {error && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-[12px] text-rose-600 dark:text-rose-400">
+            <div
+              style={{
+                borderColor: "var(--md-danger-border)",
+                backgroundColor: "var(--md-danger-bg)",
+                color: "var(--md-danger-text)",
+              }}
+              className="rounded-xl border px-3.5 py-2.5 text-[12px]"
+            >
               {error}
             </div>
           )}
           {notice && (
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3.5 py-2.5 text-[12px] text-emerald-700 dark:text-emerald-400">
-              <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <div
+              style={{
+                borderColor: "var(--md-ok-border)",
+                backgroundColor: "var(--md-ok-bg)",
+                color: "var(--md-ok-text)",
+              }}
+              className="flex items-center gap-2 rounded-xl border px-3.5 py-2.5 text-[12px]"
+            >
+              <CheckCircleIcon className="h-4 w-4 shrink-0" />
               <span>{notice}</span>
             </div>
           )}
@@ -582,26 +652,26 @@ function AccountWizardContent({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] font-medium hover:bg-[var(--md-surface-subtle)]"
+            className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
           >
-            取消
+            {tr("common.cancel")}
           </button>
           <button
             type="button"
             disabled={busy !== null || !email.trim() || (!editingId && !secret.trim())}
             onClick={() => handleSubmit(false)}
-            className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] font-medium hover:bg-[var(--md-surface-subtle)] disabled:opacity-50"
+            className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50"
           >
-            {busy === "save" ? "保存中..." : "直接保存"}
+            {busy === "save" ? tr("wizard.saving") : tr("wizard.saveDirect")}
           </button>
           <button
             type="button"
             disabled={busy !== null || !email.trim() || (!editingId && !secret.trim())}
             onClick={() => handleSubmit(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary-bg)] px-4 py-1.5 text-[13px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-4 py-1.5 text-[13px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
           >
-            {busy === "verify" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
-            <span>{editingId ? "保存并测试连接" : "测试连接并保存"}</span>
+            {busy === "verify" && <LoaderIcon className="h-3.5 w-3.5" />}
+            <span>{editingId ? tr("wizard.saveAndTest") : tr("wizard.testAndSave")}</span>
           </button>
         </div>
       </div>

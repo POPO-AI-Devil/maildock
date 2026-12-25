@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getMessageDetail } from "@/lib/mail/message-service";
 import { buildEmailBodyCsp } from "@/lib/security/email-sanitizer";
 import { guardReadRequest } from "@/lib/security/http-guard";
+import { resolveStrictThemeId } from "@/lib/themes";
 
 export async function GET(
   req: NextRequest,
@@ -13,8 +14,9 @@ export async function GET(
   const { id } = await context.params;
   const url = new URL(req.url);
   const allowRemote = url.searchParams.get("allowRemote") === "1";
+  const theme = resolveStrictThemeId(url.searchParams.get("theme"));
 
-  const detail = getMessageDetail(id, { allowRemoteImages: allowRemote });
+  const detail = getMessageDetail(id, { allowRemoteImages: allowRemote, theme });
   if (!detail) {
     return new NextResponse("邮件不存在", {
       status: 404,

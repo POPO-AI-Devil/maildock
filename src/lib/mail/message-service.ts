@@ -239,7 +239,7 @@ function toSummaryDto(
 
 export function getMessageDetail(
   messageId: string,
-  options: { allowRemoteImages?: boolean } = {}
+  options: { allowRemoteImages?: boolean; theme?: unknown } = {}
 ): MessageDetailDto | null {
   const ctx = getDbContext();
   const row = ctx.db.select().from(messages).where(eq(messages.id, messageId)).get();
@@ -280,6 +280,7 @@ export function getMessageDetail(
   });
   const sandboxedHtml = buildSandboxedEmailDocument(sanitized.html, {
     allowRemoteImages,
+    theme: options.theme,
   });
 
   return {

@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AlertTriangle, Lock, Paperclip, Send, Trash2, X } from "lucide-react";
 import {
   DANGEROUS_EXTENSIONS,
   MAX_ATTACHMENT_BYTES,
@@ -13,7 +12,17 @@ import {
   sendMessageFormApi,
   type ClientAccount,
 } from "@/lib/client/api";
+import { getTranslator } from "@/lib/client/i18n";
+import { useMaildockPreferences } from "@/lib/client/preferences";
 import { AccountDot } from "./AccountBadge";
+import {
+  AlertTriangleIcon,
+  CloseIcon,
+  LockIcon,
+  PaperclipIcon,
+  SendIcon,
+  TrashIcon,
+} from "./Icons";
 
 export interface ComposeInitialData {
   mode: "new" | "reply" | "replyAll" | "draft";
@@ -60,6 +69,9 @@ function ComposeModalContent({
   onSent,
   onDraftSaved,
 }: ComposeModalProps) {
+  const { locale } = useMaildockPreferences();
+  const tr = getTranslator(locale);
+
   const [accountId, setAccountId] = useState(initialData?.accountId || accounts[0]?.id || "");
   const [draftId, setDraftId] = useState<string | undefined>(initialData?.draftId);
   const [to, setTo] = useState(initialData?.to ?? "");
@@ -103,7 +115,7 @@ function ComposeModalContent({
       await onDraftSaved();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存草稿失败");
+      setError(err instanceof Error ? err.message : tr("compose.draftSaveError"));
     } finally {
       setSavingDraft(false);
     }
@@ -133,12 +145,16 @@ function ComposeModalContent({
           references,
         });
         setDraftId(res.id);
-        const timeStr = new Date(res.updatedAt).toLocaleTimeString("zh-CN", {
-          hour: "2-digit",
-          minute: "2-digit",
-          second: "2-digit",
-        });
-        setDraftStatus(`已自动保存本地草稿 ${timeStr}`);
+        const timeStr = new Date(res.updatedAt).toLocaleTimeString(
+          locale === "en" ? "en-US" : "zh-CN",
+          {
+            hour: "2-digit",
+            minute: "2-digit",
+            second: "2-digit",
+            hour12: false,
+          }
+        );
+        setDraftStatus(`${tr("compose.draftAutoSaved")} ${timeStr}`);
         void onDraftSaved();
       } catch {
         // Non-blocking background draft save
@@ -159,23 +175,29 @@ function ComposeModalContent({
 
     for (const file of Array.from(fileList)) {
       if (next.length >= MAX_ATTACHMENT_COUNT) {
-        setError(`最多只能添加 ${MAX_ATTACHMENT_COUNT} 个附件。`);
+        setError(
+          `${tr("compose.errMaxCountPrefix")} ${MAX_ATTACHMENT_COUNT} ${tr("compose.errMaxCountSuffix")}`
+        );
         break;
       }
       const lower = file.name.toLowerCase();
       const parts = lower.split(".");
       const badExt = parts.slice(1).find((p) => DANGEROUS_EXTENSIONS.has(`.${p}`));
       if (badExt) {
-        setError(`已拦截高风险附件 ${file.name}：禁止发送可执行脚本或 HTML/SVG 附件。`);
+        setError(
+          `${tr("compose.errDangerousPrefix")} ${file.name}${tr("compose.errDangerousSuffix")}`
+        );
         continue;
       }
       if (file.size > MAX_ATTACHMENT_BYTES) {
-        setError(`附件 ${file.name} 超过单文件 10MB 上限。`);
+        setError(
+          `${tr("compose.errMaxFilePrefix")} ${file.name} ${tr("compose.errMaxFileSuffix")}`
+        );
         continue;
       }
       const total = next.reduce((acc, f) => acc + f.size, 0) + file.size;
       if (total > MAX_TOTAL_ATTACHMENTS_BYTES) {
-        setError("所有附件总大小超过 25MB 上限。");
+        setError(tr("compose.errMaxTotal"));
         break;
       }
       next.push(file);
@@ -186,11 +208,11 @@ function ComposeModalContent({
 
   const handleSend = async () => {
     if (!accountId) {
-      setError("请先添加一个邮箱账号。");
+      setError(tr("compose.errNoAccount"));
       return;
     }
     if (!to.trim()) {
-      setError("请填写至少一位收件人邮箱。");
+      setError(tr("compose.errNoRecipient"));
       return;
     }
 
@@ -215,7 +237,7 @@ function ComposeModalContent({
       await onSent();
       onClose();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "发送失败");
+      setError(err instanceof Error ? err.message : tr("compose.errSendFail"));
     } finally {
       setSending(false);
     }
@@ -223,11 +245,15 @@ function ComposeModalContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[1px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
       onClick={onClose}
     >
       <div
-        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] shadow-2xl"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="compose-modal-title"
+        style={{ boxShadow: "var(--md-shadow-modal)" }}
+        className="md-glass-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -238,16 +264,16 @@ function ComposeModalContent({
       >
         {/* Header with sender switcher */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <h2 className="text-[15px] font-semibold shrink-0">
+          <div className="flex min-w-0 items-center gap-3">
+            <h2 id="compose-modal-title" className="shrink-0 text-[15px] font-semibold tracking-apple">
               {initialData?.mode === "reply" || initialData?.mode === "replyAll"
-                ? "回复邮件"
+                ? tr("compose.titleReply")
                 : initialData?.mode === "draft"
-                ? "继续编辑草稿"
-                : "写新邮件"}
+                ? tr("compose.titleDraft")
+                : tr("compose.titleNew")}
             </h2>
             {draftStatus && (
-              <span className="truncate text-[11px] text-[var(--md-text-muted)]">
+              <span className="truncate tabular-nums text-[11px] text-[var(--md-text-3)]">
                 · {draftStatus}
               </span>
             )}
@@ -255,24 +281,26 @@ function ComposeModalContent({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md p-1 text-[var(--md-text-muted)] hover:bg-[var(--md-surface-subtle)] hover:text-[var(--md-text)]"
-            aria-label="关闭"
+            className="rounded-lg p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            aria-label={tr("common.close")}
           >
-            <X className="h-4 w-4" />
+            <CloseIcon className="h-4 w-4" />
           </button>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-5 py-3.5 space-y-2.5">
+        <div className="flex-1 space-y-2.5 overflow-y-auto px-5 py-3.5">
           {/* Sender Account Selector */}
-          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--md-border)] pb-2.5">
-            <span className="w-14 shrink-0 text-[12px] text-[var(--md-text-muted)]">发件账号</span>
+          <div className="flex flex-wrap items-center gap-2 border-b border-[var(--md-border-soft)] pb-2.5">
+            <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+              {tr("compose.from")}
+            </span>
             {selectedAccount && (
               <AccountDot colorKey={selectedAccount.badgeColor} isDark={isDark} size={9} />
             )}
             <select
               value={accountId}
               onChange={(e) => setAccountId(e.target.value)}
-              className="min-w-[220px] flex-1 rounded-md border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[13px] outline-none focus:border-[var(--md-selected-border)]"
+              className="min-w-[220px] flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
             >
               {accounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
@@ -281,66 +309,80 @@ function ComposeModalContent({
               ))}
             </select>
             {isReplyLocked && (
-              <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/10 px-2 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
-                <Lock className="h-3 w-3" />
-                已默认匹配原收件邮箱
+              <span
+                style={{
+                  backgroundColor: "var(--md-ok-bg)",
+                  color: "var(--md-ok-text)",
+                }}
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+              >
+                <LockIcon className="h-3 w-3" />
+                {tr("compose.replyLocked")}
               </span>
             )}
           </div>
 
           {/* To */}
-          <div className="flex items-center gap-2 border-b border-[var(--md-border)] pb-2">
-            <span className="w-14 shrink-0 text-[12px] text-[var(--md-text-muted)]">收件人</span>
+          <div className="flex items-center gap-2 border-b border-[var(--md-border-soft)] pb-2">
+            <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+              {tr("compose.to")}
+            </span>
             <input
               type="text"
               value={to}
               onChange={(e) => setTo(e.target.value)}
-              placeholder="输入邮箱地址，多人请用逗号分隔"
-              className="flex-1 bg-transparent py-1 text-[13px] outline-none"
+              placeholder={tr("compose.toPlaceholder")}
+              className="flex-1 bg-transparent py-1 text-[13px] text-[var(--md-text)] outline-none"
             />
             <button
               type="button"
               onClick={() => setShowCcBcc((v) => !v)}
-              className="text-[12px] text-[var(--md-selected-border)] hover:underline shrink-0"
+              className="shrink-0 text-[12px] font-medium text-[var(--md-accent)] hover:underline"
             >
-              {showCcBcc ? "隐藏抄送/密送" : "抄送 / 密送"}
+              {showCcBcc ? tr("compose.toggleCcBccHide") : tr("compose.toggleCcBccShow")}
             </button>
           </div>
 
           {showCcBcc && (
             <>
-              <div className="flex items-center gap-2 border-b border-[var(--md-border)] pb-2">
-                <span className="w-14 shrink-0 text-[12px] text-[var(--md-text-muted)]">抄送</span>
+              <div className="flex items-center gap-2 border-b border-[var(--md-border-soft)] pb-2">
+                <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+                  {tr("compose.cc")}
+                </span>
                 <input
                   type="text"
                   value={cc}
                   onChange={(e) => setCc(e.target.value)}
-                  placeholder="CC 地址（可选）"
-                  className="flex-1 bg-transparent py-1 text-[13px] outline-none"
+                  placeholder={tr("compose.ccPlaceholder")}
+                  className="flex-1 bg-transparent py-1 text-[13px] text-[var(--md-text)] outline-none"
                 />
               </div>
-              <div className="flex items-center gap-2 border-b border-[var(--md-border)] pb-2">
-                <span className="w-14 shrink-0 text-[12px] text-[var(--md-text-muted)]">密送</span>
+              <div className="flex items-center gap-2 border-b border-[var(--md-border-soft)] pb-2">
+                <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+                  {tr("compose.bcc")}
+                </span>
                 <input
                   type="text"
                   value={bcc}
                   onChange={(e) => setBcc(e.target.value)}
-                  placeholder="BCC 地址（可选）"
-                  className="flex-1 bg-transparent py-1 text-[13px] outline-none"
+                  placeholder={tr("compose.bccPlaceholder")}
+                  className="flex-1 bg-transparent py-1 text-[13px] text-[var(--md-text)] outline-none"
                 />
               </div>
             </>
           )}
 
           {/* Subject */}
-          <div className="flex items-center gap-2 border-b border-[var(--md-border)] pb-2">
-            <span className="w-14 shrink-0 text-[12px] text-[var(--md-text-muted)]">主题</span>
+          <div className="flex items-center gap-2 border-b border-[var(--md-border-soft)] pb-2">
+            <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+              {tr("compose.subject")}
+            </span>
             <input
               type="text"
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
-              placeholder="邮件主题"
-              className="flex-1 bg-transparent py-1 text-[13px] font-medium outline-none"
+              placeholder={tr("compose.subjectPlaceholder")}
+              className="flex-1 bg-transparent py-1 text-[13px] font-medium text-[var(--md-text)] outline-none"
             />
           </div>
 
@@ -349,14 +391,14 @@ function ComposeModalContent({
             value={textBody}
             onChange={(e) => setTextBody(e.target.value)}
             rows={10}
-            placeholder="请输入邮件正文..."
-            className="w-full resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] p-3 text-[13px] leading-relaxed outline-none focus:border-[var(--md-selected-border)]"
+            placeholder={tr("compose.bodyPlaceholder")}
+            className="w-full resize-none rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3 text-[13px] leading-relaxed text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
           />
 
           {/* Attachments */}
-          <div className="rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] p-3 space-y-2">
+          <div className="space-y-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <input
                   ref={fileInputRef}
                   type="file"
@@ -367,13 +409,13 @@ function ComposeModalContent({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-md border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] font-medium hover:bg-[var(--md-surface-subtle)]"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
                 >
-                  <Paperclip className="h-3.5 w-3.5" />
-                  <span>添加附件</span>
+                  <PaperclipIcon className="h-3.5 w-3.5" />
+                  <span>{tr("compose.addAttachment")}</span>
                 </button>
-                <span className="text-[11px] text-[var(--md-text-muted)]">
-                  单文件 ≤ 10MB，总计 ≤ 25MB，自动拦截 .exe / .bat / .js / .svg 等高风险格式
+                <span className="text-[11px] text-[var(--md-text-3)]">
+                  {tr("compose.attachmentPolicy")}
                 </span>
               </div>
             </div>
@@ -383,18 +425,19 @@ function ComposeModalContent({
                 {files.map((file, idx) => (
                   <div
                     key={`${file.name}-${idx}`}
-                    className="flex items-center gap-2 rounded-md border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px]"
+                    className="flex items-center gap-2 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px]"
                   >
                     <span className="max-w-[180px] truncate">{file.name}</span>
-                    <span className="text-[11px] text-[var(--md-text-muted)]">
+                    <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
                       {formatBytes(file.size)}
                     </span>
                     <button
                       type="button"
                       onClick={() => setFiles(files.filter((_, i) => i !== idx))}
-                      className="text-[var(--md-text-muted)] hover:text-rose-500"
+                      className="text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)]"
+                      aria-label={tr("common.delete")}
                     >
-                      <Trash2 className="h-3.5 w-3.5" />
+                      <TrashIcon className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
@@ -403,8 +446,15 @@ function ComposeModalContent({
           </div>
 
           {error && (
-            <div className="flex items-center gap-2 rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-[12px] text-rose-600 dark:text-rose-400">
-              <AlertTriangle className="h-4 w-4 shrink-0" />
+            <div
+              style={{
+                borderColor: "var(--md-danger-border)",
+                backgroundColor: "var(--md-danger-bg)",
+                color: "var(--md-danger-text)",
+              }}
+              className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px]"
+            >
+              <AlertTriangleIcon className="h-4 w-4 shrink-0" />
               <span>{error}</span>
             </div>
           )}
@@ -412,26 +462,24 @@ function ComposeModalContent({
 
         {/* Footer */}
         <div className="flex items-center justify-between border-t border-[var(--md-border)] px-5 py-3">
-          <span className="text-[11px] text-[var(--md-text-muted)]">
-            快捷键：⌘ / Ctrl + Enter 立即发送
-          </span>
+          <span className="text-[11px] text-[var(--md-text-3)]">{tr("compose.shortcutTip")}</span>
           <div className="flex items-center gap-2">
             <button
               type="button"
               disabled={sending || savingDraft}
               onClick={() => void handleSaveDraftAndClose()}
-              className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] hover:bg-[var(--md-surface-subtle)] disabled:opacity-50"
+              className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50"
             >
-              {savingDraft ? "保存草稿中..." : "存为草稿并关闭"}
+              {savingDraft ? tr("compose.savingDraft") : tr("compose.saveDraftAndClose")}
             </button>
             <button
               type="button"
               disabled={sending || accounts.length === 0}
               onClick={() => void handleSend()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary-bg)] px-4 py-1.5 text-[13px] font-medium text-[var(--md-primary-text)] hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
+              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-4 py-1.5 text-[13px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
             >
-              <Send className="h-3.5 w-3.5" />
-              <span>{sending ? "发送中..." : "发送邮件"}</span>
+              <SendIcon className="h-3.5 w-3.5" />
+              <span>{sending ? tr("compose.sending") : tr("compose.sendEmail")}</span>
             </button>
           </div>
         </div>
