@@ -1,0 +1,30 @@
+# Dependencies & Build
+node_modules/
+.next/
+out/
+build/
+coverage/
+tsconfig.tsbuildinfo
+next-env.d.ts
+
+# Environment & Secrets (NEVER commit keys or credentials)
+.env
+.env.*
+!.env.example
+secrets/
+*.key
+*.pem
+*.p12
+
+# Local SQLite Data & Attachments (isolated from keys)
+data/
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+
+# OS & Logs
+.DS_Store
+npm-debug.log*
+*.log

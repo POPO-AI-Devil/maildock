@@ -1,0 +1,103 @@
+import { execFileSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { closeDbContext } from "@/db";
+import { resetMasterKeyCache } from "@/lib/security/crypto";
+
+export interface IsolatedTestEnv {
+  rootDir: string;
+  dataDir: string;
+  secretsDir: string;
+  keyFilePath: string;
+  tlsCert: string;
+  tlsKey: string;
+  caCertPath: string;
+  cleanup: () => void;
+}
+
+export function createIsolatedTestEnv(prefix = "maildock-test-"): IsolatedTestEnv {
+  const rootDir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dataDir = path.join(rootDir, "data");
+  const secretsDir = path.join(rootDir, "secrets");
+  const certsDir = path.join(rootDir, "certs");
+  const keyFilePath = path.join(secretsDir, "master.key");
+
+  fs.mkdirSync(dataDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(secretsDir, { recursive: true, mode: 0o700 });
+  fs.mkdirSync(certsDir, { recursive: true, mode: 0o700 });
+
+  const keyPath = path.join(certsDir, "server.key");
+  const certPath = path.join(certsDir, "server.crt");
+  const extConfPath = path.join(certsDir, "openssl.cnf");
+
+  fs.writeFileSync(
+    extConfPath,
+    [
+      "[req]",
+      "distinguished_name = req_dn",
+      "x509_extensions = v3_req",
+      "prompt = no",
+      "[req_dn]",
+      "CN = localhost",
+      "[v3_req]",
+      "subjectAltName = DNS:localhost,IP:127.0.0.1",
+      "basicConstraints = CA:FALSE",
+      "keyUsage = digitalSignature,keyEncipherment",
+      "extendedKeyUsage = serverAuth",
+    ].join("\n"),
+    "utf8"
+  );
+
+  execFileSync(
+    "openssl",
+    [
+      "req",
+      "-x509",
+      "-newkey",
+      "rsa:2048",
+      "-nodes",
+      "-keyout",
+      keyPath,
+      "-out",
+      certPath,
+      "-days",
+      "2",
+      "-config",
+      extConfPath,
+    ],
+    { stdio: "pipe" }
+  );
+
+  const tlsCert = fs.readFileSync(certPath, "utf8");
+  const tlsKey = fs.readFileSync(keyPath, "utf8");
+
+  process.env.MAILDOCK_DATA_DIR = dataDir;
+  process.env.MAILDOCK_KEY_FILE = keyFilePath;
+  process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL = "1";
+  process.env.MAILDOCK_EXTRA_CA_CERT = certPath;
+  delete process.env.MAILDOCK_MASTER_KEY;
+
+  resetMasterKeyCache();
+  closeDbContext();
+
+  return {
+    rootDir,
+    dataDir,
+    secretsDir,
+    keyFilePath,
+    tlsCert,
+    tlsKey,
+    caCertPath: certPath,
+    cleanup: () => {
+      closeDbContext();
+      resetMasterKeyCache();
+      delete process.env.MAILDOCK_DATA_DIR;
+      delete process.env.MAILDOCK_KEY_FILE;
+      delete process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL;
+      delete process.env.MAILDOCK_EXTRA_CA_CERT;
+      delete process.env.MAILDOCK_MASTER_KEY;
+      fs.rmSync(rootDir, { recursive: true, force: true });
+    },
+  };
+}

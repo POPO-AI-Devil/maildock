@@ -1,0 +1,14 @@
+node_modules
+.next
+.git
+.env
+.env.*
+data
+secrets
+coverage
+*.db
+*.db-wal
+*.db-shm
+*.key
+*.log
+tests
