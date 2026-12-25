@@ -521,32 +521,43 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
     ).toBe(403);
   });
 
-  it("enforces Fail-Closed, Host guard, and exact method/path matching for /icon.svg and /favicon.ico without prefix/regex bypass", () => {
+  it("enforces Fail-Closed, Host guard, and exact method/path matching for static PWA shell paths without prefix/regex bypass", () => {
     const matcherPattern = proxyConfig.matcher[0];
     expect(matcherPattern).toBe("/((?!_next/static|_next/image).*)");
     const matcherRegex = new RegExp(`^${matcherPattern}$`);
 
-    // Ensure icon paths and lookalike variants are ALL routed through proxy() instead of excluded by matcher
+    // Ensure static shell paths and lookalike variants are ALL routed through proxy() instead of excluded by matcher
     const guardedPaths = [
       "/icon.svg",
       "/favicon.ico",
+      "/manifest.webmanifest",
+      "/sw.js",
       "/icon.svg/",
       "/icon.svg/foo",
       "/icon.svgbar",
       "/iconXsvg",
+      "/manifest.webmanifestX",
+      "/manifest.webmanifest/",
+      "/manifest.webmanifest/foo",
+      "/sw.jsX",
+      "/sw.js/",
+      "/sw.js/foo",
+      "/swXjs",
       "/api/icon.svg",
       "/api/v1/icon.svg",
+      "/api/manifest.webmanifest",
+      "/api/sw.js",
     ];
     for (const p of guardedPaths) {
       expect(matcherRegex.test(p)).toBe(true);
     }
 
-    // Exact GET and HEAD for /icon.svg and /favicon.ico pass Host check without login
-    for (const assetPath of ["/icon.svg", "/favicon.ico"]) {
+    // Exact GET and HEAD for static shell paths pass Host check without login
+    for (const assetPath of ["/icon.svg", "/favicon.ico", "/manifest.webmanifest", "/sw.js"]) {
       expect(proxy(makeOnlineRequest(assetPath, { method: "GET" })).status).toBe(200);
       expect(proxy(makeOnlineRequest(assetPath, { method: "HEAD" })).status).toBe(200);
 
-      // Mutating methods on public icon paths remain protected by auth gate
+      // Mutating methods on public shell paths remain protected by auth gate
       const postRes = proxy(
         makeOnlineRequest(assetPath, {
           method: "POST",
@@ -556,7 +567,7 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
       expect(postRes.status).toBe(307);
       expect(postRes.headers.get("location")).toBe(`${PUBLIC_ORIGIN}/login`);
 
-      // Forged Host header on public icon paths must be rejected with 403
+      // Forged Host header on public shell paths must be rejected with 403
       const forgedHostRes = proxy(
         makeOnlineRequest(assetPath, {
           method: "GET",
@@ -567,7 +578,19 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
     }
 
     // Lookalike / trailing-slash / subpath variants must NOT bypass online auth gate
-    for (const variantPath of ["/icon.svg/", "/icon.svg/foo", "/icon.svgbar", "/iconXsvg"]) {
+    for (const variantPath of [
+      "/icon.svg/",
+      "/icon.svg/foo",
+      "/icon.svgbar",
+      "/iconXsvg",
+      "/manifest.webmanifestX",
+      "/manifest.webmanifest/",
+      "/manifest.webmanifest/foo",
+      "/sw.jsX",
+      "/sw.js/",
+      "/sw.js/foo",
+      "/swXjs",
+    ]) {
       const validHostRes = proxy(makeOnlineRequest(variantPath, { method: "GET" }));
       expect(validHostRes.status).toBe(307);
       expect(validHostRes.headers.get("location")).toBe(`${PUBLIC_ORIGIN}/login`);
@@ -581,12 +604,17 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
       expect(forgedHostRes.status).toBe(403);
     }
 
-    // API paths ending in icon.svg must return 401 when unauthenticated and 403 on forged Host
-    for (const apiIconPath of ["/api/icon.svg", "/api/v1/icon.svg"]) {
-      expect(proxy(makeOnlineRequest(apiIconPath, { method: "GET" })).status).toBe(401);
+    // API paths ending in static shell names must return 401 when unauthenticated and 403 on forged Host
+    for (const apiAssetPath of [
+      "/api/icon.svg",
+      "/api/v1/icon.svg",
+      "/api/manifest.webmanifest",
+      "/api/sw.js",
+    ]) {
+      expect(proxy(makeOnlineRequest(apiAssetPath, { method: "GET" })).status).toBe(401);
       expect(
         proxy(
-          makeOnlineRequest(apiIconPath, {
+          makeOnlineRequest(apiAssetPath, {
             method: "GET",
             headers: { host: "evil.attacker.com" },
           })
@@ -594,7 +622,7 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
       ).toBe(403);
     }
 
-    // Fail-Closed: incomplete online config must return 503 even for /icon.svg and lookalikes
+    // Fail-Closed: incomplete online config must return 503 even for static shell paths and lookalikes
     delete process.env.MAILDOCK_AUTH_PASSWORD_HASH;
     for (const p of guardedPaths) {
       expect(proxy(makeOnlineRequest(p, { method: "GET" })).status).toBe(503);
