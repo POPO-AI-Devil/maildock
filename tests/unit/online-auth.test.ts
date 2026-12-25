@@ -360,6 +360,31 @@ describe("Online Mode Security Config, Password Hashing & Rate Limiter", () => {
       false
     );
 
+    // Container bridge NAT loopback probe (Docker -p 127.0.0.1:3001:3000) allowed ONLY when MAILDOCK_CONTAINER=1 on /api/health
+    const dockerNatHealthReq = new NextRequest("http://127.0.0.1:3001/api/health", {
+      headers: {
+        host: "127.0.0.1:3001",
+        "x-forwarded-host": "127.0.0.1:3001",
+        "x-forwarded-proto": "http",
+        "x-forwarded-for": "::ffff:172.17.0.1",
+      },
+    });
+    delete process.env.MAILDOCK_CONTAINER;
+    expect(validateOnlineHostAndOrigin(dockerNatHealthReq, cfg, { isHealthCheck: true }).ok).toBe(
+      false
+    );
+    process.env.MAILDOCK_CONTAINER = "1";
+    try {
+      expect(validateOnlineHostAndOrigin(dockerNatHealthReq, cfg, { isHealthCheck: true }).ok).toBe(
+        true
+      );
+      expect(validateOnlineHostAndOrigin(dockerNatHealthReq, cfg, { isApiRequest: true }).ok).toBe(
+        false
+      );
+    } finally {
+      delete process.env.MAILDOCK_CONTAINER;
+    }
+
     // Reject forged headers on loopback /api/health
     const badHeaderSets: Array<Record<string, string>> = [
       { host: "127.0.0.1:3000", "x-forwarded-for": "8.8.8.8", "x-forwarded-proto": "http" },

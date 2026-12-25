@@ -15,12 +15,12 @@ export function isAllowedLocalHostHeader(hostHeader: string | null): boolean {
   return true;
 }
 
-function isLoopbackAddress(rawIp: string): boolean {
+export function isLoopbackAddress(rawIp: string): boolean {
   const ip = rawIp.trim().toLowerCase();
   return ip === "127.0.0.1" || ip === "::1" || ip === "::ffff:127.0.0.1";
 }
 
-function isContainerBridgeNatAddress(rawIp: string): boolean {
+export function isContainerBridgeNatAddress(rawIp: string): boolean {
   const normalized = rawIp.trim().toLowerCase().replace(/^::ffff:/, "");
   const parts = normalized.split(".");
   if (parts.length !== 4) return false;

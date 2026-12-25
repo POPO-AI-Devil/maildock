@@ -1,5 +1,9 @@
 import net from "node:net";
-import { isAllowedLocalHostHeader } from "./local-request";
+import {
+  isAllowedLocalHostHeader,
+  isContainerBridgeNatAddress,
+  isLoopbackAddress,
+} from "./local-request";
 import type { OnlineRuntimeConfig, PublicOriginInfo } from "./runtime-config";
 
 export interface OnlineValidationOptions {
@@ -50,11 +54,6 @@ function parseOriginOrRefererMatches(rawValue: string, expectedOrigin: string): 
   return parsed.origin === expectedOrigin;
 }
 
-function isLoopbackIpLiteral(rawIp: string): boolean {
-  const normalized = rawIp.trim().toLowerCase();
-  return normalized === "127.0.0.1" || normalized === "::1" || normalized === "::ffff:127.0.0.1";
-}
-
 function isInternalContainerHealthcheck(
   req: Pick<Request, "headers" | "method">,
   options?: OnlineValidationOptions
@@ -99,7 +98,13 @@ function isInternalContainerHealthcheck(
       .split(",")
       .map((s) => s.trim())
       .filter(Boolean);
-    if (hops.length !== 1 || !isLoopbackIpLiteral(hops[0]!)) {
+    const inContainer = process.env.MAILDOCK_CONTAINER === "1";
+    const singleHop = hops[0];
+    const allowedIp =
+      hops.length === 1 &&
+      singleHop !== undefined &&
+      (isLoopbackAddress(singleHop) || (inContainer && isContainerBridgeNatAddress(singleHop)));
+    if (!allowedIp) {
       return false;
     }
   }
