@@ -12,6 +12,76 @@ export interface DbContext {
 
 let cachedContext: DbContext | null = null;
 
+interface ColumnMigrationSpec {
+  name: string;
+  definition: string;
+}
+
+type MigratableTable = "accounts" | "messages" | "attachments" | "sessions";
+
+const TABLE_COLUMN_MIGRATIONS: ReadonlyArray<{
+  table: MigratableTable;
+  columns: ReadonlyArray<ColumnMigrationSpec>;
+}> = [
+  {
+    table: "accounts",
+    columns: [
+      { name: "badge_color", definition: "TEXT NOT NULL DEFAULT 'slate'" },
+      { name: "sync_window_days", definition: "INTEGER NOT NULL DEFAULT 90" },
+      { name: "signature_html", definition: "TEXT NOT NULL DEFAULT ''" },
+      { name: "signature_text", definition: "TEXT NOT NULL DEFAULT ''" },
+      { name: "auth_type", definition: "TEXT NOT NULL DEFAULT 'password'" },
+      { name: "oauth_provider", definition: "TEXT" },
+      { name: "encrypted_oauth_tokens", definition: "TEXT" },
+    ],
+  },
+  {
+    table: "messages",
+    columns: [
+      { name: "thread_id", definition: "TEXT" },
+      { name: "snoozed_until", definition: "INTEGER" },
+      { name: "list_unsubscribe_url", definition: "TEXT" },
+      { name: "ics_json", definition: "TEXT" },
+      { name: "custom_folder", definition: "TEXT" },
+      { name: "bill_meta_json", definition: "TEXT" },
+    ],
+  },
+  {
+    table: "attachments",
+    columns: [
+      { name: "content_id", definition: "TEXT" },
+      { name: "is_inline", definition: "INTEGER NOT NULL DEFAULT 0" },
+      { name: "last_accessed_at", definition: "INTEGER" },
+    ],
+  },
+  {
+    table: "sessions",
+    columns: [
+      { name: "last_seen_at", definition: "INTEGER NOT NULL DEFAULT 0" },
+      { name: "user_agent", definition: "TEXT" },
+      { name: "ip", definition: "TEXT" },
+    ],
+  },
+];
+
+function ensureTableColumns(
+  sqlite: Database.Database,
+  table: MigratableTable,
+  columns: ReadonlyArray<ColumnMigrationSpec>
+): void {
+  const existingCols = new Set(
+    (sqlite.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>).map(
+      (c) => c.name
+    )
+  );
+
+  for (const col of columns) {
+    if (!existingCols.has(col.name)) {
+      sqlite.exec(`ALTER TABLE ${table} ADD COLUMN ${col.name} ${col.definition}`);
+    }
+  }
+}
+
 function bootstrapSchema(sqlite: Database.Database): void {
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
@@ -36,10 +106,15 @@ function bootstrapSchema(sqlite: Database.Database): void {
       sync_status TEXT NOT NULL DEFAULT 'idle',
       last_synced_at INTEGER,
       last_error TEXT,
+      sync_window_days INTEGER NOT NULL DEFAULT 90,
+      signature_html TEXT NOT NULL DEFAULT '',
+      signature_text TEXT NOT NULL DEFAULT '',
+      auth_type TEXT NOT NULL DEFAULT 'password',
+      oauth_provider TEXT,
+      encrypted_oauth_tokens TEXT,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_idx ON accounts(email);
 
     CREATE TABLE IF NOT EXISTS folders (
       id TEXT PRIMARY KEY,
@@ -56,8 +131,6 @@ function bootstrapSchema(sqlite: Database.Database): void {
       unread_messages INTEGER NOT NULL DEFAULT 0,
       last_synced_at INTEGER
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS folders_account_path_idx ON folders(account_id, remote_path);
-    CREATE INDEX IF NOT EXISTS folders_account_role_idx ON folders(account_id, role);
 
     CREATE TABLE IF NOT EXISTS messages (
       id TEXT PRIMARY KEY,
@@ -80,16 +153,16 @@ function bootstrapSchema(sqlite: Database.Database): void {
       is_starred INTEGER NOT NULL DEFAULT 0,
       is_archived INTEGER NOT NULL DEFAULT 0,
       has_attachments INTEGER NOT NULL DEFAULT 0,
+      thread_id TEXT,
+      snoozed_until INTEGER,
+      list_unsubscribe_url TEXT,
+      ics_json TEXT,
+      custom_folder TEXT,
+      bill_meta_json TEXT,
       date_ms INTEGER NOT NULL,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS messages_account_folder_uid_idx ON messages(account_id, remote_folder, imap_uid);
-    CREATE INDEX IF NOT EXISTS messages_folder_date_idx ON messages(folder_role, date_ms);
-    CREATE INDEX IF NOT EXISTS messages_account_folder_date_idx ON messages(account_id, folder_role, date_ms);
-    CREATE INDEX IF NOT EXISTS messages_read_folder_idx ON messages(is_read, folder_role);
-    CREATE INDEX IF NOT EXISTS messages_starred_date_idx ON messages(is_starred, date_ms);
-    CREATE INDEX IF NOT EXISTS messages_msgid_idx ON messages(message_id);
 
     CREATE TABLE IF NOT EXISTS attachments (
       id TEXT PRIMARY KEY,
@@ -103,23 +176,107 @@ function bootstrapSchema(sqlite: Database.Database): void {
       is_blocked INTEGER NOT NULL DEFAULT 0,
       block_reason TEXT,
       storage_key TEXT,
+      last_accessed_at INTEGER,
       created_at INTEGER NOT NULL
     );
-    CREATE INDEX IF NOT EXISTS attachments_message_idx ON attachments(message_id);
-    CREATE INDEX IF NOT EXISTS attachments_account_idx ON attachments(account_id);
 
     CREATE TABLE IF NOT EXISTS sessions (
       id TEXT PRIMARY KEY,
       token_hash TEXT NOT NULL,
       username TEXT NOT NULL,
+      user_agent TEXT,
+      ip TEXT,
       created_at INTEGER NOT NULL,
       last_seen_at INTEGER NOT NULL,
       expires_at INTEGER NOT NULL,
       revoked_at INTEGER
     );
-    CREATE UNIQUE INDEX IF NOT EXISTS sessions_token_hash_idx ON sessions(token_hash);
-    CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
 
+    CREATE TABLE IF NOT EXISTS contacts (
+      id TEXT PRIMARY KEY,
+      email TEXT NOT NULL UNIQUE,
+      display_name TEXT NOT NULL DEFAULT '',
+      account_id TEXT,
+      hit_count INTEGER NOT NULL DEFAULT 1,
+      last_used_at INTEGER NOT NULL,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mail_rules (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      priority INTEGER NOT NULL DEFAULT 100,
+      account_id TEXT,
+      conditions_json TEXT NOT NULL,
+      actions_json TEXT NOT NULL,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS scheduled_sends (
+      id TEXT PRIMARY KEY,
+      account_id TEXT NOT NULL,
+      payload_json TEXT NOT NULL,
+      send_at INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending',
+      error_message TEXT,
+      retry_count INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS auth_audit_logs (
+      id TEXT PRIMARY KEY,
+      event_type TEXT NOT NULL,
+      username TEXT,
+      ip TEXT,
+      user_agent TEXT,
+      detail TEXT,
+      created_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS app_settings (
+      key TEXT PRIMARY KEY,
+      value_json TEXT NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+  `);
+
+  // Safe, idempotent additive column migration before creating indexes that reference v2 columns
+  sqlite.transaction(() => {
+    for (const entry of TABLE_COLUMN_MIGRATIONS) {
+      ensureTableColumns(sqlite, entry.table, entry.columns);
+    }
+
+    sqlite.exec(`
+      CREATE UNIQUE INDEX IF NOT EXISTS accounts_email_idx ON accounts(email);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS folders_account_path_idx ON folders(account_id, remote_path);
+      CREATE INDEX IF NOT EXISTS folders_account_role_idx ON folders(account_id, role);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS messages_account_folder_uid_idx ON messages(account_id, remote_folder, imap_uid);
+      CREATE INDEX IF NOT EXISTS messages_folder_date_idx ON messages(folder_role, date_ms);
+      CREATE INDEX IF NOT EXISTS messages_account_folder_date_idx ON messages(account_id, folder_role, date_ms);
+      CREATE INDEX IF NOT EXISTS messages_read_folder_idx ON messages(is_read, folder_role);
+      CREATE INDEX IF NOT EXISTS messages_starred_date_idx ON messages(is_starred, date_ms);
+      CREATE INDEX IF NOT EXISTS messages_msgid_idx ON messages(message_id);
+      CREATE INDEX IF NOT EXISTS idx_messages_thread_id ON messages(thread_id);
+      CREATE INDEX IF NOT EXISTS idx_messages_snoozed_until ON messages(snoozed_until);
+
+      CREATE INDEX IF NOT EXISTS attachments_message_idx ON attachments(message_id);
+      CREATE INDEX IF NOT EXISTS attachments_account_idx ON attachments(account_id);
+
+      CREATE UNIQUE INDEX IF NOT EXISTS sessions_token_hash_idx ON sessions(token_hash);
+      CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions(expires_at);
+
+      CREATE INDEX IF NOT EXISTS idx_contacts_last_used ON contacts(last_used_at);
+      CREATE INDEX IF NOT EXISTS idx_scheduled_sends_due ON scheduled_sends(status, send_at);
+      CREATE INDEX IF NOT EXISTS idx_auth_audit_created_at ON auth_audit_logs(created_at);
+    `);
+  })();
+
+  sqlite.exec(`
     CREATE VIRTUAL TABLE IF NOT EXISTS messages_fts USING fts5(
       message_id UNINDEXED,
       account_id UNINDEXED,
@@ -133,12 +290,6 @@ function bootstrapSchema(sqlite: Database.Database): void {
       tokenize='unicode61 remove_diacritics 2'
     );
   `);
-
-  // Safe additive migration for pre-existing local SQLite databases
-  const cols = sqlite.prepare("PRAGMA table_info(accounts)").all() as Array<{ name: string }>;
-  if (!cols.some((c) => c.name === "badge_color")) {
-    sqlite.exec("ALTER TABLE accounts ADD COLUMN badge_color TEXT NOT NULL DEFAULT 'slate'");
-  }
 }
 
 export function getDbContext(): DbContext {

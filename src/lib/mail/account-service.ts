@@ -216,6 +216,12 @@ export function createAccount(
     syncStatus: "idle",
     lastSyncedAt: null,
     lastError: null,
+    syncWindowDays: 90,
+    signatureHtml: "",
+    signatureText: "",
+    authType: "password",
+    oauthProvider: null,
+    encryptedOauthTokens: null,
     createdAt: now,
     updatedAt: now,
   };

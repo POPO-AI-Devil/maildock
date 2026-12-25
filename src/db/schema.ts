@@ -26,6 +26,12 @@ export const accounts = sqliteTable(
     syncStatus: text("sync_status").notNull().default("idle"), // idle | syncing | error
     lastSyncedAt: integer("last_synced_at"),
     lastError: text("last_error"),
+    syncWindowDays: integer("sync_window_days").notNull().default(90),
+    signatureHtml: text("signature_html").notNull().default(""),
+    signatureText: text("signature_text").notNull().default(""),
+    authType: text("auth_type").notNull().default("password"), // password | oauth2
+    oauthProvider: text("oauth_provider"), // gmail | outlook | null
+    encryptedOauthTokens: text("encrypted_oauth_tokens"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -82,6 +88,12 @@ export const messages = sqliteTable(
     isStarred: integer("is_starred", { mode: "boolean" }).notNull().default(false),
     isArchived: integer("is_archived", { mode: "boolean" }).notNull().default(false),
     hasAttachments: integer("has_attachments", { mode: "boolean" }).notNull().default(false),
+    threadId: text("thread_id"),
+    snoozedUntil: integer("snoozed_until"),
+    listUnsubscribeUrl: text("list_unsubscribe_url"),
+    icsJson: text("ics_json"),
+    customFolder: text("custom_folder"),
+    billMetaJson: text("bill_meta_json"),
     dateMs: integer("date_ms").notNull(),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
@@ -101,6 +113,8 @@ export const messages = sqliteTable(
     index("messages_read_folder_idx").on(table.isRead, table.folderRole),
     index("messages_starred_date_idx").on(table.isStarred, table.dateMs),
     index("messages_msgid_idx").on(table.messageId),
+    index("idx_messages_thread_id").on(table.threadId),
+    index("idx_messages_snoozed_until").on(table.snoozedUntil),
   ]
 );
 
@@ -122,6 +136,7 @@ export const attachments = sqliteTable(
     isBlocked: integer("is_blocked", { mode: "boolean" }).notNull().default(false),
     blockReason: text("block_reason"),
     storageKey: text("storage_key"),
+    lastAccessedAt: integer("last_accessed_at"),
     createdAt: integer("created_at").notNull(),
   },
   (table) => [
@@ -136,6 +151,8 @@ export const sessions = sqliteTable(
     id: text("id").primaryKey(),
     tokenHash: text("token_hash").notNull(),
     username: text("username").notNull(),
+    userAgent: text("user_agent"),
+    ip: text("ip"),
     createdAt: integer("created_at").notNull(),
     lastSeenAt: integer("last_seen_at").notNull(),
     expiresAt: integer("expires_at").notNull(),
@@ -147,9 +164,84 @@ export const sessions = sqliteTable(
   ]
 );
 
+export const contacts = sqliteTable(
+  "contacts",
+  {
+    id: text("id").primaryKey(),
+    email: text("email").notNull().unique(),
+    displayName: text("display_name").notNull().default(""),
+    accountId: text("account_id"),
+    hitCount: integer("hit_count").notNull().default(1),
+    lastUsedAt: integer("last_used_at").notNull(),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_contacts_last_used").on(table.lastUsedAt)]
+);
+
+export const mailRules = sqliteTable("mail_rules", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  priority: integer("priority").notNull().default(100),
+  accountId: text("account_id"),
+  conditionsJson: text("conditions_json").notNull(),
+  actionsJson: text("actions_json").notNull(),
+  createdAt: integer("created_at").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
+export const scheduledSends = sqliteTable(
+  "scheduled_sends",
+  {
+    id: text("id").primaryKey(),
+    accountId: text("account_id").notNull(),
+    payloadJson: text("payload_json").notNull(),
+    sendAt: integer("send_at").notNull(),
+    status: text("status").notNull().default("pending"), // pending | sending | sent | failed | canceled
+    errorMessage: text("error_message"),
+    retryCount: integer("retry_count").notNull().default(0),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("idx_scheduled_sends_due").on(table.status, table.sendAt)]
+);
+
+export const authAuditLogs = sqliteTable(
+  "auth_audit_logs",
+  {
+    id: text("id").primaryKey(),
+    eventType: text("event_type").notNull(),
+    username: text("username"),
+    ip: text("ip"),
+    userAgent: text("user_agent"),
+    detail: text("detail"),
+    createdAt: integer("created_at").notNull(),
+  },
+  (table) => [index("idx_auth_audit_created_at").on(table.createdAt)]
+);
+
+export const appSettings = sqliteTable("app_settings", {
+  key: text("key").primaryKey(),
+  valueJson: text("value_json").notNull(),
+  updatedAt: integer("updated_at").notNull(),
+});
+
 export type AccountRow = typeof accounts.$inferSelect;
 export type NewAccountRow = typeof accounts.$inferInsert;
 export type FolderRow = typeof folders.$inferSelect;
 export type MessageRow = typeof messages.$inferSelect;
+export type NewMessageRow = typeof messages.$inferInsert;
 export type AttachmentRow = typeof attachments.$inferSelect;
+export type NewAttachmentRow = typeof attachments.$inferInsert;
 export type SessionRow = typeof sessions.$inferSelect;
+export type NewSessionRow = typeof sessions.$inferInsert;
+export type ContactRow = typeof contacts.$inferSelect;
+export type NewContactRow = typeof contacts.$inferInsert;
+export type MailRuleRow = typeof mailRules.$inferSelect;
+export type NewMailRuleRow = typeof mailRules.$inferInsert;
+export type ScheduledSendRow = typeof scheduledSends.$inferSelect;
+export type NewScheduledSendRow = typeof scheduledSends.$inferInsert;
+export type AuthAuditLogRow = typeof authAuditLogs.$inferSelect;
+export type NewAuthAuditLogRow = typeof authAuditLogs.$inferInsert;
+export type AppSettingRow = typeof appSettings.$inferSelect;
+export type NewAppSettingRow = typeof appSettings.$inferInsert;
