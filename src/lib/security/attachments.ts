@@ -13,7 +13,10 @@ export {
   validateAttachmentPolicy,
   validateBatchAttachments,
   isPreviewableAttachmentMime,
+  getCanonicalPreviewMime,
+  getPreviewKind,
   resolveSafePreviewMime,
+  type AttachmentPreviewKind,
   type AttachmentValidationInput,
   type AttachmentValidationResult,
 } from "./attachment-core";

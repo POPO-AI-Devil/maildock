@@ -4,6 +4,7 @@ import { useState } from "react";
 import type { ClientAttachment } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
+import { getPreviewKind } from "@/lib/security/attachment-core";
 import { CloseIcon, DownloadIcon, EyeIcon } from "./Icons";
 
 interface AttachmentPreviewModalProps {
@@ -45,8 +46,8 @@ function AttachmentPreviewContent({
     attachment.id
   )}`;
 
-  const mime = attachment.mimeType.toLowerCase();
-  const isPdf = mime === "application/pdf" || attachment.filename.toLowerCase().endsWith(".pdf");
+  const previewKind = getPreviewKind(attachment.mimeType, attachment.filename);
+  const isPdf = previewKind === "pdf";
 
   return (
     <div
@@ -79,7 +80,7 @@ function AttachmentPreviewContent({
           </div>
 
           <div className="flex items-center gap-1.5">
-            {!isPdf && (
+            {previewKind === "image" && (
               <>
                 <button
                   type="button"
@@ -139,7 +140,7 @@ function AttachmentPreviewContent({
                 {tr("preview.pdfFallback")}
               </p>
             </div>
-          ) : (
+          ) : previewKind === "image" ? (
             <div className="flex max-h-[72vh] w-full items-center justify-center overflow-auto">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img
@@ -148,6 +149,10 @@ function AttachmentPreviewContent({
                 style={{ transform: `scale(${zoom})`, transformOrigin: "center center" }}
                 className="max-h-[68vh] max-w-full rounded-xl border border-[var(--md-border)] object-contain shadow-sm transition-transform"
               />
+            </div>
+          ) : (
+            <div className="text-center text-[12px] text-[var(--md-text-2)]">
+              {tr("preview.pdfFallback")}
             </div>
           )}
         </div>

@@ -1,7 +1,7 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { and, asc, eq, lte } from "drizzle-orm";
+import { and, asc, eq, lt, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDbContext } from "@/db";
 import { accounts, scheduledSends } from "@/db/schema";
@@ -29,6 +29,17 @@ import {
 
 const MAX_SCHEDULE_HORIZON_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_RETRY_COUNT = 3;
+export const MAX_PENDING_SCHEDULED_SENDS = 50;
+export const STALE_SENDING_TIMEOUT_MS = 10 * 60 * 1000;
+
+export class ScheduledQueueLimitError extends Error {
+  public readonly statusCode = 429;
+
+  constructor(message: string) {
+    super(message);
+    this.name = "ScheduledQueueLimitError";
+  }
+}
 
 export const createScheduledSendSchema = z.object({
   accountId: z.string().trim().min(1, "请选择发件账号").max(128),
@@ -215,6 +226,17 @@ export function createScheduledSend(
   }
 
   const ctx = getDbContext();
+  const pendingCountRow = ctx.db
+    .select({ cnt: sql<number>`COUNT(*)` })
+    .from(scheduledSends)
+    .where(eq(scheduledSends.status, "pending"))
+    .get();
+  if (Number(pendingCountRow?.cnt ?? 0) >= MAX_PENDING_SCHEDULED_SENDS) {
+    throw new ScheduledQueueLimitError(
+      `待发送定时队列已达上限（最多 ${MAX_PENDING_SCHEDULED_SENDS} 封），请等待发送或取消部分任务。`
+    );
+  }
+
   const account = ctx.db
     .select({ id: accounts.id })
     .from(accounts)
@@ -266,56 +288,63 @@ export function createScheduledSend(
     throw new Error(policyCheck.error || "附件安全校验未通过。");
   }
 
-  const storedAttachments: ScheduledSendAttachmentPayload[] = resolvedBuffers.map((item, idx) => {
-    const safeName = policyCheck.items[idx]?.safeFilename ?? sanitizeFilename(item.filename);
-    const safeMime = policyCheck.items[idx]?.normalizedMime ?? "application/octet-stream";
-    const storageKey = saveScheduledAttachmentFile(item.content);
-    return {
-      filename: safeName,
-      mimeType: safeMime,
-      storageKey,
-      size: item.content.length,
-    };
-  });
+  const storedAttachments: ScheduledSendAttachmentPayload[] = [];
+  try {
+    for (let idx = 0; idx < resolvedBuffers.length; idx++) {
+      const item = resolvedBuffers[idx]!;
+      const safeName = policyCheck.items[idx]?.safeFilename ?? sanitizeFilename(item.filename);
+      const safeMime = policyCheck.items[idx]?.normalizedMime ?? "application/octet-stream";
+      const storageKey = saveScheduledAttachmentFile(item.content);
+      storedAttachments.push({
+        filename: safeName,
+        mimeType: safeMime,
+        storageKey,
+        size: item.content.length,
+      });
+    }
 
-  const draftId = normalizedMeta.draftMessageId || normalizedMeta.draftId;
-  const payload: ScheduledSendPayload = {
-    accountId: normalizedMeta.accountId,
-    to,
-    ...(cc.length > 0 ? { cc } : {}),
-    ...(bcc.length > 0 ? { bcc } : {}),
-    subject: normalizedMeta.subject,
-    textBody: normalizedMeta.textBody,
-    ...(normalizedMeta.htmlBody ? { htmlBody: normalizedMeta.htmlBody } : {}),
-    ...(normalizedMeta.inReplyTo ? { inReplyTo: normalizedMeta.inReplyTo } : {}),
-    ...(normalizedMeta.references ? { references: normalizedMeta.references } : {}),
-    ...(draftId ? { draftMessageId: draftId } : {}),
-    ...(storedAttachments.length > 0 ? { attachments: storedAttachments } : {}),
-  };
-
-  const id = crypto.randomUUID();
-  ctx.db
-    .insert(scheduledSends)
-    .values({
-      id,
+    const draftId = normalizedMeta.draftMessageId || normalizedMeta.draftId;
+    const payload: ScheduledSendPayload = {
       accountId: normalizedMeta.accountId,
-      payloadJson: JSON.stringify(payload),
-      sendAt: normalizedMeta.sendAt,
-      status: "pending",
-      errorMessage: null,
-      retryCount: 0,
-      createdAt: now,
-      updatedAt: now,
-    })
-    .run();
+      to,
+      ...(cc.length > 0 ? { cc } : {}),
+      ...(bcc.length > 0 ? { bcc } : {}),
+      subject: normalizedMeta.subject,
+      textBody: normalizedMeta.textBody,
+      ...(normalizedMeta.htmlBody ? { htmlBody: normalizedMeta.htmlBody } : {}),
+      ...(normalizedMeta.inReplyTo ? { inReplyTo: normalizedMeta.inReplyTo } : {}),
+      ...(normalizedMeta.references ? { references: normalizedMeta.references } : {}),
+      ...(draftId ? { draftMessageId: draftId } : {}),
+      ...(storedAttachments.length > 0 ? { attachments: storedAttachments } : {}),
+    };
 
-  if (draftId) {
-    permanentlyDeleteMessage(draftId, { requireDraft: true });
+    const id = crypto.randomUUID();
+    ctx.db
+      .insert(scheduledSends)
+      .values({
+        id,
+        accountId: normalizedMeta.accountId,
+        payloadJson: JSON.stringify(payload),
+        sendAt: normalizedMeta.sendAt,
+        status: "pending",
+        errorMessage: null,
+        retryCount: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .run();
+
+    if (draftId) {
+      permanentlyDeleteMessage(draftId, { requireDraft: true });
+    }
+
+    return toScheduledSendRecord(
+      ctx.db.select().from(scheduledSends).where(eq(scheduledSends.id, id)).get()!
+    );
+  } catch (err) {
+    removeScheduledAttachmentFiles(storedAttachments);
+    throw err;
   }
-
-  return toScheduledSendRecord(
-    ctx.db.select().from(scheduledSends).where(eq(scheduledSends.id, id)).get()!
-  );
 }
 
 export function listScheduledSends(params: {
@@ -432,6 +461,44 @@ export async function processDueScheduledSends(
   const ctx = getDbContext();
   const nowMs = options.nowMs ?? Date.now();
   const limit = Math.min(Math.max(options.limit ?? 20, 1), 100);
+
+  // Recover stale "sending" jobs interrupted mid-flight (> 10 minutes)
+  const staleThreshold = nowMs - STALE_SENDING_TIMEOUT_MS;
+  const staleRows = ctx.db
+    .select()
+    .from(scheduledSends)
+    .where(and(eq(scheduledSends.status, "sending"), lt(scheduledSends.updatedAt, staleThreshold)))
+    .all();
+
+  for (const stale of staleRows) {
+    const nextRetry = stale.retryCount + 1;
+    const stalePayload = safeParsePayload(stale.payloadJson, stale.accountId);
+    if (nextRetry >= MAX_RETRY_COUNT) {
+      ctx.db
+        .update(scheduledSends)
+        .set({
+          status: "failed",
+          retryCount: nextRetry,
+          errorMessage: "定时发送任务执行超时（超过 10 分钟未完成），已中止",
+          updatedAt: nowMs,
+        })
+        .where(and(eq(scheduledSends.id, stale.id), eq(scheduledSends.status, "sending")))
+        .run();
+      removeScheduledAttachmentFiles(stalePayload.attachments);
+    } else {
+      ctx.db
+        .update(scheduledSends)
+        .set({
+          status: "pending",
+          retryCount: nextRetry,
+          sendAt: nowMs,
+          errorMessage: "上次发送任务超时中断，已重新加入队列",
+          updatedAt: nowMs,
+        })
+        .where(and(eq(scheduledSends.id, stale.id), eq(scheduledSends.status, "sending")))
+        .run();
+    }
+  }
 
   const dueRows = ctx.db
     .select()

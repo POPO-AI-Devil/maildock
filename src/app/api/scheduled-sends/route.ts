@@ -4,6 +4,7 @@ import {
   cancelScheduledSend,
   createScheduledSend,
   listScheduledSends,
+  ScheduledQueueLimitError,
 } from "@/lib/mail/scheduled-send-service";
 import { type OutboundAttachmentInput } from "@/lib/mail/smtp-send";
 import {
@@ -159,6 +160,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const record = createScheduledSend(body);
     return NextResponse.json({ ok: true, scheduledSend: record }, { status: 201 });
   } catch (err) {
+    if (err instanceof ScheduledQueueLimitError) {
+      return NextResponse.json({ error: err.message }, { status: err.statusCode });
+    }
     if (err instanceof ZodError || err instanceof SyntaxError) {
       return NextResponse.json(
         {

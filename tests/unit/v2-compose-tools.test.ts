@@ -24,6 +24,15 @@ import {
 } from "@/lib/mail/signature";
 import { parseSafeListUnsubscribe } from "@/lib/mail/unsubscribe";
 import {
+  MAX_PENDING_SCHEDULED_SENDS,
+  ScheduledQueueLimitError,
+  STALE_SENDING_TIMEOUT_MS,
+  createScheduledSend,
+  processDueScheduledSends,
+} from "@/lib/mail/scheduled-send-service";
+import {
+  getPreviewKind,
+  isPreviewableAttachmentMime,
   resolveSafePreviewMime,
   validateBatchAttachments,
 } from "@/lib/security/attachment-core";
@@ -165,6 +174,10 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
 
     expect(resolveSafePreviewMime("image/png", "shot.png", validPng)).toBe("image/png");
     expect(resolveSafePreviewMime("application/pdf", "doc.pdf", validPdf)).toBe("application/pdf");
+    expect(getPreviewKind("application/pdf", "doc.pdf")).toBe("pdf");
+    expect(getPreviewKind("image/png", "shot.png")).toBe("image");
+    expect(getPreviewKind("text/html", "tricky.html.pdf")).toBeNull();
+    expect(isPreviewableAttachmentMime("text/html", "tricky.html.pdf")).toBe(false);
 
     // Reject HTML, SVG, JS, and spoofed files even if extension/header tries to trick
     expect(resolveSafePreviewMime("text/html", "evil.html", Buffer.from("<script>1</script>"))).toBeNull();
@@ -207,6 +220,10 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
       "(a+)+$",
       "(a*)*",
       "(a|a)+$",
+      "((a|aa))+c",
+      "a*a*a*a*a*a*c",
+      "[a-z]+[a-z]+",
+      "a+b+c+",
       "([a-zA-Z]+)*",
       "(.*a){2,}",
       ".*.*foo",
@@ -220,6 +237,8 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
     }
 
     expect(() => assertSafeRegexPattern("^invoice-\\d{4}-(paid|due)$")).not.toThrow();
+    expect(() => assertSafeRegexPattern("(?:paid|due)-\\d{4}")).not.toThrow();
+    expect(() => assertSafeRegexPattern("^foo.*bar.*baz$")).not.toThrow();
 
     const ctx = getDbContext();
     const acc = createAccount({
@@ -305,9 +324,9 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
     ).toThrow();
   });
 
-  it("strictly validates List-Unsubscribe URLs and custom folder names", () => {
+  it("strictly validates List-Unsubscribe URLs against IPv6/CGNAT/loopback/CRLF bypasses and custom folder names", () => {
     const parsed = parseSafeListUnsubscribe(
-      "<javascript:alert(1)>, <http://insecure.example.com/unsub>, <https://127.0.0.1/ssrf>, <https://mail.example.com/unsub?id=42>, <mailto:unsub@example.com?subject=Bye>"
+      "<javascript:alert(1)>, <http://insecure.example.com/unsub>, <https://127.0.0.1/ssrf>, <https://mail.example.com/unsub?id=42>, <mailto:unsub@example.com?subject=Bye%0d%0aBcc:evil@attacker.com%0aX-Injected:1>"
     );
     expect(parsed).toHaveLength(2);
     expect(parsed[0]).toMatchObject({
@@ -317,18 +336,120 @@ describe("Maildock v2.0 Compose, Preview, Rules & Efficiency Unit Tests", () => 
     expect(parsed[1]).toMatchObject({
       type: "mailto",
       email: "unsub@example.com",
-      subject: "Bye",
+      subject: "Bye  Bcc:evil@attacker.com X-Injected:1",
     });
+    expect(parsed[1]?.type === "mailto" && /[\r\n\0]/.test(parsed[1].subject)).toBe(false);
 
-    expect(parseSafeListUnsubscribe("javascript:alert(document.cookie)")).toEqual([]);
-    expect(parseSafeListUnsubscribe("data:text/html,<script>alert(1)</script>")).toEqual([]);
-    expect(parseSafeListUnsubscribe("https://localhost/admin")).toEqual([]);
+    const blockedUrls = [
+      "javascript:alert(document.cookie)",
+      "data:text/html,<script>alert(1)</script>",
+      "https://localhost/admin",
+      "https://localhost./admin",
+      "https://[::ffff:127.0.0.1]/unsub",
+      "https://[::ffff:169.254.169.254]/latest/meta-data",
+      "https://[fc00::1]/unsub",
+      "https://[fd12:3456::1]/unsub",
+      "https://[fe80::1]/unsub",
+      "https://[::]/unsub",
+      "https://[::1]/unsub",
+      "https://100.64.0.1/unsub",
+      "https://100.127.255.254/unsub",
+      "https://0.0.0.1/unsub",
+      "https://0.0.0.0/unsub",
+      "https://2130706433/unsub",
+      "https://0x7f000001/unsub",
+    ];
+    for (const badUrl of blockedUrls) {
+      expect(parseSafeListUnsubscribe(badUrl)).toEqual([]);
+    }
 
     expect(validateCustomFolderName("项目归档")).toBe("项目归档");
     expect(validateCustomFolderName("Receipts-2026")).toBe("Receipts-2026");
     for (const bad of ["", "   ", "../secret", "a/b", "a\\b", "<script>", "inbox", "Trash", ".hidden"]) {
       expect(() => validateCustomFolderName(bad)).toThrow();
     }
+  });
+
+  it("enforces scheduled send queue limit (50) and recovers stale sending jobs after timeout", async () => {
+    const ctx = getDbContext();
+    const acc = createAccount({
+      provider: "163",
+      email: "sched@163.com",
+      secret: "sched-secret",
+    });
+
+    const baseNow = Date.now();
+    for (let i = 0; i < MAX_PENDING_SCHEDULED_SENDS; i++) {
+      createScheduledSend(
+        {
+          accountId: acc.id,
+          sendAt: baseNow + 60_000 + i * 1000,
+          to: ["dest@example.com"],
+          subject: `Queued ${i}`,
+          textBody: "Body",
+        },
+        { nowMs: baseNow }
+      );
+    }
+
+    expect(() =>
+      createScheduledSend(
+        {
+          accountId: acc.id,
+          sendAt: baseNow + 120_000,
+          to: ["dest@example.com"],
+          subject: "Overflow",
+          textBody: "Body",
+        },
+        { nowMs: baseNow }
+      )
+    ).toThrow(ScheduledQueueLimitError);
+
+    // Seed a stale "sending" task (>10 min old) with a sched-*.bin file and retryCount=2 -> should fail & clean up file
+    const { attachmentsDir } = getStoragePaths();
+    fs.mkdirSync(attachmentsDir, { recursive: true, mode: 0o700 });
+    const staleFileKey = `sched-${crypto.randomUUID()}.bin`;
+    const staleFilePath = path.join(attachmentsDir, staleFileKey);
+    fs.writeFileSync(staleFilePath, Buffer.from("stale-attachment"), { mode: 0o600 });
+
+    const staleId = crypto.randomUUID();
+    const { scheduledSends } = await import("@/db/schema");
+    ctx.db
+      .insert(scheduledSends)
+      .values({
+        id: staleId,
+        accountId: acc.id,
+        payloadJson: JSON.stringify({
+          accountId: acc.id,
+          to: ["dest@example.com"],
+          subject: "Stale Job",
+          textBody: "Stuck",
+          attachments: [
+            {
+              filename: "note.txt",
+              mimeType: "text/plain",
+              storageKey: staleFileKey,
+              size: 16,
+            },
+          ],
+        }),
+        sendAt: baseNow - 700_000,
+        status: "sending",
+        retryCount: 2,
+        createdAt: baseNow - 700_000,
+        updatedAt: baseNow - STALE_SENDING_TIMEOUT_MS - 5000,
+      })
+      .run();
+
+    await processDueScheduledSends({ nowMs: baseNow });
+    const recovered = ctx.db
+      .select()
+      .from(scheduledSends)
+      .where(eq(scheduledSends.id, staleId))
+      .get()!;
+    expect(recovered.status).toBe("failed");
+    expect(recovered.retryCount).toBe(3);
+    expect(fs.existsSync(staleFilePath)).toBe(false);
   });
 
   it("builds valid RFC 5322 .eml exports and non-sensitive backup JSON free of credentials", async () => {

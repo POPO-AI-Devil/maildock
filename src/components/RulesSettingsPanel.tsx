@@ -63,7 +63,7 @@ export function RulesSettingsPanel({
         setAccounts(accList);
       })
       .catch((err) => {
-        if (active) setError(err instanceof Error ? err.message : "加载规则失败");
+        if (active) setError(err instanceof Error ? err.message : tr("rules.errLoadFail"));
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -71,7 +71,7 @@ export function RulesSettingsPanel({
     return () => {
       active = false;
     };
-  }, [propAccounts]);
+  }, [propAccounts, tr]);
 
   const handleCreateRule = async () => {
     setError(null);
@@ -103,7 +103,7 @@ export function RulesSettingsPanel({
       setCustomFolderName("");
       setCreating(false);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "保存规则失败");
+      setError(err instanceof Error ? err.message : tr("rules.errSaveFail"));
     } finally {
       setBusy(false);
     }
@@ -115,7 +115,7 @@ export function RulesSettingsPanel({
       const updated = await updateRuleApi({ id: rule.id, enabled: !rule.enabled });
       setRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "更新规则失败");
+      setError(err instanceof Error ? err.message : tr("rules.errUpdateFail"));
     }
   };
 
@@ -125,7 +125,7 @@ export function RulesSettingsPanel({
       await deleteRuleApi(id);
       setRules((prev) => prev.filter((r) => r.id !== id));
     } catch (err) {
-      setError(err instanceof Error ? err.message : "删除规则失败");
+      setError(err instanceof Error ? err.message : tr("rules.errDeleteFail"));
     }
   };
 
@@ -142,7 +142,7 @@ export function RulesSettingsPanel({
       );
       onRulesApplied?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "执行规则失败");
+      setError(err instanceof Error ? err.message : tr("rules.errApplyFail"));
     } finally {
       setBusy(false);
     }
@@ -375,7 +375,9 @@ export function RulesSettingsPanel({
 
       {/* Rules List */}
       {loading ? (
-        <div className="py-8 text-center text-[12px] text-[var(--md-text-3)]">...</div>
+        <div className="py-8 text-center text-[12px] text-[var(--md-text-3)]">
+          {tr("rules.loading")}
+        </div>
       ) : rules.length === 0 ? (
         <div className="rounded-xl border border-dashed border-[var(--md-border)] p-6 text-center text-[12px] text-[var(--md-text-3)]">
           {tr("rules.empty")}

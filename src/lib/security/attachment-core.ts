@@ -346,27 +346,28 @@ export function validateBatchAttachments(items: AttachmentValidationInput[]): {
   return { ok: true, items: results };
 }
 
-export function isPreviewableAttachmentMime(mimeType: string): boolean {
-  const normalized = (mimeType || "").split(";")[0]!.trim().toLowerCase();
-  const canonical = normalized === "image/jpg" || normalized === "image/pjpeg" ? "image/jpeg" : normalized;
-  return PREVIEWABLE_ATTACHMENT_MIMES.has(canonical);
-}
+export type AttachmentPreviewKind = "pdf" | "image";
 
-export function resolveSafePreviewMime(rawMime: string, filename: string, content: Uint8Array): string | null {
-  const baseMime = (rawMime || "").split(";")[0]!.trim().toLowerCase();
-  const normalized = baseMime === "image/jpg" || baseMime === "image/pjpeg" ? "image/jpeg" : baseMime;
+export function getCanonicalPreviewMime(mimeType: string, filename?: string): string | null {
+  const baseMime = (mimeType || "").split(";")[0]!.trim().toLowerCase();
+  const normalized =
+    baseMime === "image/jpg" || baseMime === "image/pjpeg" ? "image/jpeg" : baseMime;
 
   if (DANGEROUS_MIME_TYPES.has(normalized)) {
     return null;
   }
 
-  const ext = posixExtname(sanitizeFilename(filename)).toLowerCase();
-  if (DANGEROUS_EXTENSIONS.has(ext) || hasDangerousIntermediateExtension(sanitizeFilename(filename))) {
-    return null;
+  let ext = "";
+  if (filename !== undefined) {
+    const safeName = sanitizeFilename(filename);
+    ext = posixExtname(safeName).toLowerCase();
+    if (DANGEROUS_EXTENSIONS.has(ext) || hasDangerousIntermediateExtension(safeName)) {
+      return null;
+    }
   }
 
   let candidateMime = normalized;
-  if (normalized === "application/octet-stream") {
+  if (normalized === "application/octet-stream" && ext) {
     if (ext === ".pdf") candidateMime = "application/pdf";
     else if (ext === ".png") candidateMime = "image/png";
     else if (ext === ".jpg" || ext === ".jpeg") candidateMime = "image/jpeg";
@@ -375,6 +376,31 @@ export function resolveSafePreviewMime(rawMime: string, filename: string, conten
   }
 
   if (!PREVIEWABLE_ATTACHMENT_MIMES.has(candidateMime)) {
+    return null;
+  }
+  return candidateMime;
+}
+
+export function getPreviewKind(
+  mimeType: string,
+  filename?: string
+): AttachmentPreviewKind | null {
+  const canonical = getCanonicalPreviewMime(mimeType, filename);
+  if (!canonical) return null;
+  return canonical === "application/pdf" ? "pdf" : "image";
+}
+
+export function isPreviewableAttachmentMime(mimeType: string, filename?: string): boolean {
+  return getCanonicalPreviewMime(mimeType, filename) !== null;
+}
+
+export function resolveSafePreviewMime(
+  rawMime: string,
+  filename: string,
+  content: Uint8Array
+): string | null {
+  const candidateMime = getCanonicalPreviewMime(rawMime, filename);
+  if (!candidateMime) {
     return null;
   }
 

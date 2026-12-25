@@ -686,7 +686,7 @@ export function MessageReaderPane({
                       </div>
                     </div>
 
-                    {isPreviewableAttachmentMime(att.mimeType) && (
+                    {isPreviewableAttachmentMime(att.mimeType, att.filename) && (
                       <button
                         type="button"
                         onClick={() => setPreviewAttachment(att)}

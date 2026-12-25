@@ -1195,7 +1195,7 @@ export function MaildockWorkspace({
                       >
                         <div className="min-w-0">
                           <div className="truncate font-medium text-[var(--md-text)]">
-                            {item.payload.subject || "(无主题)"}
+                            {item.payload.subject || tr("workspace.untitledSubject")}
                           </div>
                           <div className="tabular-nums text-[10px] text-[var(--md-text-3)]">
                             {new Date(item.sendAt).toLocaleString(

@@ -16,6 +16,7 @@ export const MAX_CONDITIONS_PER_RULE = 10;
 export const MAX_ACTIONS_PER_RULE = 5;
 export const MAX_RULE_VALUE_LENGTH = 200;
 export const MAX_REGEX_PATTERN_LENGTH = 120;
+export const MAX_REGEX_UNBOUNDED_QUANTIFIERS = 2;
 export const MAX_REGEX_EVAL_TEXT_LENGTH = 4096;
 
 const noNullOrCrLf = (val: string) => !/[\r\n\0]/.test(val);
@@ -120,66 +121,114 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
     throw new Error("安全策略禁止在过滤规则中使用前瞻或后瞻正则断言。");
   }
 
-  // Static structural scan: reject any quantified group that itself contains
-  // a quantifier or alternation (e.g. (a+)+, (a|a)+, ([a-z]+)*, (.*a){2,})
-  const stack: Array<{ hasQuantifier: boolean; hasAlternation: boolean }> = [
-    { hasQuantifier: false, hasAlternation: false },
-  ];
+  // Static structural scan: reject nested quantifiers, quantified alternations,
+  // excess unbounded quantifiers, and adjacent unbounded quantifiers at the same level.
+  const stack: Array<{
+    hasQuantifier: boolean;
+    hasAlternation: boolean;
+    prevAtomUnbounded: boolean;
+  }> = [{ hasQuantifier: false, hasAlternation: false, prevAtomUnbounded: false }];
 
-  const isQuantifierAt = (src: string, idx: number): { len: number; unbounded: boolean } | null => {
+  const isQuantifierAt = (
+    src: string,
+    idx: number
+  ): { len: number; unbounded: boolean; canBeEmpty: boolean } | null => {
     const ch = src[idx];
     if (!ch) return null;
-    if (ch === "+" || ch === "*") {
+    if (ch === "*") {
       const lazy = src[idx + 1] === "?" ? 2 : 1;
-      return { len: lazy, unbounded: true };
+      return { len: lazy, unbounded: true, canBeEmpty: true };
+    }
+    if (ch === "+") {
+      const lazy = src[idx + 1] === "?" ? 2 : 1;
+      return { len: lazy, unbounded: true, canBeEmpty: false };
     }
     if (ch === "?") {
       const lazy = src[idx + 1] === "?" ? 2 : 1;
-      return { len: lazy, unbounded: false };
+      return { len: lazy, unbounded: false, canBeEmpty: true };
     }
     if (ch === "{") {
       const tail = src.slice(idx);
       const m = tail.match(/^\{(\d+)(?:,(\d*))?\}\??/);
       if (m) {
+        const lower = Number(m[1]);
         const upper = m[2];
         const unbounded = upper === "" || (upper !== undefined && Number(upper) > 20);
-        return { len: m[0].length, unbounded };
+        const canBeEmpty = lower === 0;
+        return { len: m[0].length, unbounded, canBeEmpty };
       }
     }
     return null;
   };
 
   let inCharClass = false;
-  let lastAtomWasQuantified = false;
-  let unboundedWildcardCount = 0;
-  let prevWasUnboundedWildcard = false;
+  let totalUnboundedQuantifiers = 0;
+
+  const applyQuantifier = (
+    frame: { hasQuantifier: boolean; hasAlternation: boolean; prevAtomUnbounded: boolean },
+    q: { len: number; unbounded: boolean; canBeEmpty: boolean }
+  ) => {
+    if (q.unbounded) {
+      totalUnboundedQuantifiers += 1;
+      if (totalUnboundedQuantifiers > MAX_REGEX_UNBOUNDED_QUANTIFIERS) {
+        throw new Error(
+          `为防止 ReDoS，单条正则最多允许 ${MAX_REGEX_UNBOUNDED_QUANTIFIERS} 个无界量词（* / + / {m,}）。`
+        );
+      }
+      if (frame.prevAtomUnbounded) {
+        throw new Error("检测到同层相邻重复无界量词，可能引发多项式 ReDoS 回溯风暴。");
+      }
+      frame.prevAtomUnbounded = true;
+    } else if (!q.canBeEmpty) {
+      frame.prevAtomUnbounded = false;
+    }
+    frame.hasQuantifier = true;
+  };
 
   for (let i = 0; i < rawPattern.length; i++) {
     const ch = rawPattern[i]!;
-    if (ch === "\\") {
-      i += 1;
-      lastAtomWasQuantified = false;
-      prevWasUnboundedWildcard = false;
-      continue;
-    }
+    const top = stack[stack.length - 1]!;
 
     if (inCharClass) {
+      if (ch === "\\") {
+        i += 1;
+        continue;
+      }
       if (ch === "]") {
         inCharClass = false;
         const q = isQuantifierAt(rawPattern, i + 1);
         if (q) {
-          stack[stack.length - 1]!.hasQuantifier = true;
-          lastAtomWasQuantified = true;
+          applyQuantifier(top, q);
           i += q.len;
+        } else {
+          top.prevAtomUnbounded = false;
         }
+      }
+      continue;
+    }
+
+    if (ch === "\\") {
+      const nextCh = rawPattern[i + 1];
+      if (nextCh === undefined) {
+        throw new Error("正则表达式尾部存在未转义的反斜杠。");
+      }
+      i += 1;
+      const isBoundaryEscape = nextCh === "b" || nextCh === "B";
+      const q = isQuantifierAt(rawPattern, i + 1);
+      if (q) {
+        if (isBoundaryEscape) {
+          throw new Error("边界断言后不允许添加量词。");
+        }
+        applyQuantifier(top, q);
+        i += q.len;
+      } else if (!isBoundaryEscape) {
+        top.prevAtomUnbounded = false;
       }
       continue;
     }
 
     if (ch === "[") {
       inCharClass = true;
-      lastAtomWasQuantified = false;
-      prevWasUnboundedWildcard = false;
       continue;
     }
 
@@ -187,9 +236,10 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
       if (stack.length >= 6) {
         throw new Error("正则括号嵌套层数过多（最多 5 层）。");
       }
-      stack.push({ hasQuantifier: false, hasAlternation: false });
-      lastAtomWasQuantified = false;
-      prevWasUnboundedWildcard = false;
+      stack.push({ hasQuantifier: false, hasAlternation: false, prevAtomUnbounded: false });
+      if (rawPattern[i + 1] === "?" && rawPattern[i + 2] === ":") {
+        i += 2;
+      }
       continue;
     }
 
@@ -198,59 +248,52 @@ export function assertSafeRegexPattern(rawPattern: string): RegExp {
         throw new Error("正则表达式括号不匹配。");
       }
       const popped = stack.pop()!;
+      const parent = stack[stack.length - 1]!;
       const q = isQuantifierAt(rawPattern, i + 1);
       if (q) {
         if (popped.hasQuantifier || popped.hasAlternation) {
           throw new Error("检测到潜在 ReDoS 高危正则模式（禁止嵌套量词或带量词的分支组）。");
         }
-        stack[stack.length - 1]!.hasQuantifier = true;
-        lastAtomWasQuantified = true;
+        applyQuantifier(parent, q);
         i += q.len;
       } else {
         if (popped.hasQuantifier) {
-          stack[stack.length - 1]!.hasQuantifier = true;
+          parent.hasQuantifier = true;
         }
-        lastAtomWasQuantified = false;
+        if (popped.hasAlternation) {
+          parent.hasAlternation = true;
+        }
+        if (popped.prevAtomUnbounded) {
+          parent.prevAtomUnbounded = true;
+        } else if (!popped.hasQuantifier) {
+          parent.prevAtomUnbounded = false;
+        }
       }
-      prevWasUnboundedWildcard = false;
       continue;
     }
 
     if (ch === "|") {
-      stack[stack.length - 1]!.hasAlternation = true;
-      lastAtomWasQuantified = false;
-      prevWasUnboundedWildcard = false;
+      top.hasAlternation = true;
+      top.prevAtomUnbounded = false;
       continue;
     }
 
-    const q = isQuantifierAt(rawPattern, i);
+    const unexpectedQ = isQuantifierAt(rawPattern, i);
+    if (unexpectedQ) {
+      throw new Error("检测到非法或连续重复量词，可能引发 ReDoS 回溯风暴。");
+    }
+
+    if (ch === "^" || ch === "$") {
+      continue;
+    }
+
+    const q = isQuantifierAt(rawPattern, i + 1);
     if (q) {
-      if (lastAtomWasQuantified) {
-        throw new Error("检测到非法重复量词，可能引发 ReDoS 回溯风暴。");
-      }
-      stack[stack.length - 1]!.hasQuantifier = true;
-      lastAtomWasQuantified = true;
-      i += q.len - 1;
-      continue;
+      applyQuantifier(top, q);
+      i += q.len;
+    } else {
+      top.prevAtomUnbounded = false;
     }
-
-    if (ch === ".") {
-      const nextQ = isQuantifierAt(rawPattern, i + 1);
-      if (nextQ?.unbounded) {
-        unboundedWildcardCount += 1;
-        if (prevWasUnboundedWildcard || unboundedWildcardCount > 3) {
-          throw new Error("正则表达式包含过多重叠通配符（.* / .+），已被 ReDoS 防护拦截。");
-        }
-        prevWasUnboundedWildcard = true;
-        stack[stack.length - 1]!.hasQuantifier = true;
-        lastAtomWasQuantified = true;
-        i += nextQ.len;
-        continue;
-      }
-    }
-
-    lastAtomWasQuantified = false;
-    prevWasUnboundedWildcard = false;
   }
 
   try {
@@ -475,9 +518,19 @@ function getFieldValue(msg: RuleMatchMessageContext, field: MailRuleCondition["f
   }
 }
 
+function compileConditionRegex(condition: MailRuleCondition): RegExp {
+  const base = assertSafeRegexPattern(condition.value);
+  return condition.caseSensitive ? new RegExp(base.source, "") : base;
+}
+
+function regexCacheKey(condition: MailRuleCondition): string {
+  return `${condition.caseSensitive ? "cs" : "ci"}:${condition.value}`;
+}
+
 export function evaluateRuleCondition(
   condition: MailRuleCondition,
-  msg: RuleMatchMessageContext
+  msg: RuleMatchMessageContext,
+  compiledRegexCache?: Map<string, RegExp>
 ): boolean {
   if (condition.field === "has_attachments") {
     if (condition.operator === "is_true") return msg.hasAttachments;
@@ -503,11 +556,13 @@ export function evaluateRuleCondition(
     case "ends_with":
       return targetVal.length > 0 && fieldVal.endsWith(targetVal);
     case "matches_regex": {
-      const re = assertSafeRegexPattern(rawTarget);
-      const bounded = rawFieldVal.slice(0, MAX_REGEX_EVAL_TEXT_LENGTH);
-      if (condition.caseSensitive) {
-        return new RegExp(re.source, "").test(bounded);
+      const key = regexCacheKey(condition);
+      let re = compiledRegexCache?.get(key);
+      if (!re) {
+        re = compileConditionRegex(condition);
+        compiledRegexCache?.set(key, re);
       }
+      const bounded = rawFieldVal.slice(0, MAX_REGEX_EVAL_TEXT_LENGTH);
       return re.test(bounded);
     }
     case "is_true":
@@ -519,16 +574,17 @@ export function evaluateRuleCondition(
 
 export function doesRuleMatchMessage(
   rule: MailRuleRecord,
-  msg: RuleMatchMessageContext
+  msg: RuleMatchMessageContext,
+  compiledRegexCache?: Map<string, RegExp>
 ): boolean {
   if (!rule.enabled) return false;
   if (rule.accountId && rule.accountId !== msg.accountId) return false;
   if (rule.conditions.length === 0) return false;
 
   if (rule.matchMode === "any") {
-    return rule.conditions.some((c) => evaluateRuleCondition(c, msg));
+    return rule.conditions.some((c) => evaluateRuleCondition(c, msg, compiledRegexCache));
   }
-  return rule.conditions.every((c) => evaluateRuleCondition(c, msg));
+  return rule.conditions.every((c) => evaluateRuleCondition(c, msg, compiledRegexCache));
 }
 
 export function applyRulesToExistingMessages(options: { ruleId?: string; accountId?: string } = {}): {
@@ -540,6 +596,19 @@ export function applyRulesToExistingMessages(options: { ruleId?: string; account
   const allRules = listRules().filter((r) => r.enabled && (!options.ruleId || r.id === options.ruleId));
   if (allRules.length === 0) {
     return { evaluated: 0, matched: 0, updated: 0 };
+  }
+
+  // Pre-compile all safe regex conditions once outside the message loop
+  const compiledRegexCache = new Map<string, RegExp>();
+  for (const rule of allRules) {
+    for (const cond of rule.conditions) {
+      if (cond.operator === "matches_regex") {
+        const key = regexCacheKey(cond);
+        if (!compiledRegexCache.has(key)) {
+          compiledRegexCache.set(key, compileConditionRegex(cond));
+        }
+      }
+    }
   }
 
   const accountRows = ctx.db.select({ id: accounts.id, email: accounts.email }).from(accounts).all();
@@ -569,7 +638,9 @@ export function applyRulesToExistingMessages(options: { ruleId?: string; account
         hasAttachments: msg.hasAttachments,
       };
 
-      const matchedRules = allRules.filter((rule) => doesRuleMatchMessage(rule, matchCtx));
+      const matchedRules = allRules.filter((rule) =>
+        doesRuleMatchMessage(rule, matchCtx, compiledRegexCache)
+      );
       if (matchedRules.length === 0) continue;
       matched += 1;
 

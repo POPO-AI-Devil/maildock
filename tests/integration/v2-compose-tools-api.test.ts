@@ -38,7 +38,10 @@ import {
 } from "@/app/api/scheduled-sends/route";
 import { getDbContext } from "@/db";
 import { attachments, contacts, messages } from "@/db/schema";
-import { processDueScheduledSends } from "@/lib/mail/scheduled-send-service";
+import {
+  MAX_PENDING_SCHEDULED_SENDS,
+  processDueScheduledSends,
+} from "@/lib/mail/scheduled-send-service";
 import { SESSION_COOKIE_NAME } from "@/lib/security/auth";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import {
@@ -278,7 +281,22 @@ describe("Maildock v2.0 Compose, Preview, Rules, Snooze & Backup API Integration
       expect(pngPreview.headers.get("x-content-type-options")).toBe("nosniff");
       expect(pngPreview.headers.get("content-disposition")).toContain("inline");
       expect(pngPreview.headers.get("content-security-policy")).toBe(
-        "sandbox; default-src 'none'; img-src 'self' blob: data:; object-src 'self'; frame-ancestors 'self'"
+        "sandbox; default-src 'none'; img-src 'self' blob: data:; frame-ancestors 'self'"
+      );
+
+      // PDF preview drops sandbox directive (with %PDF- magic bytes + nosniff) so browser PDF viewer renders
+      const pdfPreview = await previewAttachmentRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${msgId}/attachments/${pdfAttId}/preview`, {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ id: msgId, attId: pdfAttId }) }
+      );
+      expect(pdfPreview.status).toBe(200);
+      expect(pdfPreview.headers.get("content-type")).toBe("application/pdf");
+      expect(pdfPreview.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(pdfPreview.headers.get("content-disposition")).toContain("inline");
+      expect(pdfPreview.headers.get("content-security-policy")).toBe(
+        "default-src 'none'; object-src 'self'; frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
       );
 
       const htmlPreview = await previewAttachmentRoute(
@@ -288,6 +306,7 @@ describe("Maildock v2.0 Compose, Preview, Rules, Snooze & Backup API Integration
         { params: Promise.resolve({ id: msgId, attId: htmlAttId }) }
       );
       expect(htmlPreview.status).toBe(403);
+      expect(htmlPreview.headers.get("x-content-type-options")).toBe("nosniff");
 
       const svgPreview = await previewAttachmentRoute(
         new NextRequest(`http://127.0.0.1:3000/api/messages/${msgId}/attachments/${svgAttId}/preview`, {
@@ -296,6 +315,16 @@ describe("Maildock v2.0 Compose, Preview, Rules, Snooze & Backup API Integration
         { params: Promise.resolve({ id: msgId, attId: svgAttId }) }
       );
       expect(svgPreview.status).toBe(403);
+      expect(svgPreview.headers.get("x-content-type-options")).toBe("nosniff");
+
+      const missingPreview = await previewAttachmentRoute(
+        new NextRequest(`http://127.0.0.1:3000/api/messages/${msgId}/attachments/nonexistent/preview`, {
+          headers: { host: "127.0.0.1:3000" },
+        }),
+        { params: Promise.resolve({ id: msgId, attId: "nonexistent" }) }
+      );
+      expect(missingPreview.status).toBe(404);
+      expect(missingPreview.headers.get("x-content-type-options")).toBe("nosniff");
 
       // 5. .eml export endpoint
       const emlRes = await exportEmlRoute(
@@ -351,6 +380,24 @@ describe("Maildock v2.0 Compose, Preview, Rules, Snooze & Backup API Integration
         })
       );
       expect(badForwardRes.status).toBe(400);
+
+      // Malformed forwardAttachments JSON in multipart/form-data returns sanitized 400
+      const malformedForm = new FormData();
+      malformedForm.set("accountId", account.id);
+      malformedForm.set("to", "auditor@external.org");
+      malformedForm.set("subject", "Malformed");
+      malformedForm.set("textBody", "Test");
+      malformedForm.set("forwardAttachments", "{bad-json");
+      const malformedForwardRes = await sendMessageRoute(
+        new NextRequest("http://127.0.0.1:3000/api/messages/send", {
+          method: "POST",
+          headers,
+          body: malformedForm,
+        })
+      );
+      expect(malformedForwardRes.status).toBe(400);
+      const malformedErr = (await malformedForwardRes.json()) as { error: string };
+      expect(malformedErr.error).toBe("请求 JSON 或附件引用格式无效");
 
       // Sent recipient was upserted into contacts
       const auditorRow = ctx.db
@@ -447,6 +494,49 @@ describe("Maildock v2.0 Compose, Preview, Rules, Snooze & Backup API Integration
         )
       );
       expect(delSchedRes.status).toBe(200);
+
+      // Exceeding MAX_PENDING_SCHEDULED_SENDS returns HTTP 429
+      const createdIds: string[] = [];
+      for (let i = 0; i < MAX_PENDING_SCHEDULED_SENDS; i++) {
+        const res = await postScheduledRoute(
+          new NextRequest("http://127.0.0.1:3000/api/scheduled-sends", {
+            method: "POST",
+            headers: { ...headers, "content-type": "application/json" },
+            body: JSON.stringify({
+              accountId: account.id,
+              sendAt: Date.now() + 600_000 + i * 1000,
+              to: ["queue@example.com"],
+              subject: `Queue item ${i}`,
+              textBody: "Body",
+            }),
+          })
+        );
+        expect(res.status).toBe(201);
+        const body = (await res.json()) as { scheduledSend: { id: string } };
+        createdIds.push(body.scheduledSend.id);
+      }
+      const overflowSchedRes = await postScheduledRoute(
+        new NextRequest("http://127.0.0.1:3000/api/scheduled-sends", {
+          method: "POST",
+          headers: { ...headers, "content-type": "application/json" },
+          body: JSON.stringify({
+            accountId: account.id,
+            sendAt: Date.now() + 900_000,
+            to: ["queue@example.com"],
+            subject: "Overflow",
+            textBody: "Body",
+          }),
+        })
+      );
+      expect(overflowSchedRes.status).toBe(429);
+      for (const sid of createdIds) {
+        await deleteScheduledRoute(
+          new NextRequest(`http://127.0.0.1:3000/api/scheduled-sends?id=${sid}`, {
+            method: "DELETE",
+            headers,
+          })
+        );
+      }
 
       // 8. Snooze & Custom Folders API
       const snoozeUntil = Date.now() + 60 * 60 * 1000;

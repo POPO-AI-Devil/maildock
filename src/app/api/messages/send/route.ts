@@ -191,6 +191,12 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400 }
       );
     }
+    if (err instanceof SyntaxError) {
+      return NextResponse.json(
+        { error: "请求 JSON 或附件引用格式无效" },
+        { status: 400 }
+      );
+    }
     if (err instanceof SsrfBlockedError) {
       return NextResponse.json({ error: err.message, code: err.code }, { status: 400 });
     }
