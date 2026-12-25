@@ -25,8 +25,9 @@ import {
   ShieldCheckIcon,
   SlidersIcon,
 } from "./Icons";
+import { SecurityCenterPanel } from "./SecurityCenterPanel";
 
-type SettingsTab = "appearance" | "language" | "reading" | "system";
+type SettingsTab = "appearance" | "language" | "reading" | "security" | "system";
 
 export function SettingsModal({
   open,
@@ -64,6 +65,7 @@ export function SettingsModal({
     { id: "appearance", label: tr("settings.tab.appearance"), icon: PaletteIcon },
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
+    { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
     { id: "system", label: tr("settings.tab.system"), icon: InfoCircleIcon },
   ];
 
@@ -527,6 +529,17 @@ export function SettingsModal({
                   </button>
                 </div>
               </div>
+            )}
+
+            {activeTab === "security" && (
+              <SecurityCenterPanel
+                authMode={authMode}
+                username={username}
+                onOpenAccounts={() => {
+                  onClose();
+                  onOpenAccounts();
+                }}
+              />
             )}
 
             {activeTab === "system" && (

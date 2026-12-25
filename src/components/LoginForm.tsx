@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import { ApiRequestError, loginApi } from "@/lib/client/api";
+import { ApiRequestError, loginApi, verifyLoginTotpApi } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import { BrandLogo } from "./BrandLogo";
@@ -25,6 +25,11 @@ export function LoginForm() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+
+  const [challengeToken, setChallengeToken] = useState<string | null>(null);
+  const [totpCode, setTotpCode] = useState("");
+  const [useRecoveryMode, setUseRecoveryMode] = useState(false);
+
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [retrySeconds, setRetrySeconds] = useState<number | null>(null);
@@ -37,6 +42,18 @@ export function LoginForm() {
     return () => clearTimeout(timer);
   }, [retrySeconds]);
 
+  const handleError = (err: unknown) => {
+    if (err instanceof ApiRequestError) {
+      setError(err.message);
+      if (err.status === 429 && err.retryAfterSeconds) {
+        setRetrySeconds(err.retryAfterSeconds);
+      }
+    } else {
+      setError(err instanceof Error ? err.message : tr("login.errFallback"));
+    }
+    setSubmitting(false);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitting) return;
@@ -44,21 +61,45 @@ export function LoginForm() {
     setSubmitting(true);
 
     try {
-      await loginApi(username.trim(), password);
+      if (challengeToken) {
+        const normalizedCode = useRecoveryMode
+          ? totpCode.trim()
+          : totpCode.replace(/\s+/g, "");
+        const res = await verifyLoginTotpApi(challengeToken, normalizedCode);
+        if (res.requiresTotp) {
+          setChallengeToken(res.challengeToken);
+          setSubmitting(false);
+          return;
+        }
+        router.replace("/");
+        router.refresh();
+        return;
+      }
+
+      const res = await loginApi(username.trim(), password);
+      if (res.requiresTotp) {
+        setChallengeToken(res.challengeToken);
+        setTotpCode("");
+        setUseRecoveryMode(false);
+        setSubmitting(false);
+        return;
+      }
+
       router.replace("/");
       router.refresh();
     } catch (err) {
-      if (err instanceof ApiRequestError) {
-        setError(err.message);
-        if (err.status === 429 && err.retryAfterSeconds) {
-          setRetrySeconds(err.retryAfterSeconds);
-        }
-      } else {
-        setError(err instanceof Error ? err.message : tr("login.errFallback"));
-      }
-      setSubmitting(false);
+      handleError(err);
     }
   };
+
+  const handleBackToPassword = () => {
+    setChallengeToken(null);
+    setTotpCode("");
+    setUseRecoveryMode(false);
+    setError(null);
+  };
+
+  const isTotpStep = Boolean(challengeToken);
 
   return (
     <div className="flex min-h-screen flex-col justify-between bg-[var(--md-bg)] px-4 py-6 text-[var(--md-text)]">
@@ -95,9 +136,11 @@ export function LoginForm() {
           className="md-glass-panel rounded-2xl border border-[var(--md-border)] p-7"
         >
           <div className="mb-6 space-y-1.5">
-            <h1 className="text-[19px] font-semibold tracking-apple">{tr("login.title")}</h1>
+            <h1 className="text-[19px] font-semibold tracking-apple">
+              {isTotpStep ? tr("login.totpTitle") : tr("login.title")}
+            </h1>
             <p className="text-[12.5px] leading-relaxed text-[var(--md-text-3)]">
-              {tr("login.subtitle")}
+              {isTotpStep ? tr("login.totpSubtitle") : tr("login.subtitle")}
             </p>
           </div>
 
@@ -132,63 +175,123 @@ export function LoginForm() {
           )}
 
           <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="login-username"
-                className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
-              >
-                {tr("login.usernameLabel")}
-              </label>
-              <input
-                id="login-username"
-                name="username"
-                type="text"
-                autoComplete="username"
-                required
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-                placeholder={tr("login.usernamePlaceholder")}
-                className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
-              />
-            </div>
+            {!isTotpStep ? (
+              <>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="login-username"
+                    className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
+                  >
+                    {tr("login.usernameLabel")}
+                  </label>
+                  <input
+                    id="login-username"
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    required
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={tr("login.usernamePlaceholder")}
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                  />
+                </div>
 
-            <div className="space-y-1.5">
-              <label
-                htmlFor="login-password"
-                className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
-              >
-                {tr("login.passwordLabel")}
-              </label>
-              <div className="relative">
-                <input
-                  id="login-password"
-                  name="password"
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder={tr("login.passwordPlaceholder")}
-                  className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] py-2 pl-3 pr-10 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((v) => !v)}
-                  aria-label={showPassword ? tr("login.hidePassword") : tr("login.showPassword")}
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
-                >
-                  {showPassword ? (
-                    <EyeOffIcon className="h-4 w-4" />
-                  ) : (
-                    <EyeIcon className="h-4 w-4" />
-                  )}
-                </button>
-              </div>
-            </div>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="login-password"
+                    className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
+                  >
+                    {tr("login.passwordLabel")}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="login-password"
+                      name="password"
+                      type={showPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      required
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder={tr("login.passwordPlaceholder")}
+                      className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] py-2 pl-3 pr-10 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={showPassword ? tr("login.hidePassword") : tr("login.showPassword")}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                    >
+                      {showPassword ? (
+                        <EyeOffIcon className="h-4 w-4" />
+                      ) : (
+                        <EyeIcon className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="login-totp-code"
+                    className="block text-[12.5px] font-medium text-[var(--md-text-2)]"
+                  >
+                    {useRecoveryMode
+                      ? tr("login.recoveryCodeLabel")
+                      : tr("login.totpCodeLabel")}
+                  </label>
+                  <input
+                    id="login-totp-code"
+                    name="totpCode"
+                    type="text"
+                    inputMode={useRecoveryMode ? "text" : "numeric"}
+                    autoComplete="one-time-code"
+                    maxLength={32}
+                    autoFocus
+                    required
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value)}
+                    placeholder={
+                      useRecoveryMode
+                        ? tr("login.recoveryCodePlaceholder")
+                        : tr("login.totpCodePlaceholder")
+                    }
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2.5 text-center font-mono text-[15px] tracking-widest tabular-nums text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                  />
+                </div>
+
+                <div className="flex items-center justify-between gap-2 text-[12px]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUseRecoveryMode((v) => !v);
+                      setTotpCode("");
+                      setError(null);
+                    }}
+                    className="text-[var(--md-accent)] hover:underline"
+                  >
+                    {useRecoveryMode ? tr("login.useTotpCode") : tr("login.useRecoveryCode")}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleBackToPassword}
+                    className="text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                  >
+                    {tr("login.backToPassword")}
+                  </button>
+                </div>
+              </>
+            )}
 
             <button
               type="submit"
-              disabled={submitting || !username.trim() || !password || (retrySeconds ?? 0) > 0}
+              disabled={
+                submitting ||
+                (retrySeconds ?? 0) > 0 ||
+                (isTotpStep ? !totpCode.trim() : !username.trim() || !password)
+              }
               className="mt-2 flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--md-primary)] px-4 py-2.5 text-[13px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:cursor-not-allowed disabled:opacity-55"
             >
               {submitting ? (
@@ -199,7 +302,7 @@ export function LoginForm() {
               ) : (
                 <>
                   <LockIcon className="h-4 w-4" />
-                  <span>{tr("login.submit")}</span>
+                  <span>{isTotpStep ? tr("login.totpSubmit") : tr("login.submit")}</span>
                 </>
               )}
             </button>
