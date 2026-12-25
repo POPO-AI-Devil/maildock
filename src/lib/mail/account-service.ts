@@ -14,6 +14,7 @@ import {
 } from "@/lib/presets";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import { encryptSecret } from "@/lib/security/crypto";
+import { sanitizeEmailHtml } from "@/lib/security/email-sanitizer";
 import { assertSafeHostLiteral, validateMailPort } from "@/lib/security/ssrf";
 import { resolveAccountConfigFromPreset } from "./providers";
 
@@ -39,6 +40,7 @@ const syncWindowDaysSchema = z
   });
 
 const noControlChars = (val: string) => !/[\r\n\0]/.test(val);
+const noNullByte = (val: string) => !val.includes("\0");
 
 export const createAccountSchema = z.object({
   provider: providerSchema,
@@ -48,6 +50,8 @@ export const createAccountSchema = z.object({
   secret: z.string().min(1, "请输入邮箱授权码或密码").max(512).refine(noControlChars, "授权码包含非法控制字符"),
   badgeColor: badgeColorSchema.optional(),
   syncWindowDays: syncWindowDaysSchema.optional(),
+  signatureText: z.string().max(10000).refine(noNullByte, "签名包含非法控制字符").optional(),
+  signatureHtml: z.string().max(50000).refine(noNullByte, "签名包含非法控制字符").optional(),
   imapHost: z.string().trim().max(255).optional(),
   imapPort: z.coerce.number().int().min(1).max(65535).optional(),
   imapSecurity: securityModeSchema.optional(),
@@ -63,6 +67,8 @@ export const updateAccountSchema = z.object({
   secret: z.string().min(1).max(512).refine(noControlChars, "授权码包含非法控制字符").optional(),
   badgeColor: badgeColorSchema.optional(),
   syncWindowDays: syncWindowDaysSchema.optional(),
+  signatureText: z.string().max(10000).refine(noNullByte, "签名包含非法控制字符").optional(),
+  signatureHtml: z.string().max(50000).refine(noNullByte, "签名包含非法控制字符").optional(),
   imapHost: z.string().trim().min(1).max(255).optional(),
   imapPort: z.coerce.number().int().min(1).max(65535).optional(),
   imapSecurity: securityModeSchema.optional(),
@@ -91,6 +97,8 @@ export interface PublicAccountDto {
   lastSyncedAt: number | null;
   lastError: string | null;
   syncWindowDays: number;
+  signatureText: string;
+  signatureHtml: string;
   unreadCount: number;
   createdAt: number;
   updatedAt: number;
@@ -128,6 +136,8 @@ export function toPublicAccountDto(row: AccountRow, unreadCount = 0): PublicAcco
     lastSyncedAt: row.lastSyncedAt,
     lastError: row.lastError,
     syncWindowDays: row.syncWindowDays ?? 90,
+    signatureText: row.signatureText ?? "",
+    signatureHtml: row.signatureHtml ?? "",
     unreadCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,
@@ -210,6 +220,11 @@ export function createAccount(
   const now = Date.now();
   const encryptedSecret = encryptSecret(parsed.secret, `account:${id}:secret`);
 
+  const signatureText = parsed.signatureText ?? "";
+  const signatureHtml = parsed.signatureHtml
+    ? sanitizeEmailHtml(parsed.signatureHtml, { allowRemoteImages: false }).html
+    : "";
+
   const row: AccountRow = {
     id,
     email: resolved.email,
@@ -229,8 +244,8 @@ export function createAccount(
     lastSyncedAt: null,
     lastError: null,
     syncWindowDays: parsed.syncWindowDays ?? 90,
-    signatureHtml: "",
-    signatureText: "",
+    signatureHtml,
+    signatureText,
     authType: "password",
     oauthProvider: null,
     encryptedOauthTokens: null,
@@ -275,6 +290,15 @@ export function updateAccount(
     ? encryptSecret(parsed.secret, `account:${id}:secret`)
     : existing.encryptedSecret;
 
+  const nextSignatureText =
+    parsed.signatureText !== undefined ? parsed.signatureText : existing.signatureText;
+  const nextSignatureHtml =
+    parsed.signatureHtml !== undefined
+      ? parsed.signatureHtml
+        ? sanitizeEmailHtml(parsed.signatureHtml, { allowRemoteImages: false }).html
+        : ""
+      : existing.signatureHtml;
+
   const now = Date.now();
   ctx.db
     .update(accounts)
@@ -282,6 +306,8 @@ export function updateAccount(
       displayName: parsed.displayName ?? existing.displayName,
       username: parsed.username ?? existing.username,
       badgeColor: parsed.badgeColor ?? existing.badgeColor,
+      signatureText: nextSignatureText,
+      signatureHtml: nextSignatureHtml,
       imapHost: nextImapHost,
       imapPort: nextImapPort,
       imapSecurity: nextImapSec,

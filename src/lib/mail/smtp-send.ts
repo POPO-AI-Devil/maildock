@@ -12,6 +12,8 @@ import { validateBatchAttachments, sanitizeFilename } from "@/lib/security/attac
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
+import { upsertContactsFromAddresses } from "./contact-service";
+import { getDownloadableAttachment } from "./message-service";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
 import { evictAttachmentsLruIfNeeded } from "./storage-service";
 import { resolveThreadIdForInsert } from "./threading";
@@ -20,6 +22,11 @@ export interface OutboundAttachmentInput {
   filename: string;
   mimeType: string;
   content: Buffer;
+}
+
+export interface ForwardAttachmentRef {
+  messageId: string;
+  attachmentId: string;
 }
 
 export interface SendMailInput {
@@ -33,6 +40,7 @@ export interface SendMailInput {
   inReplyTo?: string;
   references?: string;
   attachments?: OutboundAttachmentInput[];
+  forwardAttachments?: ForwardAttachmentRef[];
 }
 
 export interface SendMailOptions {
@@ -185,7 +193,15 @@ export async function sendMailViaAccount(
     throw new Error("单次发送的收件人、抄送或密送地址数量均不得超过 50 个。");
   }
 
-  const rawAttachments = input.attachments ?? [];
+  const rawAttachments: OutboundAttachmentInput[] = [...(input.attachments ?? [])];
+  for (const fwdRef of input.forwardAttachments ?? []) {
+    const fileInfo = getDownloadableAttachment(fwdRef.messageId, fwdRef.attachmentId);
+    rawAttachments.push({
+      filename: fileInfo.filename,
+      mimeType: fileInfo.mimeType,
+      content: fs.readFileSync(fileInfo.filePath),
+    });
+  }
   const policyCheck = validateBatchAttachments(
     rawAttachments.map((a) => ({
       filename: a.filename,
@@ -358,6 +374,16 @@ export async function sendMailViaAccount(
     messageId: localMessageId,
     attachmentCount: rawAttachments.length,
   });
+
+  try {
+    upsertContactsFromAddresses([...toEntries, ...ccEntries, ...bccEntries], {
+      accountId: account.id,
+      usedAt: now,
+      allowLocalDomain: allowMock,
+    });
+  } catch (contactErr) {
+    logger.warn("Failed to upsert sent contacts", { err: contactErr });
+  }
 
   return {
     messageId: localMessageId,

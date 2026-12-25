@@ -1,14 +1,15 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { and, desc, eq, gte, inArray, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { getDbContext } from "@/db";
-import { accounts, attachments, messages, type AccountRow, type MessageRow } from "@/db/schema";
+import { accounts, appSettings, attachments, messages, type AccountRow, type MessageRow } from "@/db/schema";
 import { deleteMessageFts, searchMessageIdsFts, upsertMessageFts } from "@/db/search";
 import { getPresetById, type AccountBadgeColorKey } from "@/lib/presets";
 import {
   INLINE_RASTER_MIMES,
   isValidRasterImageMagicBytes,
   normalizeAttachmentMime,
+  resolveSafePreviewMime,
 } from "@/lib/security/attachments";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import {
@@ -17,6 +18,7 @@ import {
   sanitizeEmailHtml,
 } from "@/lib/security/email-sanitizer";
 import type { IcsEventSummary, ThreadParticipant, ThreadSummary } from "@/lib/v2-types";
+import { validateCustomFolderName } from "./custom-folder";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
 import { resolveSafeAttachmentPath, touchAttachmentLastAccessed } from "./storage-service";
 import {
@@ -51,6 +53,8 @@ export interface MessageSummaryDto {
   isStarred: boolean;
   isArchived: boolean;
   hasAttachments: boolean;
+  snoozedUntil: number | null;
+  listUnsubscribeUrl: string | null;
   dateMs: number;
 }
 
@@ -86,7 +90,7 @@ export type MessageGroupBy = "message" | "thread";
 export interface ListMessagesParams {
   query?: string;
   accountId?: string;
-  folder?: string; // inbox | sent | drafts | archive | trash | junk | starred | all
+  folder?: string; // inbox | sent | drafts | archive | trash | junk | starred | snoozed | all
   unreadOnly?: boolean;
   starredOnly?: boolean;
   hasAttachments?: boolean;
@@ -106,12 +110,109 @@ export interface FolderCountsDto {
   sent: number;
   archive: number;
   trash: number;
+  snoozed: number;
+}
+
+export interface CustomFolderSummaryDto {
+  name: string;
+  count: number;
+}
+
+const CUSTOM_FOLDERS_SETTING_KEY = "custom_folders";
+
+function readStoredCustomFolderNames(): string[] {
+  const ctx = getDbContext();
+  const row = ctx.db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, CUSTOM_FOLDERS_SETTING_KEY))
+    .get();
+  if (!row) return [];
+  try {
+    const parsed = JSON.parse(row.valueJson);
+    if (!Array.isArray(parsed)) return [];
+    const valid: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      try {
+        valid.push(validateCustomFolderName(item));
+      } catch {
+        // Ignore invalid entries
+      }
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredCustomFolderNames(names: string[]): void {
+  const ctx = getDbContext();
+  const deduped = Array.from(new Set(names));
+  const now = Date.now();
+  ctx.sqlite
+    .prepare(
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .run(CUSTOM_FOLDERS_SETTING_KEY, JSON.stringify(deduped), now);
+}
+
+export function listCustomFolders(): CustomFolderSummaryDto[] {
+  const ctx = getDbContext();
+  const stored = readStoredCustomFolderNames();
+  const dbRows = ctx.sqlite
+    .prepare(
+      `SELECT custom_folder AS name, COUNT(*) AS cnt
+       FROM messages
+       WHERE custom_folder IS NOT NULL AND custom_folder != '' AND folder_role NOT IN ('trash', 'junk')
+       GROUP BY custom_folder`
+    )
+    .all() as Array<{ name: string; cnt: number }>;
+
+  const countsMap = new Map<string, number>();
+  for (const name of stored) {
+    countsMap.set(name, 0);
+  }
+  for (const r of dbRows) {
+    countsMap.set(r.name, Number(r.cnt));
+  }
+
+  return Array.from(countsMap.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+}
+
+export function createCustomFolder(rawName: string): CustomFolderSummaryDto[] {
+  const name = validateCustomFolderName(rawName);
+  const existing = readStoredCustomFolderNames();
+  if (!existing.includes(name)) {
+    writeStoredCustomFolderNames([...existing, name]);
+  }
+  return listCustomFolders();
+}
+
+export function deleteCustomFolder(rawName: string): CustomFolderSummaryDto[] {
+  const name = validateCustomFolderName(rawName);
+  const ctx = getDbContext();
+  const existing = readStoredCustomFolderNames();
+  ctx.sqlite.transaction(() => {
+    ctx.db
+      .update(messages)
+      .set({ customFolder: null, updatedAt: Date.now() })
+      .where(eq(messages.customFolder, name))
+      .run();
+    writeStoredCustomFolderNames(existing.filter((item) => item !== name));
+  })();
+  return listCustomFolders();
 }
 
 export interface ListMessagesResult {
   total: number;
   unreadInboxCount: number;
   folderCounts: FolderCountsDto;
+  customFolders: CustomFolderSummaryDto[];
   groupBy: MessageGroupBy;
   messages: MessageSummaryDto[];
   threads?: ThreadSummary[];
@@ -142,6 +243,8 @@ interface LightweightMessageSummaryRow {
   isStarred: boolean;
   isArchived: boolean;
   hasAttachments: boolean;
+  snoozedUntil: number | null;
+  listUnsubscribeUrl: string | null;
   dateMs: number;
   createdAt: number;
 }
@@ -166,6 +269,8 @@ const SUMMARY_SELECT_FIELDS = {
   isStarred: messages.isStarred,
   isArchived: messages.isArchived,
   hasAttachments: messages.hasAttachments,
+  snoozedUntil: messages.snoozedUntil,
+  listUnsubscribeUrl: messages.listUnsubscribeUrl,
   dateMs: messages.dateMs,
   createdAt: messages.createdAt,
 };
@@ -192,21 +297,42 @@ function safeParseIcsJson(rawJson: string | null): IcsEventSummary | null {
   }
 }
 
-function buildSqlFilterConditions(params: ListMessagesParams): SQL[] {
+function buildSqlFilterConditions(
+  params: ListMessagesParams,
+  nowMs = Date.now()
+): SQL[] {
   const isStarredView = params.folder === "starred" || Boolean(params.starredOnly);
-  const effectiveFolder = params.folder === "starred" ? undefined : params.folder;
+  const isSnoozedView = params.folder === "snoozed";
+  const effectiveFolder =
+    params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
+  const validatedCustomFolder = params.customFolder?.trim()
+    ? validateCustomFolderName(params.customFolder)
+    : undefined;
   const conditions: SQL[] = [];
 
   if (params.accountId) {
     conditions.push(eq(messages.accountId, params.accountId));
   }
-  if (effectiveFolder && effectiveFolder !== "all") {
+  if (validatedCustomFolder) {
+    conditions.push(eq(messages.customFolder, validatedCustomFolder));
+    conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
+  } else if (isSnoozedView) {
+    conditions.push(isNotNull(messages.snoozedUntil));
+    conditions.push(gt(messages.snoozedUntil, nowMs));
+    conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
+  } else if (effectiveFolder && effectiveFolder !== "all") {
     conditions.push(eq(messages.folderRole, effectiveFolder));
+    if (effectiveFolder === "inbox") {
+      conditions.push(or(isNull(messages.customFolder), eq(messages.customFolder, ""))!);
+      conditions.push(or(isNull(messages.snoozedUntil), lte(messages.snoozedUntil, nowMs))!);
+    }
   } else if (!effectiveFolder) {
     if (isStarredView) {
       conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
     } else {
       conditions.push(eq(messages.folderRole, "inbox"));
+      conditions.push(or(isNull(messages.customFolder), eq(messages.customFolder, ""))!);
+      conditions.push(or(isNull(messages.snoozedUntil), lte(messages.snoozedUntil, nowMs))!);
     }
   } else if (effectiveFolder === "all") {
     conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
@@ -235,19 +361,24 @@ function buildSqlFilterConditions(params: ListMessagesParams): SQL[] {
   if (typeof params.dateTo === "number" && Number.isFinite(params.dateTo)) {
     conditions.push(lte(messages.dateMs, params.dateTo));
   }
-  if (params.customFolder && params.customFolder.trim()) {
-    conditions.push(eq(messages.customFolder, params.customFolder.trim()));
-  }
 
   return conditions;
 }
 
-function buildRawSqlWhere(params: ListMessagesParams): {
+function buildRawSqlWhere(
+  params: ListMessagesParams,
+  nowMs = Date.now()
+): {
   whereSql: string;
   bindParams: Record<string, string | number>;
 } {
   const isStarredView = params.folder === "starred" || Boolean(params.starredOnly);
-  const effectiveFolder = params.folder === "starred" ? undefined : params.folder;
+  const isSnoozedView = params.folder === "snoozed";
+  const effectiveFolder =
+    params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
+  const validatedCustomFolder = params.customFolder?.trim()
+    ? validateCustomFolderName(params.customFolder)
+    : undefined;
   const clauses: string[] = ["1=1"];
   const bindParams: Record<string, string | number> = {};
 
@@ -255,14 +386,31 @@ function buildRawSqlWhere(params: ListMessagesParams): {
     clauses.push("m.account_id = @accountId");
     bindParams.accountId = params.accountId;
   }
-  if (effectiveFolder && effectiveFolder !== "all") {
+  if (validatedCustomFolder) {
+    clauses.push("m.custom_folder = @customFolder");
+    clauses.push("m.folder_role NOT IN ('trash', 'junk')");
+    bindParams.customFolder = validatedCustomFolder;
+  } else if (isSnoozedView) {
+    clauses.push("m.snoozed_until IS NOT NULL");
+    clauses.push("m.snoozed_until > @nowMs");
+    clauses.push("m.folder_role NOT IN ('trash', 'junk')");
+    bindParams.nowMs = nowMs;
+  } else if (effectiveFolder && effectiveFolder !== "all") {
     clauses.push("m.folder_role = @folderRole");
     bindParams.folderRole = effectiveFolder;
+    if (effectiveFolder === "inbox") {
+      clauses.push("(m.custom_folder IS NULL OR m.custom_folder = '')");
+      clauses.push("(m.snoozed_until IS NULL OR m.snoozed_until <= @nowMs)");
+      bindParams.nowMs = nowMs;
+    }
   } else if (!effectiveFolder) {
     if (isStarredView) {
       clauses.push("m.folder_role NOT IN ('trash', 'junk')");
     } else {
       clauses.push("m.folder_role = 'inbox'");
+      clauses.push("(m.custom_folder IS NULL OR m.custom_folder = '')");
+      clauses.push("(m.snoozed_until IS NULL OR m.snoozed_until <= @nowMs)");
+      bindParams.nowMs = nowMs;
     }
   } else if (effectiveFolder === "all") {
     clauses.push("m.folder_role NOT IN ('trash', 'junk')");
@@ -290,10 +438,6 @@ function buildRawSqlWhere(params: ListMessagesParams): {
   if (typeof params.dateTo === "number" && Number.isFinite(params.dateTo)) {
     clauses.push("m.date_ms <= @dateTo");
     bindParams.dateTo = params.dateTo;
-  }
-  if (params.customFolder && params.customFolder.trim()) {
-    clauses.push("m.custom_folder = @customFolder");
-    bindParams.customFolder = params.customFolder.trim();
   }
 
   return { whereSql: clauses.join(" AND "), bindParams };
@@ -339,6 +483,8 @@ function toSummaryDto(
     isStarred: extra?.isStarred ?? Boolean(row.isStarred),
     isArchived: Boolean(row.isArchived),
     hasAttachments: extra?.hasAttachments ?? Boolean(row.hasAttachments),
+    snoozedUntil: row.snoozedUntil ?? null,
+    listUnsubscribeUrl: row.listUnsubscribeUrl ?? null,
     dateMs: row.dateMs,
   };
 }
@@ -384,20 +530,22 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
   const ctx = getDbContext();
   const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
   const offset = Math.max(params.offset ?? 0, 0);
+  const nowMs = Date.now();
   const groupBy: MessageGroupBy = params.groupBy === "thread" ? "thread" : "message";
 
   const countStats = ctx.sqlite
     .prepare(
       `SELECT
-        SUM(CASE WHEN folder_role = 'inbox' AND is_read = 0 THEN 1 ELSE 0 END) AS inboxUnread,
+        SUM(CASE WHEN folder_role = 'inbox' AND is_read = 0 AND (custom_folder IS NULL OR custom_folder = '') AND (snoozed_until IS NULL OR snoozed_until <= @nowMs) THEN 1 ELSE 0 END) AS inboxUnread,
         SUM(CASE WHEN is_starred = 1 AND folder_role NOT IN ('trash', 'junk') THEN 1 ELSE 0 END) AS starred,
         SUM(CASE WHEN folder_role = 'drafts' THEN 1 ELSE 0 END) AS drafts,
         SUM(CASE WHEN folder_role = 'sent' THEN 1 ELSE 0 END) AS sent,
         SUM(CASE WHEN folder_role = 'archive' THEN 1 ELSE 0 END) AS archive,
-        SUM(CASE WHEN folder_role = 'trash' THEN 1 ELSE 0 END) AS trash
+        SUM(CASE WHEN folder_role = 'trash' THEN 1 ELSE 0 END) AS trash,
+        SUM(CASE WHEN snoozed_until IS NOT NULL AND snoozed_until > @nowMs AND folder_role NOT IN ('trash', 'junk') THEN 1 ELSE 0 END) AS snoozed
        FROM messages`
     )
-    .get() as Record<string, number | null> | undefined;
+    .get({ nowMs }) as Record<string, number | null> | undefined;
 
   const folderCounts: FolderCountsDto = {
     inboxUnread: Number(countStats?.inboxUnread ?? 0),
@@ -406,14 +554,21 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
     sent: Number(countStats?.sent ?? 0),
     archive: Number(countStats?.archive ?? 0),
     trash: Number(countStats?.trash ?? 0),
+    snoozed: Number(countStats?.snoozed ?? 0),
   };
 
   const unreadInboxCount = folderCounts.inboxUnread;
+  const customFolders = listCustomFolders();
   const accountRows = ctx.db.select().from(accounts).all();
   const accountMap = new Map(accountRows.map((a) => [a.id, a]));
 
   const isStarredView = params.folder === "starred" || Boolean(params.starredOnly);
-  const effectiveFolder = params.folder === "starred" ? undefined : params.folder;
+  const isSnoozedView = params.folder === "snoozed";
+  const effectiveFolder =
+    params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
+  const validatedCustomFolder = params.customFolder?.trim()
+    ? validateCustomFolderName(params.customFolder)
+    : undefined;
 
   // FTS5 search path (both flat and thread mode fetch bounded hit IDs and lightweight columns only)
   if (params.query && params.query.trim()) {
@@ -429,7 +584,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       from: params.from,
       dateFrom: params.dateFrom,
       dateTo: params.dateTo,
-      customFolder: params.customFolder,
+      customFolder: validatedCustomFolder,
       limit: ftsLimit,
       offset: ftsOffset,
     });
@@ -439,6 +594,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
         total: 0,
         unreadInboxCount,
         folderCounts,
+        customFolders,
         groupBy,
         messages: [],
         ...(groupBy === "thread" ? { threads: [] } : {}),
@@ -452,15 +608,25 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       .where(inArray(messages.id, ids))
       .all() as LightweightMessageSummaryRow[];
     const byId = new Map(fetched.map((m) => [m.id, m]));
-    const orderedRows = ids
+    let orderedRows = ids
       .map((id) => byId.get(id))
       .filter((m): m is LightweightMessageSummaryRow => Boolean(m));
+    if (isSnoozedView) {
+      orderedRows = orderedRows.filter(
+        (m) =>
+          m.snoozedUntil !== null &&
+          m.snoozedUntil > nowMs &&
+          m.folderRole !== "trash" &&
+          m.folderRole !== "junk"
+      );
+    }
 
     if (groupBy === "message") {
       return {
-        total: ftsResult.total,
+        total: isSnoozedView ? orderedRows.length : ftsResult.total,
         unreadInboxCount,
         folderCounts,
+        customFolders,
         groupBy: "message",
         messages: orderedRows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
       };
@@ -488,6 +654,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       total: groupedThreads.length,
       unreadInboxCount,
       folderCounts,
+      customFolders,
       groupBy: "thread",
       threads: paged.map((p) => p.summary),
       messages: paged.map((p) =>
@@ -504,7 +671,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
 
   // Non-FTS flat mode: SQL pagination with lightweight columns only
   if (groupBy === "message") {
-    const conditions = buildSqlFilterConditions(params);
+    const conditions = buildSqlFilterConditions(params, nowMs);
     const whereExpr = conditions.length > 0 ? and(...conditions) : ne(messages.id, "");
 
     const countRow = ctx.db
@@ -526,13 +693,14 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       total: Number(countRow?.cnt ?? 0),
       unreadInboxCount,
       folderCounts,
+      customFolders,
       groupBy: "message",
       messages: rows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
     };
   }
 
   // Non-FTS thread mode (H2): SQL-level GROUP BY COALESCE(NULLIF(thread_id, ''), id) + LIMIT/OFFSET
-  const { whereSql, bindParams } = buildRawSqlWhere(params);
+  const { whereSql, bindParams } = buildRawSqlWhere(params, nowMs);
 
   const countRow = ctx.sqlite
     .prepare(
@@ -550,6 +718,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       total: 0,
       unreadInboxCount,
       folderCounts,
+      customFolders,
       groupBy: "thread",
       messages: [],
       threads: [],
@@ -608,6 +777,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       total: totalThreads,
       unreadInboxCount,
       folderCounts,
+      customFolders,
       groupBy: "thread",
       messages: [],
       threads: [],
@@ -617,7 +787,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
   // Fetch ONLY lightweight summary columns for rows belonging to the current page's threads
   const pageTids = pagedGroups.map((g) => g.tid);
   const tidExpr = sql`COALESCE(NULLIF(${messages.threadId}, ''), ${messages.id})`;
-  const conditions = buildSqlFilterConditions(params);
+  const conditions = buildSqlFilterConditions(params, nowMs);
   const pageRows = ctx.db
     .select(SUMMARY_SELECT_FIELDS)
     .from(messages)
@@ -659,6 +829,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
     total: totalThreads,
     unreadInboxCount,
     folderCounts,
+    customFolders,
     groupBy: "thread",
     threads: summaries,
     messages: messageDtos,
@@ -902,6 +1073,100 @@ export function getDownloadableAttachment(
     size: row.size,
     filePath: resolvedFile,
   };
+}
+
+export function getPreviewableAttachment(messageId: string, attachmentId: string): {
+  filename: string;
+  mimeType: string;
+  bytes: Buffer;
+} {
+  const fileInfo = getDownloadableAttachment(messageId, attachmentId);
+  const bytes = fs.readFileSync(fileInfo.filePath);
+  const safeMime = resolveSafePreviewMime(fileInfo.mimeType, fileInfo.filename, bytes);
+  if (!safeMime) {
+    throw new AttachmentAccessError(
+      403,
+      `安全策略禁止在线预览该类型附件（${fileInfo.mimeType}），请下载后在本地查验。`
+    );
+  }
+
+  touchAttachmentLastAccessed(attachmentId);
+
+  return {
+    filename: fileInfo.filename,
+    mimeType: safeMime,
+    bytes,
+  };
+}
+
+export function snoozeMessage(
+  messageId: string,
+  snoozedUntil: number | null
+): { ok: boolean; snoozedUntil: number | null } {
+  const ctx = getDbContext();
+  const existing = ctx.db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .get();
+  if (!existing) {
+    throw new AttachmentAccessError(404, "邮件不存在");
+  }
+
+  const now = Date.now();
+  if (snoozedUntil !== null) {
+    if (!Number.isInteger(snoozedUntil) || snoozedUntil <= now) {
+      throw new Error("稍后提醒时间必须晚于当前时间。");
+    }
+    if (snoozedUntil > now + 365 * 24 * 60 * 60 * 1000) {
+      throw new Error("稍后提醒时间不能超过未来 365 天。");
+    }
+  }
+
+  ctx.db
+    .update(messages)
+    .set({ snoozedUntil, updatedAt: now })
+    .where(eq(messages.id, messageId))
+    .run();
+
+  return { ok: true, snoozedUntil };
+}
+
+export function moveMessageToCustomFolder(
+  messageId: string,
+  rawCustomFolder: string | null
+): { ok: boolean; customFolder: string | null } {
+  const ctx = getDbContext();
+  const existing = ctx.db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .get();
+  if (!existing) {
+    throw new AttachmentAccessError(404, "邮件不存在");
+  }
+
+  const nextFolder =
+    rawCustomFolder === null || rawCustomFolder.trim() === ""
+      ? null
+      : validateCustomFolderName(rawCustomFolder);
+
+  ctx.sqlite.transaction(() => {
+    ctx.db
+      .update(messages)
+      .set({ customFolder: nextFolder, updatedAt: Date.now() })
+      .where(eq(messages.id, messageId))
+      .run();
+
+    if (nextFolder) {
+      const stored = readStoredCustomFolderNames();
+      if (!stored.includes(nextFolder)) {
+        writeStoredCustomFolderNames([...stored, nextFolder]);
+      }
+    }
+  })();
+
+  return { ok: true, customFolder: nextFolder };
 }
 
 export function getInlineAttachment(

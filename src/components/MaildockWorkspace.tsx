@@ -4,36 +4,51 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   batchMessagesApi,
+  cancelScheduledSendApi,
+  createCustomFolderApi,
+  deleteCustomFolderApi,
   deleteMessageApi,
   fetchAccounts,
   fetchMessageDetailApi,
   fetchMessagesApi,
   fetchPresets,
+  fetchScheduledSendsApi,
   fetchThreadDetailApi,
   logoutApi,
+  moveMessageFolderApi,
   patchMessageApi,
+  processDueScheduledSendsApi,
   sendMessageJsonApi,
+  snoozeMessageApi,
   syncAccountApi,
   syncAllApi,
   type ClientAccount,
   type ClientMessageDetail,
   type ClientMessageSummary,
+  type CustomFolderSummary,
   type ClientThreadDetail,
   type FolderCounts,
 } from "@/lib/client/api";
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import { useMaildockTheme } from "@/lib/client/theme";
+import {
+  buildComposeBodyWithSignature,
+  buildReplyRecipients,
+} from "@/lib/mail/signature";
 import type { MailProviderPreset } from "@/lib/presets";
+import type { ScheduledSendRecord } from "@/lib/v2-types";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
 import { BrandLogo } from "./BrandLogo";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
 import {
   ArchiveIcon,
+  ClockIcon,
   CloseIcon,
   ComposeIcon,
   FileTextIcon,
+  FolderIcon,
   InboxIcon,
   KeyboardIcon,
   LockIcon,
@@ -56,7 +71,7 @@ import { SettingsModal, type SettingsTab } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StorageMeterCard } from "./StorageMeterCard";
 
-type ViewFolder = "inbox" | "starred" | "sent" | "drafts" | "archive" | "trash";
+type ViewFolder = "inbox" | "starred" | "snoozed" | "sent" | "drafts" | "archive" | "trash";
 
 const FOLDER_ITEMS: Array<{
   id: ViewFolder;
@@ -65,6 +80,7 @@ const FOLDER_ITEMS: Array<{
 }> = [
   { id: "inbox", labelKey: "workspace.folder.inbox", icon: InboxIcon },
   { id: "starred", labelKey: "workspace.folder.starred", icon: StarIcon },
+  { id: "snoozed", labelKey: "workspace.folder.snoozed", icon: ClockIcon },
   { id: "sent", labelKey: "workspace.folder.sent", icon: SendIcon },
   { id: "drafts", labelKey: "workspace.folder.drafts", icon: FileTextIcon },
   { id: "archive", labelKey: "workspace.folder.archive", icon: ArchiveIcon },
@@ -87,6 +103,7 @@ export function MaildockWorkspace({
 
   // Navigation & filter state
   const [activeFolder, setActiveFolder] = useState<ViewFolder>("inbox");
+  const [activeCustomFolder, setActiveCustomFolder] = useState<string | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<ListQuickFilter>("all");
   const [groupMode, setGroupMode] = useState<ListGroupMode>("thread");
@@ -98,6 +115,8 @@ export function MaildockWorkspace({
   const [accounts, setAccounts] = useState<ClientAccount[]>([]);
   const [messages, setMessages] = useState<ClientMessageSummary[]>([]);
   const [totalMessages, setTotalMessages] = useState(0);
+  const [customFolders, setCustomFolders] = useState<CustomFolderSummary[]>([]);
+  const [pendingScheduled, setPendingScheduled] = useState<ScheduledSendRecord[]>([]);
   const [folderCounts, setFolderCounts] = useState<FolderCounts>({
     inboxUnread: 0,
     starred: 0,
@@ -105,12 +124,18 @@ export function MaildockWorkspace({
     sent: 0,
     archive: 0,
     trash: 0,
+    snoozed: 0,
   });
 
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [detail, setDetail] = useState<ClientMessageDetail | null>(null);
   const [threadDetail, setThreadDetail] = useState<ClientThreadDetail | null>(null);
   const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+
+  // Custom folder creation UI
+  const [creatingFolder, setCreatingFolder] = useState(false);
+  const [newFolderName, setNewFolderName] = useState("");
+  const [showScheduledList, setShowScheduledList] = useState(false);
 
   // Loading & feedback state
   const [listLoading, setListLoading] = useState(true);
@@ -173,12 +198,22 @@ export function MaildockWorkspace({
     }
   }, [showToast, tr]);
 
+  const loadPendingScheduled = useCallback(async () => {
+    try {
+      const list = await fetchScheduledSendsApi("pending");
+      setPendingScheduled(list);
+    } catch {
+      // Non-blocking
+    }
+  }, []);
+
   const loadMessages = useCallback(async () => {
     try {
       const data = await fetchMessagesApi({
         q: debouncedQuery || undefined,
         accountId: activeAccountId || undefined,
-        folder: debouncedQuery.trim() ? "all" : activeFolder,
+        folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
+        customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
         unreadOnly: quickFilter === "unread",
         hasAttachments: quickFilter === "attachments",
         groupBy: groupMode,
@@ -186,21 +221,23 @@ export function MaildockWorkspace({
       setMessages(data.messages);
       setTotalMessages(data.total);
       setFolderCounts(data.folderCounts);
+      setCustomFolders(data.customFolders ?? []);
       setCheckedIds(new Set());
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
     } finally {
       setListLoading(false);
     }
-  }, [activeAccountId, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
+  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchPresets(), fetchAccounts()])
-      .then(([presetList, accList]) => {
+    Promise.all([fetchPresets(), fetchAccounts(), fetchScheduledSendsApi("pending")])
+      .then(([presetList, accList, schedList]) => {
         if (!active) return;
         setPresets(presetList);
         setAccounts(accList);
+        setPendingScheduled(schedList);
       })
       .catch((err) => {
         if (active)
@@ -211,12 +248,32 @@ export function MaildockWorkspace({
     };
   }, [showToast, tr]);
 
+  // Periodically check due scheduled sends
+  useEffect(() => {
+    if (pendingScheduled.length === 0) return;
+    const timer = setInterval(() => {
+      const hasDue = pendingScheduled.some((item) => item.sendAt <= Date.now());
+      if (hasDue) {
+        void processDueScheduledSendsApi()
+          .then((res) => {
+            if (res.processed > 0) {
+              void loadPendingScheduled();
+              void loadMessages();
+            }
+          })
+          .catch(() => undefined);
+      }
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [loadMessages, loadPendingScheduled, pendingScheduled]);
+
   useEffect(() => {
     let active = true;
     fetchMessagesApi({
       q: debouncedQuery || undefined,
       accountId: activeAccountId || undefined,
-      folder: debouncedQuery.trim() ? "all" : activeFolder,
+      folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
+      customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
       unreadOnly: quickFilter === "unread",
       hasAttachments: quickFilter === "attachments",
       groupBy: groupMode,
@@ -226,6 +283,7 @@ export function MaildockWorkspace({
         setMessages(data.messages);
         setTotalMessages(data.total);
         setFolderCounts(data.folderCounts);
+        setCustomFolders(data.customFolders ?? []);
         setCheckedIds(new Set());
       })
       .catch((err) => {
@@ -238,7 +296,7 @@ export function MaildockWorkspace({
     return () => {
       active = false;
     };
-  }, [activeAccountId, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
+  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
 
   const openMessage = useCallback(
     async (msg: ClientMessageSummary, allowRemote = false) => {
@@ -462,27 +520,107 @@ export function MaildockWorkspace({
     [detail, loadAccountsAndPresets, loadMessages, showToast, themeId, threadDetail, tr]
   );
 
+  const handleSnoozeMessage = async (snoozedUntil: number | null) => {
+    if (!detail) return;
+    try {
+      await snoozeMessageApi(detail.id, snoozedUntil);
+      showToast(snoozedUntil ? tr("workspace.toastSnoozed") : tr("workspace.toastUnsnoozed"));
+      setDetail((prev) => (prev ? { ...prev, snoozedUntil } : null));
+      await loadMessages();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
+    }
+  };
+
+  const handleMoveCustomFolder = async (customFolder: string | null) => {
+    if (!detail) return;
+    try {
+      const res = await moveMessageFolderApi(detail.id, customFolder);
+      setDetail((prev) => (prev ? { ...prev, customFolder: res.customFolder } : null));
+      showToast(
+        res.customFolder
+          ? `${tr("workspace.toastMovedPrefix")}${res.customFolder}${tr("workspace.toastMovedSuffix")}`
+          : tr("workspace.toastMovedOut")
+      );
+      await loadMessages();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
+    }
+  };
+
+  const handleCreateSidebarFolder = async () => {
+    const trimmed = newFolderName.trim();
+    if (!trimmed) return;
+    try {
+      const updated = await createCustomFolderApi(trimmed);
+      setCustomFolders(updated);
+      setNewFolderName("");
+      setCreatingFolder(false);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
+    }
+  };
+
+  const handleDeleteSidebarFolder = async (name: string) => {
+    if (
+      !window.confirm(
+        `${tr("workspace.deleteCustomFolderConfirmPrefix")}${name}${tr(
+          "workspace.deleteCustomFolderConfirmSuffix"
+        )}`
+      )
+    ) {
+      return;
+    }
+    try {
+      const updated = await deleteCustomFolderApi(name);
+      setCustomFolders(updated);
+      if (activeCustomFolder === name) {
+        setActiveCustomFolder(null);
+        setActiveFolder("inbox");
+      }
+      await loadMessages();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
+    }
+  };
+
   const openComposeNew = useCallback(() => {
     setComposeInitial({
       mode: "new",
       accountId: activeAccountId || accounts[0]?.id || "",
-      to: "",
+      to: [],
       subject: "",
       textBody: "",
     });
     setComposeOpen(true);
   }, [accounts, activeAccountId]);
 
+  const openComposeMailto = useCallback(
+    (email: string, subject: string) => {
+      setComposeInitial({
+        mode: "new",
+        accountId: detail?.accountId || activeAccountId || accounts[0]?.id || "",
+        to: [email],
+        subject,
+        textBody: "",
+      });
+      setComposeOpen(true);
+    },
+    [accounts, activeAccountId, detail?.accountId]
+  );
+
   const openReplyCompose = useCallback(
     (replyAll: boolean, prefillText = "", targetMessage?: ClientMessageDetail) => {
       const target = targetMessage ?? detail;
       if (!target) return;
-      const ccList = replyAll
-        ? [
-            ...target.to.map((t) => t.address),
-            ...target.cc.map((c) => c.address),
-          ].filter((addr) => addr && addr.toLowerCase() !== target.accountEmail.toLowerCase())
-        : [];
+      const acc = accounts.find((a) => a.id === target.accountId);
+      const recipients = buildReplyRecipients({
+        fromAddress: target.fromAddress,
+        to: target.to,
+        cc: target.cc,
+        selfEmail: target.accountEmail,
+        replyAll,
+      });
       const subj = target.subject.startsWith("Re:") ? target.subject : `Re: ${target.subject}`;
       const formattedOrigDate = new Date(target.dateMs).toLocaleString(
         locale === "en" ? "en-US" : "zh-CN"
@@ -496,10 +634,10 @@ export function MaildockWorkspace({
         mode: replyAll ? "replyAll" : "reply",
         accountId: target.accountId,
         lockSenderAccount: true,
-        to: target.fromAddress,
-        cc: ccList.join(", "),
+        to: recipients.to,
+        cc: recipients.cc,
         subject: subj,
-        textBody: `${prefillText}${quoted}`,
+        textBody: buildComposeBodyWithSignature(prefillText, acc?.signatureText, quoted),
         inReplyTo: target.messageId ?? undefined,
         references: target.referencesHeader
           ? `${target.referencesHeader} ${target.messageId ?? ""}`.trim()
@@ -507,7 +645,45 @@ export function MaildockWorkspace({
       });
       setComposeOpen(true);
     },
-    [detail, locale]
+    [accounts, detail, locale]
+  );
+
+  const openForwardCompose = useCallback(
+    (targetMessage?: ClientMessageDetail) => {
+      const target = targetMessage ?? detail;
+      if (!target) return;
+      const acc = accounts.find((a) => a.id === target.accountId);
+      const subj =
+        target.subject.startsWith("Fwd:") || target.subject.startsWith("转发:")
+          ? target.subject
+          : `Fwd: ${target.subject}`;
+      const formattedOrigDate = new Date(target.dateMs).toLocaleString(
+        locale === "en" ? "en-US" : "zh-CN"
+      );
+      const toText = target.to.map((t) => t.address).join(", ");
+      const quoted =
+        locale === "en"
+          ? `\n\n---- Forwarded Message ----\nFrom: ${target.fromAddress}\nTo: ${toText}\nSubject: ${target.subject}\nDate: ${formattedOrigDate}\n\n${target.textBody}`
+          : `\n\n---- 转发邮件 ----\n发件人: ${target.fromAddress}\n收件人: ${toText}\n主题: ${target.subject}\n时间: ${formattedOrigDate}\n\n${target.textBody}`;
+
+      setComposeInitial({
+        mode: "forward",
+        accountId: target.accountId,
+        to: [],
+        subject: subj,
+        textBody: buildComposeBodyWithSignature("", acc?.signatureText, quoted),
+        forwardAttachments: target.attachments.map((att) => ({
+          id: att.id,
+          messageId: target.id,
+          filename: att.filename,
+          mimeType: att.mimeType,
+          size: att.size,
+          isBlocked: att.isBlocked,
+        })),
+      });
+      setComposeOpen(true);
+    },
+    [accounts, detail, locale]
   );
 
   const handleContinueDraft = (draftDetail: ClientMessageDetail) => {
@@ -515,8 +691,8 @@ export function MaildockWorkspace({
       mode: "draft",
       draftId: draftDetail.id,
       accountId: draftDetail.accountId,
-      to: draftDetail.to.map((t) => t.address).join(", "),
-      cc: draftDetail.cc.map((c) => c.address).join(", "),
+      to: draftDetail.to.map((t) => t.address).filter(Boolean),
+      cc: draftDetail.cc.map((c) => c.address).filter(Boolean),
       subject: draftDetail.subject === "(草稿无主题)" ? "" : draftDetail.subject,
       textBody: draftDetail.textBody,
       inReplyTo: draftDetail.inReplyTo ?? undefined,
@@ -691,6 +867,7 @@ export function MaildockWorkspace({
       }
       if (e.key === "0") {
         e.preventDefault();
+        setActiveCustomFolder(null);
         setActiveFolder("inbox");
         setActiveAccountId(null);
         return;
@@ -725,6 +902,9 @@ export function MaildockWorkspace({
     if (debouncedQuery.trim()) {
       return `${tr("workspace.searchResultPrefix")}${debouncedQuery.trim()}`;
     }
+    if (activeCustomFolder) {
+      return activeCustomFolder;
+    }
     const folderItem = FOLDER_ITEMS.find((f) => f.id === activeFolder);
     const folderLabel = folderItem ? tr(folderItem.labelKey) : tr("workspace.folder.fallback");
     if (activeAccountId) {
@@ -732,7 +912,7 @@ export function MaildockWorkspace({
       return `${acc?.displayName || acc?.email || tr("workspace.accountFallback")} · ${folderLabel}`;
     }
     return folderLabel;
-  }, [accounts, activeAccountId, activeFolder, debouncedQuery, tr]);
+  }, [accounts, activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, tr]);
 
   const syncSummaryLabel = useMemo(() => {
     if (syncing) return tr("workspace.syncing");
@@ -757,6 +937,8 @@ export function MaildockWorkspace({
         return folderCounts.inboxUnread;
       case "starred":
         return folderCounts.starred;
+      case "snoozed":
+        return folderCounts.snoozed;
       case "drafts":
         return folderCounts.drafts;
       case "sent":
@@ -906,20 +1088,22 @@ export function MaildockWorkspace({
 
       {/* Main 3-Pane Workbench (Desktop >= 1024px) / 2-Pane + Drawer (Tablet 768~1023px) / 1-Pane Switcher (Mobile < 768px) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Navigation Sidebar (~204px, desktop >= 1024px) */}
-        <aside className="hidden w-[204px] shrink-0 flex-col justify-between border-r border-[var(--md-border)] bg-[var(--md-sidebar)] p-2.5 lg:flex">
+        {/* Left Navigation Sidebar (~212px, desktop >= 1024px) */}
+        <aside className="hidden w-[212px] shrink-0 flex-col justify-between border-r border-[var(--md-border)] bg-[var(--md-sidebar)] p-2.5 lg:flex">
           <div className="space-y-4 overflow-y-auto">
             {/* Views */}
             <nav className="space-y-0.5">
               {FOLDER_ITEMS.map((item) => {
                 const Icon = item.icon;
-                const active = activeFolder === item.id && !debouncedQuery.trim();
+                const active =
+                  activeFolder === item.id && !activeCustomFolder && !debouncedQuery.trim();
                 const count = getFolderCount(item.id);
                 return (
                   <button
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      setActiveCustomFolder(null);
                       setActiveFolder(item.id);
                       if (item.id === "inbox") setActiveAccountId(null);
                     }}
@@ -956,6 +1140,99 @@ export function MaildockWorkspace({
                 );
               })}
             </nav>
+
+            {/* Custom Folders */}
+            <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
+              <div className="flex items-center justify-between px-2">
+                <span className="text-[11px] font-semibold text-[var(--md-text-3)]">
+                  {tr("workspace.customFoldersTitle")}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setCreatingFolder((v) => !v)}
+                  title={tr("workspace.newCustomFolder")}
+                  aria-label={tr("workspace.newCustomFolder")}
+                  className="inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
+                >
+                  <PlusIcon className="h-3 w-3" />
+                </button>
+              </div>
+
+              {creatingFolder && (
+                <div className="flex items-center gap-1 px-1">
+                  <input
+                    type="text"
+                    value={newFolderName}
+                    onChange={(e) => setNewFolderName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        void handleCreateSidebarFolder();
+                      }
+                    }}
+                    placeholder={tr("workspace.customFolderPlaceholder")}
+                    className="min-w-0 flex-1 rounded-md border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[11.5px] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleCreateSidebarFolder()}
+                    className="rounded-md bg-[var(--md-primary)] px-2 py-1 text-[11px] font-medium text-[var(--md-primary-fg)]"
+                  >
+                    {tr("common.add")}
+                  </button>
+                </div>
+              )}
+
+              {customFolders.length === 0 ? (
+                <div className="px-2 text-[11px] text-[var(--md-text-3)]">
+                  {tr("workspace.noCustomFolders")}
+                </div>
+              ) : (
+                <div className="space-y-0.5">
+                  {customFolders.map((folder) => {
+                    const active = activeCustomFolder === folder.name && !debouncedQuery.trim();
+                    return (
+                      <div
+                        key={folder.name}
+                        className={`group flex items-center justify-between rounded-lg px-2 py-1 text-[12px] transition ${
+                          active
+                            ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                            : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => setActiveCustomFolder(folder.name)}
+                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        >
+                          <FolderIcon
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              active ? "text-[var(--md-selected-bar)]" : ""
+                            }`}
+                          />
+                          <span className="truncate">{folder.name}</span>
+                        </button>
+                        <div className="flex shrink-0 items-center gap-1">
+                          {folder.count > 0 && (
+                            <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
+                              {folder.count}
+                            </span>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteSidebarFolder(folder.name)}
+                            aria-label={tr("common.delete")}
+                            className="hidden rounded p-0.5 text-[var(--md-text-3)] hover:text-[var(--md-danger-text)] group-hover:inline-flex"
+                          >
+                            <TrashIcon className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
 
             {/* Accounts Tree */}
             <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
@@ -1044,6 +1321,67 @@ export function MaildockWorkspace({
                 </div>
               )}
             </div>
+
+            {/* Pending Scheduled Sends Indicator */}
+            {pendingScheduled.length > 0 && (
+              <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowScheduledList((v) => !v)}
+                  className="flex w-full items-center justify-between rounded-lg bg-[var(--md-surface)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                >
+                  <span className="flex items-center gap-1.5 truncate">
+                    <ClockIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                    <span className="truncate">
+                      {tr("workspace.scheduledBannerPrefix")}
+                      {pendingScheduled.length} {tr("workspace.scheduledBannerSuffix")}
+                    </span>
+                  </span>
+                </button>
+
+                {showScheduledList && (
+                  <div className="space-y-1 px-1">
+                    {pendingScheduled.map((item) => (
+                      <div
+                        key={item.id}
+                        className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[11px]"
+                      >
+                        <div className="min-w-0">
+                          <div className="truncate font-medium text-[var(--md-text)]">
+                            {item.payload.subject || tr("workspace.untitledSubject")}
+                          </div>
+                          <div className="tabular-nums text-[10px] text-[var(--md-text-3)]">
+                            {new Date(item.sendAt).toLocaleString(
+                              locale === "en" ? "en-US" : "zh-CN",
+                              {
+                                month: "2-digit",
+                                day: "2-digit",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                                hour12: false,
+                              }
+                            )}
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void cancelScheduledSendApi(item.id).then(() => {
+                              showToast(tr("workspace.scheduledCanceled"));
+                              void loadPendingScheduled();
+                            });
+                          }}
+                          aria-label={tr("common.cancel")}
+                          className="rounded p-0.5 text-[var(--md-text-3)] hover:text-[var(--md-danger-text)]"
+                        >
+                          <CloseIcon className="h-3 w-3" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Sidebar Bottom: Storage Meter + System Settings Entry + Security Footer */}
@@ -1141,6 +1479,7 @@ export function MaildockWorkspace({
           threadDetail={threadDetail}
           loading={detailLoading}
           isDark={isDark}
+          customFolders={customFolders}
           quickReplyText={quickReplyText}
           quickReplySending={quickReplySending}
           quickReplyRef={quickReplyRef}
@@ -1152,7 +1491,11 @@ export function MaildockWorkspace({
           onExpandReply={(replyAll, targetMsg) =>
             openReplyCompose(replyAll, quickReplyText, targetMsg)
           }
+          onForward={(targetMsg) => openForwardCompose(targetMsg)}
           onAction={(act, targetMsg) => void handleDetailAction(act, targetMsg)}
+          onSnooze={(until) => void handleSnoozeMessage(until)}
+          onMoveCustomFolder={(folder) => void handleMoveCustomFolder(folder)}
+          onComposeMailto={openComposeMailto}
           onLoadRemoteImages={() => {
             if (detail) void openMessage(detail, true);
           }}
@@ -1168,11 +1511,13 @@ export function MaildockWorkspace({
           inboxUnread={folderCounts.inboxUnread}
           drawerOpen={drawerOpen}
           onSelectInbox={() => {
+            setActiveCustomFolder(null);
             setActiveFolder("inbox");
             setActiveAccountId(null);
             setMobilePane("list");
           }}
           onSelectStarred={() => {
+            setActiveCustomFolder(null);
             setActiveFolder("starred");
             setMobilePane("list");
           }}
@@ -1210,6 +1555,7 @@ export function MaildockWorkspace({
         accounts={accounts}
         isDark={isDark}
         onSelectFolder={(id) => {
+          setActiveCustomFolder(null);
           setActiveFolder(id);
           if (id === "inbox") setActiveAccountId(null);
           setMobilePane("list");
@@ -1276,6 +1622,10 @@ export function MaildockWorkspace({
           showToast(tr("workspace.toastSent"));
           await loadMessages();
         }}
+        onScheduled={async () => {
+          showToast(tr("workspace.toastScheduledSend"));
+          await Promise.all([loadPendingScheduled(), loadMessages()]);
+        }}
         onDraftSaved={loadMessages}
       />
 
@@ -1286,12 +1636,14 @@ export function MaildockWorkspace({
         onClose={() => setSettingsOpen(false)}
         authMode={initialAuthMode}
         username={initialUsername}
+        accounts={accounts}
         initialTab={settingsInitialTab}
         onOpenAccounts={() => {
           setEditingAccount(null);
           setWizardOpen(true);
         }}
         onOpenShortcuts={() => setShortcutsOpen(true)}
+        onRulesApplied={() => void loadMessages()}
       />
     </div>
   );

@@ -23,9 +23,10 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
-        // Exclude /api/messages/:id/body so the sandboxed email body iframe can use its own
-        // isolated CSP (allowing opted-in remote images) and SAMEORIGIN framing headers.
-        source: "/((?!api/messages/[^/]+/body(?:/|$)).*)",
+        // Exclude /api/messages/:id/body and /api/messages/:id/attachments/:attId/preview
+        // so sandboxed email bodies and inline attachment previews can apply their own
+        // isolated sandbox CSP and SAMEORIGIN framing headers.
+        source: "/((?!api/messages/[^/]+/(?:body|attachments/[^/]+/preview)(?:/|$)).*)",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "X-Frame-Options", value: "DENY" },

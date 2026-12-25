@@ -9,6 +9,8 @@ import {
   ArchiveIcon,
   CalendarIcon,
   CheckSquareIcon,
+  ClockIcon,
+  FolderIcon,
   LayersIcon,
   LoaderIcon,
   MailIcon,
@@ -370,6 +372,12 @@ export function MessageListPane({
                   </span>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {msg.snoozedUntil && (
+                      <ClockIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                    )}
+                    {msg.customFolder && (
+                      <FolderIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                    )}
                     {msg.hasIcs && (
                       <CalendarIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
                     )}

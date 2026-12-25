@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { exportBackupApi, type ClientAccount } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import {
@@ -15,10 +16,13 @@ import {
   CheckCircleIcon,
   CheckIcon,
   CloseIcon,
+  DownloadIcon,
+  FilterIcon,
   GlobeIcon,
   HardDriveIcon,
   InfoCircleIcon,
   KeyboardIcon,
+  LoaderIcon,
   LockIcon,
   MailIcon,
   PaletteIcon,
@@ -26,6 +30,7 @@ import {
   ShieldCheckIcon,
   SlidersIcon,
 } from "./Icons";
+import { RulesSettingsPanel } from "./RulesSettingsPanel";
 import { SecurityCenterPanel } from "./SecurityCenterPanel";
 import { StorageSettingsPanel } from "./StorageSettingsPanel";
 
@@ -33,6 +38,7 @@ export type SettingsTab =
   | "appearance"
   | "language"
   | "reading"
+  | "rules"
   | "storage"
   | "security"
   | "system";
@@ -42,9 +48,11 @@ interface SettingsModalProps {
   onClose: () => void;
   authMode: "local" | "online";
   username: string | null;
+  accounts?: ClientAccount[];
   initialTab?: SettingsTab;
   onOpenAccounts: () => void;
   onOpenShortcuts: () => void;
+  onRulesApplied?: () => void;
 }
 
 export function SettingsModal(props: SettingsModalProps) {
@@ -56,11 +64,17 @@ function SettingsModalContent({
   onClose,
   authMode,
   username,
+  accounts,
   initialTab = "appearance",
   onOpenAccounts,
   onOpenShortcuts,
+  onRulesApplied,
 }: SettingsModalProps) {
   const [activeTab, setActiveTab] = useState<SettingsTab>(initialTab);
+  const [exportingBackup, setExportingBackup] = useState(false);
+  const [backupNotice, setBackupNotice] = useState<{ type: "ok" | "err"; text: string } | null>(
+    null
+  );
   const { themeId, setTheme } = useMaildockTheme();
   const {
     locale,
@@ -79,10 +93,35 @@ function SettingsModalContent({
     { id: "appearance", label: tr("settings.tab.appearance"), icon: PaletteIcon },
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
+    { id: "rules", label: tr("settings.tab.rules"), icon: FilterIcon },
     { id: "storage", label: tr("settings.tab.storage"), icon: HardDriveIcon },
     { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
     { id: "system", label: tr("settings.tab.system"), icon: InfoCircleIcon },
   ];
+
+  const handleExportBackup = async () => {
+    setExportingBackup(true);
+    setBackupNotice(null);
+    try {
+      const { blob, filename } = await exportBackupApi();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      setBackupNotice({ type: "ok", text: tr("settings.system.exportBackupDone") });
+    } catch (err) {
+      setBackupNotice({
+        type: "err",
+        text: err instanceof Error ? err.message : tr("settings.system.exportBackupFail"),
+      });
+    } finally {
+      setExportingBackup(false);
+    }
+  };
 
   const renderThemeGrid = (title: string, items: ThemeDefinition[]) => (
     <div className="space-y-2">
@@ -546,6 +585,10 @@ function SettingsModalContent({
               </div>
             )}
 
+            {activeTab === "rules" && (
+              <RulesSettingsPanel accounts={accounts} onRulesApplied={onRulesApplied} />
+            )}
+
             {activeTab === "storage" && <StorageSettingsPanel />}
 
             {activeTab === "security" && (
@@ -607,6 +650,48 @@ function SettingsModalContent({
                   <p className="text-[12px] leading-relaxed text-[var(--md-text-2)]">
                     {tr("settings.system.encryptionDesc")}
                   </p>
+                </div>
+
+                {/* Non-sensitive Backup Export */}
+                <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-2.5">
+                  <div className="text-[13px] font-semibold text-[var(--md-text)]">
+                    {tr("settings.system.backupHeading")}
+                  </div>
+                  <p className="text-[12px] leading-relaxed text-[var(--md-text-2)]">
+                    {tr("settings.system.backupDesc")}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      disabled={exportingBackup}
+                      onClick={() => void handleExportBackup()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50"
+                    >
+                      {exportingBackup ? (
+                        <LoaderIcon className="h-3.5 w-3.5" />
+                      ) : (
+                        <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                      )}
+                      <span>
+                        {exportingBackup
+                          ? tr("settings.system.exportingBackup")
+                          : tr("settings.system.exportBackup")}
+                      </span>
+                    </button>
+                    {backupNotice && (
+                      <span
+                        style={{
+                          color:
+                            backupNotice.type === "err"
+                              ? "var(--md-danger-text)"
+                              : "var(--md-ok-text)",
+                        }}
+                        className="text-[12px]"
+                      >
+                        {backupNotice.text}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 {/* Quick actions */}

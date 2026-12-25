@@ -452,6 +452,49 @@ export function LoaderIcon({ className = "h-4 w-4", ...props }: IconProps) {
   );
 }
 
+export function ForwardIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M12.5 5.25L16.75 9.25L12.5 13.25" />
+      <path d="M16.25 9.25H8.5C5.6 9.25 3.25 11.45 3.25 14.25V15.5" />
+    </svg>
+  );
+}
+
+export function ClockIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <circle cx="10" cy="10" r="7" />
+      <path d="M10 6V10.25L12.75 12" />
+    </svg>
+  );
+}
+
+export function FolderIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M2.75 5.5C2.75 4.53 3.53 3.75 4.5 3.75H7.8L9.35 5.5H15.5C16.47 5.5 17.25 6.28 17.25 7.25V14.5C17.25 15.47 16.47 16.25 15.5 16.25H4.5C3.53 16.25 2.75 15.47 2.75 14.5V5.5Z" />
+    </svg>
+  );
+}
+
+export function FilterIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M3.25 4.5H16.75L11.75 10.5V15.25L8.25 16.75V10.5L3.25 4.5Z" />
+    </svg>
+  );
+}
+
+export function BellOffIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M5.5 8.5C5.5 6 7.5 4 10 4C12.5 4 14.5 6 14.5 8.5V12.5L16.25 14.5H3.75L5.5 12.5V8.5Z" />
+      <path d="M8.5 15.5C8.85 16.3 9.4 16.75 10 16.75C10.6 16.75 11.15 16.3 11.5 15.5" />
+    </svg>
+  );
+}
+
 export function CalendarIcon(props: IconProps) {
   return (
     <svg {...baseProps(props)}>
@@ -467,15 +510,6 @@ export function HardDriveIcon(props: IconProps) {
       <rect x="2.75" y="4.25" width="14.5" height="11.5" rx="2.25" />
       <path d="M3.25 11.25H16.75" />
       <circle cx="13.5" cy="13.5" r="0.7" fill="currentColor" stroke="none" />
-    </svg>
-  );
-}
-
-export function ClockIcon(props: IconProps) {
-  return (
-    <svg {...baseProps(props)}>
-      <circle cx="10" cy="10" r="7" />
-      <path d="M10 6V10L12.75 11.75" />
     </svg>
   );
 }

@@ -72,6 +72,9 @@ function AccountWizardContent({
   const [badgeColor, setBadgeColor] = useState<AccountBadgeColorKey>(
     initialEditAccount?.badgeColor ?? initialPreset?.defaultColorKey ?? "emerald"
   );
+  const [signatureText, setSignatureText] = useState(
+    initialEditAccount?.signatureText ?? ""
+  );
   const [syncWindowDays, setSyncWindowDays] = useState<number>(
     initialEditAccount?.syncWindowDays ?? 90
   );
@@ -121,6 +124,7 @@ function AccountWizardContent({
     setDisplayName("");
     setUsername("");
     setSecret("");
+    setSignatureText("");
     setShowSecret(false);
     setSyncWindowDays(90);
     setShowAdvanced(false);
@@ -137,6 +141,7 @@ function AccountWizardContent({
     setUsername(acc.username);
     setSecret("");
     setBadgeColor(acc.badgeColor);
+    setSignatureText(acc.signatureText ?? "");
     setSyncWindowDays(acc.syncWindowDays ?? 90);
     setImapHost(acc.imapHost);
     setImapPort(acc.imapPort);
@@ -161,6 +166,7 @@ function AccountWizardContent({
           username: username.trim() || email.trim(),
           ...(secret.trim() ? { secret: secret.trim() } : {}),
           badgeColor,
+          signatureText,
           syncWindowDays,
           imapHost: imapHost.trim(),
           imapPort: Number(imapPort),
@@ -186,6 +192,7 @@ function AccountWizardContent({
           username: username.trim() || undefined,
           secret: secret.trim(),
           badgeColor,
+          signatureText,
           syncWindowDays,
           imapHost: imapHost.trim(),
           imapPort: Number(imapPort),
@@ -478,6 +485,20 @@ function AccountWizardContent({
                   })}
                 </div>
               </div>
+
+              {/* Per-account email signature */}
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                  {tr("wizard.signatureLabel")}
+                </span>
+                <textarea
+                  value={signatureText}
+                  onChange={(e) => setSignatureText(e.target.value)}
+                  rows={3}
+                  placeholder={tr("wizard.signaturePlaceholder")}
+                  className="w-full resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                />
+              </label>
 
               {/* Initial Sync Window Days */}
               <label className="block space-y-1">

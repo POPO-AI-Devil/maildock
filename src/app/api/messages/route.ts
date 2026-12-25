@@ -100,21 +100,26 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const starredOnly = url.searchParams.get("starred") === "1";
   const hasAttachments = url.searchParams.get("attachments") === "1";
 
-  const data = listMessages({
-    query,
-    accountId,
-    folder,
-    unreadOnly,
-    starredOnly,
-    hasAttachments,
-    from,
-    dateFrom,
-    dateTo,
-    customFolder,
-    groupBy,
-    limit,
-    offset,
-  });
+  try {
+    const data = listMessages({
+      query,
+      accountId,
+      folder,
+      unreadOnly,
+      starredOnly,
+      hasAttachments,
+      from,
+      dateFrom,
+      dateTo,
+      customFolder,
+      groupBy,
+      limit,
+      offset,
+    });
 
-  return NextResponse.json(data);
+    return NextResponse.json(data);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "查询邮件失败";
+    return NextResponse.json({ error: msg }, { status: 400 });
+  }
 }

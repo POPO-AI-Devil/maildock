@@ -17,7 +17,14 @@ import {
   UserIcon,
 } from "./Icons";
 
-export type DrawerFolderId = "inbox" | "starred" | "sent" | "drafts" | "archive" | "trash";
+export type DrawerFolderId =
+  | "inbox"
+  | "starred"
+  | "snoozed"
+  | "sent"
+  | "drafts"
+  | "archive"
+  | "trash";
 
 export function MobileDrawer({
   open,
