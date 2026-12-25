@@ -1,0 +1,379 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="948" viewBox="0 0 1400 948" role="img" aria-labelledby="arch-title arch-desc">
+  <title id="arch-title">Maildock 系统架构示意图</title>
+  <desc id="arch-desc">Maildock 单用户多邮箱安全 Web 客户端四层系统架构：接入与边缘层、应用与安全门禁层、邮件核心引擎层、隔离持久化层。</desc>
+  <defs>
+    <style>
+      .font-sans { font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif; }
+      .font-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+      .layer-label { font-size: 13px; font-weight: 700; fill: #3F3F46; }
+      .card-title { font-size: 13.5px; font-weight: 700; fill: #18181B; }
+      .card-sub { font-size: 10.5px; font-weight: 600; fill: #2563EB; }
+      .body-text { font-size: 11px; fill: #3F3F46; }
+      .muted-text { font-size: 10.5px; fill: #71717A; }
+      .pill-text { font-size: 10.5px; font-weight: 600; }
+      .edge-label { font-size: 10px; font-weight: 600; fill: #52525B; }
+    </style>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#71717A"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#2563EB"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#059669"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 1 1.5 L 9 5 L 1 8.5 z" fill="#D97706"/>
+    </marker>
+    <filter id="card-shadow" x="-2%" y="-4%" width="104%" height="110%">
+      <feDropShadow dx="0" dy="1" stdDeviation="1.5" flood-color="#18181B" flood-opacity="0.04"/>
+    </filter>
+  </defs>
+
+  <!-- Explicit Paper-Light Canvas Background for GitHub Light & Dark Theme Readability -->
+  <rect x="0" y="0" width="1400" height="948" rx="16" fill="#FCFCFB" stroke="#E7E7E4" stroke-width="1"/>
+
+  <!-- ==================== HEADER ==================== -->
+  <g id="header">
+    <rect x="28" y="18" width="38" height="38" rx="10" fill="#18181B"/>
+    <path d="M 38 31 L 56 31 C 57.1 31 58 31.9 58 33 L 58 43 C 58 44.1 57.1 45 56 45 L 38 45 C 36.9 45 36 44.1 36 43 L 36 33 C 36 31.9 36.9 31 38 31 Z" fill="none" stroke="#FFFFFF" stroke-width="1.6"/>
+    <path d="M 36.5 32.5 L 47 39.5 L 57.5 32.5" fill="none" stroke="#FFFFFF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <text x="78" y="36" class="font-sans" font-size="20" font-weight="700" fill="#18181B">Maildock 系统架构示意图</text>
+    <text x="78" y="55" class="font-sans" font-size="11.5" fill="#71717A">单用户多邮箱安全 Web 客户端 · Next.js 16 App Router · SQLite FTS5 · IMAP/SMTP · 本地 / 在线双模式安全防线</text>
+
+    <!-- Legend Badges (163 Emerald, Gmail Coral Red, QQ Sky Blue, Security) -->
+    <g transform="translate(866, 23)">
+      <rect x="0" y="0" width="106" height="28" rx="14" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="1"/>
+      <circle cx="14" cy="14" r="4" fill="#059669"/>
+      <text x="24" y="18" class="font-sans pill-text" fill="#059669">163 / 126 绿</text>
+
+      <rect x="116" y="0" width="96" height="28" rx="14" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
+      <circle cx="130" cy="14" r="4" fill="#E11D48"/>
+      <text x="140" y="18" class="font-sans pill-text" fill="#E11D48">Gmail 红</text>
+
+      <rect x="222" y="0" width="96" height="28" rx="14" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1"/>
+      <circle cx="236" cy="14" r="4" fill="#2563EB"/>
+      <text x="246" y="18" class="font-sans pill-text" fill="#2563EB">QQ 邮箱蓝</text>
+
+      <rect x="328" y="0" width="178" height="28" rx="14" fill="#F4F4F1" stroke="#D4D4D8" stroke-width="1"/>
+      <circle cx="342" cy="14" r="4" fill="#18181B"/>
+      <text x="352" y="18" class="font-sans pill-text" fill="#18181B">Fail-Closed · 密钥数据隔离</text>
+    </g>
+  </g>
+
+  <!-- ==================== LAYER 1: ACCESS & EDGE ==================== -->
+  <g id="layer-1">
+    <rect x="28" y="74" width="1344" height="162" rx="12" fill="#F7F7F5" stroke="#E7E7E4" stroke-width="1"/>
+    <!-- Left Vertical Layer Rail -->
+    <rect x="28" y="74" width="40" height="162" rx="12" fill="#EFEFED"/>
+    <rect x="56" y="74" width="12" height="162" fill="#EFEFED"/>
+    <line x1="68" y1="74" x2="68" y2="236" stroke="#E7E7E4" stroke-width="1"/>
+    <text x="48" y="104" text-anchor="middle" class="font-sans layer-label">接</text>
+    <text x="48" y="124" text-anchor="middle" class="font-sans layer-label">入</text>
+    <text x="48" y="144" text-anchor="middle" class="font-sans layer-label">与</text>
+    <text x="48" y="164" text-anchor="middle" class="font-sans layer-label">边</text>
+    <text x="48" y="184" text-anchor="middle" class="font-sans layer-label">缘</text>
+    <text x="48" y="204" text-anchor="middle" class="font-sans layer-label">层</text>
+
+    <!-- Top Routing Line from Browser to Caddy -->
+    <path d="M 278 110 L 278 91 L 1142 91 L 1142 106" fill="none" stroke="#2563EB" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+    <rect x="650" y="81" width="224" height="18" rx="9" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1"/>
+    <text x="762" y="94" text-anchor="middle" class="font-sans edge-label" fill="#1D4ED8">公网 HTTPS 加密访问 (80 → 443 / HTTP3)</text>
+
+    <!-- Card 1A: Desktop Browser -->
+    <rect x="84" y="110" width="386" height="114" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="96" y="121" width="6" height="16" rx="3" fill="#18181B"/>
+    <text x="110" y="134" class="font-sans card-title">桌面浏览器工作台</text>
+    <text x="242" y="134" class="font-mono card-sub">MaildockWorkspace</text>
+    <text x="96" y="154" class="font-sans body-text">• 三栏极简工作台（导航边栏 / 邮件列表 / 安全阅读器）</text>
+    <text x="96" y="172" class="font-sans body-text">• 方案 A 双主题（极简纸感浅色 / 石墨深色）+ 效率键盘流</text>
+    <text x="96" y="190" class="font-sans body-text">• 无脚本沙箱 &lt;iframe&gt; 正文隔离 · 默认拦截远程追踪图片</text>
+    <text x="96" y="208" class="font-sans muted-text">快捷：j/k 切换 · / 跨账号检索 · c 写信 · r 回复 · e 归档 · ? 帮助</text>
+
+    <!-- Arrow Browser -> Local Direct -->
+    <line x1="470" y1="167" x2="510" y2="167" stroke="#059669" stroke-width="1.5" marker-end="url(#arrow-emerald)"/>
+    <rect x="475" y="146" width="34" height="16" rx="4" fill="#ECFDF5"/>
+    <text x="492" y="157" text-anchor="middle" class="font-sans" font-size="9.5" font-weight="600" fill="#059669">回环</text>
+
+    <!-- Card 1B: Local Mode -->
+    <rect x="516" y="110" width="358" height="114" rx="10" fill="#FFFFFF" stroke="#A7F3D0" stroke-width="1.2" filter="url(#card-shadow)"/>
+    <rect x="528" y="121" width="6" height="16" rx="3" fill="#059669"/>
+    <text x="542" y="134" class="font-sans card-title">本地直连模式</text>
+    <rect x="646" y="120" width="96" height="18" rx="9" fill="#ECFDF5"/>
+    <text x="694" y="133" text-anchor="middle" class="font-mono" font-size="10" font-weight="600" fill="#059669">MODE=local</text>
+    <text x="528" y="154" class="font-sans body-text">• 仅监听 / 映射宿主机 <tspan class="font-mono" font-weight="600">127.0.0.1:3000</tspan></text>
+    <text x="528" y="172" class="font-sans body-text">• 支持本机 Node 24 直启或单容器 Docker Compose</text>
+    <text x="528" y="190" class="font-sans body-text">• 免登录直达工作台，严禁局域网 / 公网暴露</text>
+    <text x="528" y="208" class="font-sans muted-text">拒收外部 Host、X-Forwarded-Host 及 Forwarded 代理头</text>
+
+    <!-- Card 1C: Online Edge Caddy -->
+    <rect x="894" y="110" width="462" height="114" rx="10" fill="#FFFFFF" stroke="#BFDBFE" stroke-width="1.2" filter="url(#card-shadow)"/>
+    <rect x="906" y="121" width="6" height="16" rx="3" fill="#2563EB"/>
+    <text x="920" y="134" class="font-sans card-title">在线公网反代 · Caddy 2</text>
+    <rect x="1096" y="120" width="102" height="18" rx="9" fill="#EFF6FF"/>
+    <text x="1147" y="133" text-anchor="middle" class="font-mono" font-size="10" font-weight="600" fill="#2563EB">MODE=online</text>
+    <text x="906" y="154" class="font-sans body-text">• 方案 A (<tspan class="font-mono">Caddyfile</tspan>)：域名自动申请 Let's Encrypt HTTPS</text>
+    <text x="906" y="172" class="font-sans body-text">• 方案 B (<tspan class="font-mono">Caddyfile.ip</tspan>)：裸 IP 启用 <tspan class="font-mono">tls internal</tspan> 自签 HTTPS</text>
+    <text x="906" y="190" class="font-sans body-text">• HSTS (1年) · 请求体限流 <tspan class="font-mono">35MB</tspan> · 内部网络转发 <tspan class="font-mono">maildock:3000</tspan></text>
+    <text x="906" y="208" class="font-sans muted-text">剥离 Forwarded 并注入 X-Real-IP / X-Forwarded-Proto: https</text>
+  </g>
+
+  <!-- Connectors Layer 1 -> Layer 2 -->
+  <line x1="695" y1="224" x2="695" y2="262" stroke="#059669" stroke-width="1.5" marker-end="url(#arrow-emerald)"/>
+  <line x1="1125" y1="224" x2="1125" y2="262" stroke="#2563EB" stroke-width="1.5" marker-end="url(#arrow-blue)"/>
+  <rect x="1048" y="242" width="154" height="16" rx="8" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="0.8"/>
+  <text x="1125" y="253" text-anchor="middle" class="font-sans" font-size="9.5" font-weight="600" fill="#1D4ED8">Docker 内网 maildock:3000</text>
+
+  <!-- ==================== LAYER 2: APP & SECURITY GATE ==================== -->
+  <g id="layer-2">
+    <rect x="28" y="266" width="1344" height="222" rx="12" fill="#F7F7F5" stroke="#E7E7E4" stroke-width="1"/>
+    <!-- Left Vertical Layer Rail -->
+    <rect x="28" y="266" width="40" height="222" rx="12" fill="#EFEFED"/>
+    <rect x="56" y="266" width="12" height="222" fill="#EFEFED"/>
+    <line x1="68" y1="266" x2="68" y2="488" stroke="#E7E7E4" stroke-width="1"/>
+    <text x="48" y="300" text-anchor="middle" class="font-sans layer-label">应</text>
+    <text x="48" y="320" text-anchor="middle" class="font-sans layer-label">用</text>
+    <text x="48" y="340" text-anchor="middle" class="font-sans layer-label">与</text>
+    <text x="48" y="360" text-anchor="middle" class="font-sans layer-label">安</text>
+    <text x="48" y="380" text-anchor="middle" class="font-sans layer-label">全</text>
+    <text x="48" y="400" text-anchor="middle" class="font-sans layer-label">门</text>
+    <text x="48" y="420" text-anchor="middle" class="font-sans layer-label">禁</text>
+    <text x="48" y="440" text-anchor="middle" class="font-sans layer-label">层</text>
+
+    <!-- Runtime Header Strip -->
+    <rect x="84" y="278" width="1272" height="26" rx="6" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1"/>
+    <text x="96" y="295" class="font-sans" font-size="11.5" fill="#52525B">
+      <tspan font-weight="700" fill="#18181B">Next.js 16 App Router (standalone)</tspan>
+      <tspan dx="10">·  Node 24 · 非 root 用户 (</tspan><tspan class="font-mono">node</tspan><tspan>) · 只读根文件系统 (</tspan><tspan class="font-mono">--read-only</tspan><tspan>) · </tspan><tspan class="font-mono">--cap-drop ALL</tspan><tspan> · 全局安全头 (</tspan><tspan class="font-mono">XFO: DENY / App CSP</tspan><tspan>)</tspan>
+    </text>
+
+    <!-- Card 2A: Proxy & Fail-Closed -->
+    <rect x="84" y="314" width="306" height="162" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="96" y="326" width="6" height="16" rx="3" fill="#18181B"/>
+    <text x="110" y="339" class="font-sans card-title">双模式路由防线 &amp; 启动校验</text>
+    <text x="96" y="357" class="font-mono card-sub">src/proxy.ts · instrumentation.ts</text>
+    <text x="96" y="379" class="font-sans body-text">• 启动与每请求 Fail-Closed 校验</text>
+    <text x="104" y="395" class="font-sans muted-text">缺失在线 HTTPS Origin / 密码即 exit 1</text>
+    <text x="96" y="414" class="font-sans body-text">• Local：Host 仅限本机 · 拒外部代理链</text>
+    <text x="96" y="432" class="font-sans body-text">• Online：严格比对 Host / X-Forwarded-Proto</text>
+    <text x="96" y="450" class="font-sans body-text">• 全站会话拦截（API 401 / 页面跳转 /login）</text>
+    <text x="96" y="466" class="font-sans muted-text">仅放行 /login · /api/health · csrf · auth/*</text>
+
+    <!-- Card 2B: Auth & Rate Limit -->
+    <rect x="406" y="314" width="306" height="162" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="418" y="326" width="6" height="16" rx="3" fill="#2563EB"/>
+    <text x="432" y="339" class="font-sans card-title">单用户认证与防爆破限流</text>
+    <text x="418" y="357" class="font-mono card-sub">auth.ts · password.ts · rate-limit.ts</text>
+    <text x="418" y="379" class="font-sans body-text">• scrypt 盐值密码哈希（N=16384, r=8, p=1）</text>
+    <text x="426" y="395" class="font-sans muted-text">无 $ 符号格式，兼容 Docker Compose .env</text>
+    <text x="418" y="414" class="font-sans body-text">• IP + 账号双独立滑动桶（15m / 5次 → 429）</text>
+    <text x="418" y="432" class="font-sans body-text">• 会话 Token HMAC-SHA256 哈希持久化</text>
+    <text x="418" y="450" class="font-sans body-text">• 7d 绝对 / 24h 空闲过期 · 登出即时吊销</text>
+    <text x="418" y="466" class="font-sans muted-text">Cookie: HttpOnly; SameSite=Lax; Secure</text>
+
+    <!-- Card 2C: CSRF & Guard -->
+    <rect x="728" y="314" width="306" height="162" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="740" y="326" width="6" height="16" rx="3" fill="#059669"/>
+    <text x="754" y="339" class="font-sans card-title">双提交 CSRF 与输入校验</text>
+    <text x="740" y="357" class="font-mono card-sub">http-guard.ts · zod · logger.ts</text>
+    <text x="740" y="379" class="font-sans body-text">• Sec-Fetch-Site + Origin / Referer 同源校验</text>
+    <text x="740" y="397" class="font-sans body-text">• 双重提交 HMAC CSRF 令牌验证</text>
+    <text x="748" y="413" class="font-sans muted-text">SameSite=Strict Cookie + X-Maildock-CSRF</text>
+    <text x="740" y="432" class="font-sans body-text">• 全业务 API 启用 Zod 参数长度与格式边界</text>
+    <text x="740" y="450" class="font-sans body-text">• 统一 JSON 日志脱敏（隐藏密文 / 授权码）</text>
+    <text x="740" y="466" class="font-sans muted-text">先鉴权（401）后校验 CSRF（403）</text>
+
+    <!-- Card 2D: SSRF & Sandbox Body -->
+    <rect x="1050" y="314" width="306" height="162" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="1062" y="326" width="6" height="16" rx="3" fill="#E11D48"/>
+    <text x="1076" y="339" class="font-sans card-title">SSRF DNS 固定 &amp; 沙箱正文</text>
+    <text x="1062" y="357" class="font-mono card-sub">ssrf.ts · /api/messages/[id]/body</text>
+    <text x="1062" y="379" class="font-sans body-text">• 拦截回环 / 私网 / 云元数据 / 混淆 IP / 敏感端口</text>
+    <text x="1062" y="397" class="font-sans body-text">• 连接前 dns.lookup 固定 IP 防 DNS 重绑定</text>
+    <text x="1062" y="415" class="font-sans body-text">• 独立沙箱正文路由（XFO: SAMEORIGIN）</text>
+    <text x="1062" y="433" class="font-sans body-text">• CSP: script-src 'none'; connect-src 'none'</text>
+    <text x="1062" y="451" class="font-sans body-text">• 默认拦截外部图片与 CSS url() 追踪像素</text>
+    <text x="1062" y="466" class="font-sans muted-text">仅单封点击「加载此封图片」后放行公网图</text>
+  </g>
+
+  <!-- Connectors Layer 2 -> Layer 3 -->
+  <line x1="237" y1="488" x2="237" y2="510" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <line x1="560" y1="488" x2="560" y2="510" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <line x1="881" y1="488" x2="881" y2="510" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <line x1="1203" y1="488" x2="1203" y2="510" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+
+  <!-- ==================== LAYER 3: MAIL CORE ENGINE ==================== -->
+  <g id="layer-3">
+    <rect x="28" y="514" width="1344" height="202" rx="12" fill="#F7F7F5" stroke="#E7E7E4" stroke-width="1"/>
+    <!-- Left Vertical Layer Rail -->
+    <rect x="28" y="514" width="40" height="202" rx="12" fill="#EFEFED"/>
+    <rect x="56" y="514" width="12" height="202" fill="#EFEFED"/>
+    <line x1="68" y1="514" x2="68" y2="716" stroke="#E7E7E4" stroke-width="1"/>
+    <text x="48" y="550" text-anchor="middle" class="font-sans layer-label">邮</text>
+    <text x="48" y="570" text-anchor="middle" class="font-sans layer-label">件</text>
+    <text x="48" y="590" text-anchor="middle" class="font-sans layer-label">核</text>
+    <text x="48" y="610" text-anchor="middle" class="font-sans layer-label">心</text>
+    <text x="48" y="630" text-anchor="middle" class="font-sans layer-label">引</text>
+    <text x="48" y="650" text-anchor="middle" class="font-sans layer-label">擎</text>
+    <text x="48" y="670" text-anchor="middle" class="font-sans layer-label">层</text>
+
+    <!-- TLS Outbound Bus above cards connecting imapflow & nodemailer to External Providers -->
+    <path d="M 272 548 L 272 530 L 1094 530" fill="none" stroke="#2563EB" stroke-width="1.4" marker-end="url(#arrow-blue)"/>
+    <path d="M 926 548 L 926 530" fill="none" stroke="#2563EB" stroke-width="1.4"/>
+    <rect x="498" y="520" width="330" height="18" rx="9" fill="#EEF4FF" stroke="#BFDBFE" stroke-width="1"/>
+    <text x="663" y="533" text-anchor="middle" class="font-sans edge-label" fill="#1D4ED8">TLS 1.2+ / STARTTLS · DNS 固定直连（防重绑定 &amp; 禁明文）</text>
+
+    <!-- Card 3A: imapflow Incremental Sync -->
+    <rect x="84" y="548" width="378" height="154" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="96" y="559" width="6" height="16" rx="3" fill="#059669"/>
+    <text x="110" y="572" class="font-sans card-title">imapflow 增量同步引擎</text>
+    <text x="280" y="572" class="font-mono card-sub">imap-sync.ts · providers.ts</text>
+    <text x="96" y="592" class="font-sans body-text">• UIDVALIDITY 变更自动重建 · 增量 UID 拉取 · 近50封旗标同步</text>
+    <text x="96" y="609" class="font-sans body-text">• 单账号防并发互斥锁 + 临时网络错误指数退避重试</text>
+    <!-- Provider Pills (sized with generous right breathing room) -->
+    <rect x="96" y="621" width="354" height="22" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8"/>
+    <circle cx="107" cy="632" r="3.5" fill="#059669"/>
+    <text x="116" y="636" class="font-sans" font-size="10" font-weight="600" fill="#047857">163 / 126：RFC 2971 IMAP ID 防 Unsafe Login · UTF-7 &amp; GB18030</text>
+
+    <rect x="96" y="647" width="354" height="22" rx="6" fill="#FFF1F2" stroke="#FECDD3" stroke-width="0.8"/>
+    <circle cx="107" cy="658" r="3.5" fill="#E11D48"/>
+    <text x="116" y="662" class="font-sans" font-size="10" font-weight="600" fill="#BE123C">Gmail：[Gmail] 标签映射 · 跳过 All Mail 重复索引 · 归档追踪</text>
+
+    <rect x="96" y="673" width="354" height="22" rx="6" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8"/>
+    <circle cx="107" cy="684" r="3.5" fill="#2563EB"/>
+    <text x="116" y="688" class="font-sans" font-size="10" font-weight="600" fill="#1D4ED8">QQ 邮箱：16 位授权码指引 · Sent/Deleted 中文目录映射</text>
+
+    <!-- Arrow 3A -> 3B -->
+    <line x1="462" y1="625" x2="478" y2="625" stroke="#71717A" stroke-width="1.4" marker-end="url(#arrow-slate)"/>
+
+    <!-- Card 3B: mailparser & Attachment Security -->
+    <rect x="484" y="548" width="284" height="154" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="496" y="559" width="6" height="16" rx="3" fill="#18181B"/>
+    <text x="510" y="572" class="font-sans card-title">mailparser 解析与附件防线</text>
+    <text x="496" y="590" class="font-mono card-sub">parser.ts · attachments.ts</text>
+    <text x="496" y="610" class="font-sans body-text">• MIME 解析 · GBK/GB18030 头正文修复</text>
+    <text x="496" y="628" class="font-sans body-text">• 抽取内联 <tspan class="font-mono">cid:</tspan> 安全光栅图片（≤2MB）</text>
+    <text x="496" y="646" class="font-sans body-text">• 附件魔数校验（PNG/JPG/GIF/WEBP/PDF）</text>
+    <text x="496" y="664" class="font-sans body-text">• 拦截双扩展名、可执行文件（MZ/ELF）及 SVG</text>
+    <text x="496" y="682" class="font-sans muted-text">单文件 ≤10MB · 总计 ≤25MB · 下载强制 nosniff</text>
+
+    <!-- Card 3C: nodemailer SMTP & Drafts -->
+    <rect x="784" y="548" width="290" height="154" rx="10" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <rect x="796" y="559" width="6" height="16" rx="3" fill="#E11D48"/>
+    <text x="810" y="572" class="font-sans card-title">nodemailer 发信与本地草稿</text>
+    <text x="796" y="590" class="font-mono card-sub">smtp-send.ts · message-service.ts</text>
+    <text x="796" y="610" class="font-sans body-text">• SMTP 授权码发信（TLS 465 / STARTTLS 587）</text>
+    <text x="796" y="628" class="font-sans body-text">• 自动携带 In-Reply-To / References 线程头</text>
+    <text x="796" y="646" class="font-sans body-text">• 回复锁定原收件账号（防发错邮箱标识）</text>
+    <text x="796" y="664" class="font-sans body-text">• 1.5s 防抖自动保存草稿 · 发信后清理草稿</text>
+    <text x="796" y="682" class="font-sans muted-text">发信入库 Sent · 同步校验附件魔数与扩展名</text>
+
+    <!-- Card 3D: External Mail Servers -->
+    <rect x="1100" y="524" width="256" height="178" rx="10" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.2" stroke-dasharray="5 3"/>
+    <text x="1114" y="544" class="font-sans card-title">外部公网邮件服务商</text>
+    <text x="1114" y="559" class="font-sans muted-text">IMAP (993) · SMTP (465 / 587)</text>
+
+    <rect x="1114" y="570" width="228" height="24" rx="6" fill="#ECFDF5" stroke="#A7F3D0" stroke-width="0.8"/>
+    <circle cx="1126" cy="582" r="4" fill="#059669"/>
+    <text x="1136" y="586" class="font-sans" font-size="11" font-weight="600" fill="#047857">网易 163 / 126</text>
+    <text x="1228" y="586" class="font-mono" font-size="9.5" fill="#059669">imap.163.com</text>
+
+    <rect x="1114" y="600" width="228" height="24" rx="6" fill="#FFF1F2" stroke="#FECDD3" stroke-width="0.8"/>
+    <circle cx="1126" cy="612" r="4" fill="#E11D48"/>
+    <text x="1136" y="616" class="font-sans" font-size="11" font-weight="600" fill="#BE123C">Gmail</text>
+    <text x="1228" y="616" class="font-mono" font-size="9.5" fill="#E11D48">imap.gmail.com</text>
+
+    <rect x="1114" y="630" width="228" height="24" rx="6" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="0.8"/>
+    <circle cx="1126" cy="642" r="4" fill="#2563EB"/>
+    <text x="1136" y="646" class="font-sans" font-size="11" font-weight="600" fill="#1D4ED8">QQ / Foxmail</text>
+    <text x="1228" y="646" class="font-mono" font-size="9.5" fill="#2563EB">imap.qq.com</text>
+
+    <rect x="1114" y="660" width="228" height="32" rx="6" fill="#F4F4F1" stroke="#E4E4E7" stroke-width="0.8"/>
+    <text x="1124" y="674" class="font-sans" font-size="10.5" font-weight="600" fill="#3F3F46">iCloud · Outlook · 腾讯/阿里企邮</text>
+    <text x="1124" y="687" class="font-sans" font-size="9.5" fill="#71717A">及自定义标准 IMAP/SMTP 服务器</text>
+  </g>
+
+  <!-- Connectors Layer 3 -> Layer 4 -->
+  <line x1="214" y1="702" x2="214" y2="736" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <line x1="464" y1="702" x2="464" y2="736" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <line x1="708" y1="702" x2="708" y2="736" stroke="#71717A" stroke-width="1.5" marker-end="url(#arrow-slate)"/>
+  <!-- Key decryption / session signing arrow into Keys zone -->
+  <line x1="1044" y1="702" x2="1044" y2="736" stroke="#D97706" stroke-width="1.5" marker-end="url(#arrow-amber)"/>
+
+  <!-- ==================== LAYER 4: ISOLATED PERSISTENCE ==================== -->
+  <g id="layer-4">
+    <rect x="28" y="742" width="1344" height="186" rx="12" fill="#F7F7F5" stroke="#E7E7E4" stroke-width="1"/>
+    <!-- Left Vertical Layer Rail -->
+    <rect x="28" y="742" width="40" height="186" rx="12" fill="#EFEFED"/>
+    <rect x="56" y="742" width="12" height="186" fill="#EFEFED"/>
+    <line x1="68" y1="742" x2="68" y2="928" stroke="#E7E7E4" stroke-width="1"/>
+    <text x="48" y="780" text-anchor="middle" class="font-sans layer-label">隔</text>
+    <text x="48" y="800" text-anchor="middle" class="font-sans layer-label">离</text>
+    <text x="48" y="820" text-anchor="middle" class="font-sans layer-label">持</text>
+    <text x="48" y="840" text-anchor="middle" class="font-sans layer-label">久</text>
+    <text x="48" y="860" text-anchor="middle" class="font-sans layer-label">化</text>
+    <text x="48" y="880" text-anchor="middle" class="font-sans layer-label">层</text>
+
+    <!-- Left Zone: Data Directory (0700) -->
+    <rect x="82" y="754" width="750" height="162" rx="10" fill="#FCFCFB" stroke="#D4D4D8" stroke-width="1"/>
+    <text x="96" y="774" class="font-sans" font-size="12" font-weight="700" fill="#18181B">数据目录（权限 0700 · 独立卷 maildock_data）</text>
+    <rect x="434" y="760" width="234" height="18" rx="4" fill="#F4F4F1"/>
+    <text x="551" y="773" text-anchor="middle" class="font-mono" font-size="10" fill="#52525B">MAILDOCK_DATA_DIR=/var/lib/maildock/data</text>
+
+    <!-- Card 4A: SQLite + Drizzle -->
+    <rect x="94" y="786" width="240" height="118" rx="8" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <text x="106" y="805" class="font-sans card-title">SQLite 数据库（0600 · WAL）</text>
+    <text x="106" y="821" class="font-mono card-sub">maildock.db · Drizzle ORM</text>
+    <text x="106" y="841" class="font-sans body-text">• <tspan class="font-mono">accounts</tspan>（含 AES-GCM 密文）</text>
+    <text x="106" y="858" class="font-sans body-text">• <tspan class="font-mono">folders</tspan>（UIDVALIDITY / last_uid）</text>
+    <text x="106" y="875" class="font-sans body-text">• <tspan class="font-mono">messages</tspan> · <tspan class="font-mono">attachments</tspan></text>
+    <text x="106" y="892" class="font-sans body-text">• <tspan class="font-mono">sessions</tspan>（仅存 Token HMAC 哈希）</text>
+
+    <!-- Card 4B: FTS5 Chinese Search -->
+    <rect x="344" y="786" width="242" height="118" rx="8" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <text x="356" y="805" class="font-sans card-title">FTS5 中文全文检索索引</text>
+    <text x="356" y="821" class="font-mono card-sub">messages_fts (unicode61)</text>
+    <text x="356" y="841" class="font-sans body-text">• CJK 二元组 + 单字混合分词策略</text>
+    <text x="356" y="858" class="font-sans body-text">• 英文 / 邮箱域名子词前缀检索</text>
+    <text x="356" y="875" class="font-sans body-text">• bm25 权重排序（主题/发件/附件）</text>
+    <text x="356" y="892" class="font-sans body-text">• 引号转义防御 FTS5 语法注入</text>
+
+    <!-- Card 4C: Attachments Cache -->
+    <rect x="596" y="786" width="224" height="118" rx="8" fill="#FFFFFF" stroke="#E7E7E4" stroke-width="1" filter="url(#card-shadow)"/>
+    <text x="608" y="805" class="font-sans card-title">按需附件缓存（0700）</text>
+    <text x="608" y="821" class="font-mono card-sub">attachments/&lt;uuid&gt;.bin</text>
+    <text x="608" y="841" class="font-sans body-text">• 文件权限 <tspan class="font-mono">0600</tspan> · UUID 匿名化</text>
+    <text x="608" y="858" class="font-sans body-text">• 仅缓存通过类型与魔数校验附件</text>
+    <text x="608" y="875" class="font-sans body-text">• 被拦截高危附件禁止下载</text>
+    <text x="608" y="892" class="font-sans body-text">• 删信 / 删号联动原子删除落盘文件</text>
+
+    <!-- Right Zone: Isolated Keys Directory (0700) -->
+    <rect x="932" y="754" width="424" height="162" rx="10" fill="#FFFDF7" stroke="#FDE68A" stroke-width="1.2"/>
+    <text x="946" y="774" class="font-sans" font-size="12" font-weight="700" fill="#92400E">独立密钥目录（权限 0700 · 独立卷 maildock_keys）</text>
+
+    <!-- Card 4D: master.key -->
+    <rect x="944" y="786" width="192" height="118" rx="8" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1" filter="url(#card-shadow)"/>
+    <text x="956" y="805" class="font-sans card-title">master.key（0600）</text>
+    <text x="956" y="821" class="font-mono card-sub" style="fill: #B45309">32 字节主加密密钥</text>
+    <text x="956" y="841" class="font-sans body-text">• <tspan class="font-mono">AES-256-GCM</tspan> 加密授权码</text>
+    <text x="956" y="858" class="font-sans body-text">• AAD 绑定账号上下文防移植</text>
+    <text x="956" y="875" class="font-sans body-text">• HKDF 派生 CSRF 子密钥</text>
+    <text x="956" y="892" class="font-sans muted-text" font-size="10">支持 MAILDOCK_MASTER_KEY</text>
+
+    <!-- Card 4E: session.key -->
+    <rect x="1144" y="786" width="202" height="118" rx="8" fill="#FFFFFF" stroke="#FDE68A" stroke-width="1" filter="url(#card-shadow)"/>
+    <text x="1156" y="805" class="font-sans card-title">session.key（0600）</text>
+    <text x="1156" y="821" class="font-mono card-sub" style="fill: #B45309">32 字节会话签名密钥</text>
+    <text x="1156" y="841" class="font-sans body-text">• 在线会话 HMAC-SHA256</text>
+    <text x="1156" y="858" class="font-sans body-text">• 落库仅存哈希不存明文</text>
+    <text x="1156" y="875" class="font-sans body-text">• 启动自动 0600 初始化</text>
+    <text x="1156" y="892" class="font-sans muted-text" font-size="10">支持 MAILDOCK_SESSION_SECRET</text>
+
+    <!-- Isolation Barrier Wall drawn LAST in dedicated 100px corridor (x=832..932) -->
+    <line x1="882" y1="752" x2="882" y2="918" stroke="#E11D48" stroke-width="1.6" stroke-dasharray="5 4"/>
+    <rect x="837" y="814" width="90" height="38" rx="8" fill="#FFF1F2" stroke="#FECDD3" stroke-width="1"/>
+    <text x="882" y="830" text-anchor="middle" class="font-sans" font-size="9.5" font-weight="700" fill="#BE123C">物理路径强隔离</text>
+    <text x="882" y="844" text-anchor="middle" class="font-sans" font-size="9" fill="#E11D48">严禁同目录/嵌套</text>
+  </g>
+</svg>
