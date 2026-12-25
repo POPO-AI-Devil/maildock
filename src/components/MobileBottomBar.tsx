@@ -34,7 +34,7 @@ export function MobileBottomBar({
 
   return (
     <nav
-      aria-label="Mobile Navigation"
+      aria-label={tr("mobile.bottomNavAria")}
       style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       className="md-glass-bar z-30 shrink-0 border-t border-[var(--md-border)] md:hidden"
     >

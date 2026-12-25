@@ -34,9 +34,9 @@ export function BillSyncBanner({
   const tr = getTranslator(locale);
 
   const [billData, setBillData] = useState<ClientBillResponse | null>(null);
-  const [pushing, setPushing] = useState(false);
-  const [pushedId, setPushedId] = useState<string | null>(null);
-  const [pushError, setPushError] = useState<string | null>(null);
+  const [pushingIds, setPushingIds] = useState<Set<string>>(() => new Set());
+  const [pushedIds, setPushedIds] = useState<Set<string>>(() => new Set());
+  const [pushErrors, setPushErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     let active = true;
@@ -44,7 +44,6 @@ export function BillSyncBanner({
       .then((res) => {
         if (!active) return;
         setBillData(res);
-        setPushError(null);
       })
       .catch(() => {
         if (!active) return;
@@ -60,7 +59,9 @@ export function BillSyncBanner({
   }
 
   const { bill, financeTrackerConfigured, exports } = billData;
-  const isPushed = pushedId === messageId;
+  const isPushing = pushingIds.has(messageId);
+  const isPushed = pushedIds.has(messageId);
+  const pushError = pushErrors[messageId] ?? null;
   const safeFileSuffix = messageId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24) || "bill";
 
   const categoryKey = `bill.category.${bill.category}` as I18nKey;
@@ -83,19 +84,38 @@ export function BillSyncBanner({
   };
 
   const handlePushToFinanceTracker = async () => {
-    if (pushing || isPushed) return;
-    setPushing(true);
-    setPushError(null);
+    const targetId = messageId;
+    if (pushingIds.has(targetId) || pushedIds.has(targetId)) return;
+    setPushingIds((prev) => {
+      const next = new Set(prev);
+      next.add(targetId);
+      return next;
+    });
+    setPushErrors((prev) => {
+      if (!(targetId in prev)) return prev;
+      const next = { ...prev };
+      delete next[targetId];
+      return next;
+    });
     try {
-      await pushBillToFinanceTrackerApi({ messageId, confirm: true });
-      setPushedId(messageId);
+      await pushBillToFinanceTrackerApi({ messageId: targetId, confirm: true });
+      setPushedIds((prev) => {
+        const next = new Set(prev);
+        next.add(targetId);
+        return next;
+      });
       onNotify?.(tr("bill.synced"), "ok");
     } catch (err) {
       const msg = err instanceof Error ? err.message : tr("bill.syncFail");
-      setPushError(msg);
+      setPushErrors((prev) => ({ ...prev, [targetId]: msg }));
       onNotify?.(msg, "err");
     } finally {
-      setPushing(false);
+      setPushingIds((prev) => {
+        if (!prev.has(targetId)) return prev;
+        const next = new Set(prev);
+        next.delete(targetId);
+        return next;
+      });
     }
   };
 
@@ -189,12 +209,12 @@ export function BillSyncBanner({
           ) : (
             <button
               type="button"
-              disabled={pushing}
+              disabled={isPushing}
               onClick={() => void handlePushToFinanceTracker()}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:min-h-0 md:py-1"
             >
               <UploadCloudIcon className="h-3.5 w-3.5" />
-              <span>{pushing ? tr("bill.syncing") : tr("bill.syncButton")}</span>
+              <span>{isPushing ? tr("bill.syncing") : tr("bill.syncButton")}</span>
             </button>
           )
         ) : (

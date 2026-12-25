@@ -1,9 +1,15 @@
+import { logger, redactString } from "@/lib/logger";
+import type { BillExportPayload } from "@/lib/mail/bill-parser";
 import { assertSafeHostLiteral, SsrfBlockedError } from "@/lib/security/ssrf";
 
 export type FinanceTrackerConfigResult =
   | { configured: false; reason: "unset" }
   | { configured: false; reason: "invalid"; error: string }
   | { configured: true; targetUrl: URL; normalizedUrl: string };
+
+export type FinanceTrackerPushResult =
+  | { ok: true; status: number }
+  | { ok: false; status: number; code?: string; error: string };
 
 /**
  * Validates host-configured MAILDOCK_FINANCE_TRACKER_URL strictly.
@@ -103,4 +109,90 @@ export function resolveFinanceTrackerUrl(
     reason: "invalid",
     error: "MAILDOCK_FINANCE_TRACKER_URL 仅支持 http://127.0.0.1:... 或 https://... 协议。",
   };
+}
+
+/**
+ * Safely pushes a single user-confirmed bill payload to the host-configured
+ * finance-tracker endpoint and always cancels/drains the upstream response body
+ * so HTTP keep-alive connections are never leaked.
+ */
+export async function pushBillToFinanceTracker(
+  payload: BillExportPayload,
+  options: { timeoutMs?: number } = {}
+): Promise<FinanceTrackerPushResult> {
+  const trackerCfg = resolveFinanceTrackerUrl();
+  if (!trackerCfg.configured) {
+    const message =
+      trackerCfg.reason === "unset"
+        ? "宿主机尚未配置 MAILDOCK_FINANCE_TRACKER_URL，无法直接推送；请使用「一键导出 JSON」或「导出 CSV」手动导入 finance-tracker。"
+        : trackerCfg.error;
+    return {
+      ok: false,
+      status: 503,
+      code:
+        trackerCfg.reason === "unset"
+          ? "FINANCE_TRACKER_NOT_CONFIGURED"
+          : "FINANCE_TRACKER_INVALID_CONFIG",
+      error: message,
+    };
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    "User-Agent": "Maildock-BillSync/2.0",
+  };
+  const apiToken = process.env.MAILDOCK_FINANCE_TRACKER_TOKEN?.trim();
+  if (apiToken) {
+    headers.Authorization = `Bearer ${apiToken}`;
+  }
+
+  let res: Response;
+  try {
+    res = await fetch(trackerCfg.normalizedUrl, {
+      method: "POST",
+      headers,
+      body: JSON.stringify(payload),
+      redirect: "manual",
+      signal: AbortSignal.timeout(options.timeoutMs ?? 8000),
+    });
+  } catch (err) {
+    const safeMsg = err instanceof Error ? redactString(err.message) : "连接失败";
+    logger.warn("finance-tracker push network error", {
+      messageId: payload.messageId,
+      reason: safeMsg,
+    });
+    return {
+      ok: false,
+      status: 502,
+      error: "无法连接到宿主机配置的 finance-tracker 服务，请稍后重试或改用 JSON/CSV 导出。",
+    };
+  }
+
+  try {
+    if (res.status >= 300 && res.status < 400) {
+      return {
+        ok: false,
+        status: 502,
+        error: "finance-tracker 响应了重定向请求，安全策略已拒绝自动跟随重定向。",
+      };
+    }
+
+    if (!res.ok) {
+      logger.warn("finance-tracker push returned non-OK status", {
+        messageId: payload.messageId,
+        status: res.status,
+      });
+      return {
+        ok: false,
+        status: 502,
+        error: `推送失败：finance-tracker 返回状态码 ${res.status}。`,
+      };
+    }
+
+    return { ok: true, status: res.status };
+  } finally {
+    if (res.body && !res.body.locked) {
+      await res.body.cancel().catch(() => undefined);
+    }
+  }
 }

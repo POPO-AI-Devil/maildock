@@ -3,8 +3,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { getDbContext } from "@/db";
 import { messages } from "@/db/schema";
-import { resolveFinanceTrackerUrl } from "@/lib/integrations/finance-tracker";
-import { logger, redactString } from "@/lib/logger";
+import {
+  pushBillToFinanceTracker,
+  resolveFinanceTrackerUrl,
+} from "@/lib/integrations/finance-tracker";
 import {
   buildBillExportPayload,
   formatBillAmount,
@@ -174,57 +176,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     mergedBill
   );
 
-  const headers: Record<string, string> = {
-    "Content-Type": "application/json",
-    "User-Agent": "Maildock-BillSync/2.0",
-  };
-  const apiToken = process.env.MAILDOCK_FINANCE_TRACKER_TOKEN?.trim();
-  if (apiToken) {
-    headers.Authorization = `Bearer ${apiToken}`;
-  }
-
-  try {
-    const upstreamRes = await fetch(trackerCfg.normalizedUrl, {
-      method: "POST",
-      headers,
-      body: JSON.stringify(payload),
-      redirect: "manual",
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (upstreamRes.status >= 300 && upstreamRes.status < 400) {
-      return NextResponse.json(
-        { error: "finance-tracker 响应了重定向请求，安全策略已拒绝自动跟随重定向。" },
-        { status: 502 }
-      );
-    }
-
-    if (!upstreamRes.ok) {
-      logger.warn("finance-tracker push returned non-OK status", {
-        messageId: row.id,
-        status: upstreamRes.status,
-      });
-      return NextResponse.json(
-        { error: `推送失败：finance-tracker 返回状态码 ${upstreamRes.status}。` },
-        { status: 502 }
-      );
-    }
-
-    return NextResponse.json({
-      ok: true,
-      pushed: true,
-      messageId: row.id,
-      bill: payload,
-    });
-  } catch (err) {
-    const safeMsg = err instanceof Error ? redactString(err.message) : "连接失败";
-    logger.warn("finance-tracker push network error", {
-      messageId: row.id,
-      reason: safeMsg,
-    });
+  const result = await pushBillToFinanceTracker(payload);
+  if (!result.ok) {
     return NextResponse.json(
-      { error: "无法连接到宿主机配置的 finance-tracker 服务，请稍后重试或改用 JSON/CSV 导出。" },
-      { status: 502 }
+      result.code ? { error: result.error, code: result.code, configured: false } : { error: result.error },
+      { status: result.status }
     );
   }
+
+  return NextResponse.json({
+    ok: true,
+    pushed: true,
+    messageId: row.id,
+    bill: payload,
+  });
 }

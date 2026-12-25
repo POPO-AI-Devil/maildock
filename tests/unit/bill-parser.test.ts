@@ -205,6 +205,21 @@ describe("Bill & Subscription Email Parser", () => {
     expect(csv).toContain("'=CMD");
     expect(csv).toContain("'+EvilVendor");
 
+    // Leading spaces, tabs, and newlines before formula characters must also be escaped
+    const sneakyCases = [
+      { subj: '  =CMD("calc")', merch: "  +1+1", expectedSubj: "'  =CMD", expectedMerch: "'  +1+1" },
+      { subj: "\n=HYPERLINK()", merch: "\t-SUM(A1)", expectedSubj: "'\n=HYPERLINK()", expectedMerch: "'\t-SUM(A1)" },
+      { subj: " \t@SUM(1,2)", merch: "\r\n=1+1", expectedSubj: "' \t@SUM(1,2)", expectedMerch: "'\r\n=1+1" },
+    ];
+    for (const c of sneakyCases) {
+      const sneakyCsv = buildBillExportCsv(
+        { id: "msg-sneaky", subject: c.subj, fromAddress: "a@b.com" },
+        { ...bill, merchant: c.merch, vendor: c.merch }
+      );
+      expect(sneakyCsv).toContain(c.expectedSubj);
+      expect(sneakyCsv).toContain(c.expectedMerch);
+    }
+
     const json = buildBillExportPayload(
       { id: "msg-1", subject: "Test", fromAddress: "billing@example.com" },
       bill
@@ -273,5 +288,63 @@ describe("Bill & Subscription Email Parser", () => {
       const res = resolveFinanceTrackerUrl(bad);
       expect(res.configured).toBe(false);
     }
+  });
+
+  it("handles 60KB alternating whitespace/newline ReDoS payloads in < 50ms", () => {
+    const alternatingWs = " \n".repeat(30_000); // 60KB alternating space + newline
+    const inputs = [
+      {
+        subject: "Invoice Statement",
+        fromAddress: "billing@example.com",
+        textBody: `Amount Due${alternatingWs}Total${alternatingWs}Date${alternatingWs}`,
+      },
+      {
+        subject: "Receipt",
+        fromAddress: "billing@example.com",
+        textBody: `${"Total \n \t Date \n \t ".repeat(3500)}Amount Paid: $19.99`,
+      },
+      {
+        subject: "HTML Statement",
+        fromAddress: "cc@cmbchina.com",
+        rawHtmlBody: `${"<style>body{color:red}".repeat(2000)}<div>本期应还金额：RMB 120.00</div>`,
+      },
+    ];
+
+    for (const payload of inputs) {
+      const start = performance.now();
+      parseBillEmail(payload);
+      const elapsedMs = performance.now() - start;
+      expect(elapsedMs).toBeLessThan(50);
+    }
+  });
+
+  it("handles unclosed <style> and <script> tags cleanly without losing body or bypassing strip", () => {
+    // Unclosed <style> before real bill table must preserve the rest of the body
+    const unclosedStyleBill = parseBillEmail({
+      subject: "招商银行信用卡电子账单",
+      fromAddress: "cc@cmbchina.com",
+      rawHtmlBody: `<style>body{font-size:12px} <div>本期应还金额：RMB 1,280.00</div><div>账单日：2026-12-25</div>`,
+    });
+    expect(unclosedStyleBill.isBill).toBe(true);
+    expect(unclosedStyleBill.amount).toBe(1280);
+    expect(unclosedStyleBill.currency).toBe("CNY");
+
+    // Unclosed <script> with fake bill payload and no trailing HTML must not bypass stripping
+    const unclosedScriptBypass = parseBillEmail({
+      subject: "Payment notification",
+      fromAddress: "billing@example.com",
+      rawHtmlBody: `<script>const msg = "Invoice #999 Amount paid: $999.00";`,
+    });
+    expect(unclosedScriptBypass.isBill).toBe(false);
+    expect(unclosedScriptBypass.amount).toBeNull();
+
+    // Unclosed <script> containing `<` comparison before real HTML tag recovers cleanly
+    const unclosedScriptRecover = parseBillEmail({
+      subject: "Invoice from Vercel",
+      fromAddress: "billing@vercel.com",
+      rawHtmlBody: `<script>if (1 < 2) { fake(); } <p>Invoice #V-2026</p><p>Amount paid: $20.00</p>`,
+    });
+    expect(unclosedScriptRecover.isBill).toBe(true);
+    expect(unclosedScriptRecover.amount).toBe(20);
   });
 });

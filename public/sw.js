@@ -7,13 +7,33 @@
 
 const CACHE_NAME = "maildock-shell-v1";
 const ALLOWED_SHELL_ASSETS = new Set(["/icon.svg", "/manifest.webmanifest"]);
+const ALLOWED_SHELL_CONTENT_TYPES = {
+  "/icon.svg": ["image/svg+xml"],
+  "/manifest.webmanifest": ["application/manifest+json", "application/json"],
+};
+
+function isValidStaticShellResponse(assetPath, res) {
+  if (!res || !res.ok || res.redirected || res.type !== "basic") {
+    return false;
+  }
+  if (res.headers && res.headers.has("set-cookie")) {
+    return false;
+  }
+  const allowedMimes = ALLOWED_SHELL_CONTENT_TYPES[assetPath];
+  if (!allowedMimes) {
+    return false;
+  }
+  const rawContentType = res.headers ? res.headers.get("content-type") || "" : "";
+  const mime = rawContentType.split(";")[0].trim().toLowerCase();
+  return allowedMimes.includes(mime);
+}
 
 async function cacheStaticShellAsset(cache, assetPath) {
   if (!ALLOWED_SHELL_ASSETS.has(assetPath)) return;
   try {
     const req = new Request(assetPath, { credentials: "omit" });
     const res = await fetch(req);
-    if (res && res.ok && res.type === "basic" && !res.headers.has("set-cookie")) {
+    if (isValidStaticShellResponse(assetPath, res)) {
       await cache.put(assetPath, res.clone());
     }
   } catch {
@@ -77,12 +97,7 @@ self.addEventListener("fetch", (event) => {
         return cached;
       }
       const networkRes = await fetch(new Request(pathname, { credentials: "omit" }));
-      if (
-        networkRes &&
-        networkRes.ok &&
-        networkRes.type === "basic" &&
-        !networkRes.headers.has("set-cookie")
-      ) {
+      if (isValidStaticShellResponse(pathname, networkRes)) {
         await cache.put(pathname, networkRes.clone());
       }
       return networkRes;

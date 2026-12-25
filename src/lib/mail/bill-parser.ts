@@ -210,8 +210,11 @@ const NEGATIVE_WORK_OR_DEV_RE =
 const NEGATIVE_PROMO_RE =
   /限时优惠|限时折扣|立即抢购|优惠券|满减|免费试用|预算讨论|报价单|quotation|promo\s+code|flash\s+sale/i;
 
+const MAX_RAW_HTML_CHARS = 128 * 1024;
+const MAX_PARSE_TEXT_CHARS = 32 * 1024;
+
 const SKIP_AMOUNT_LABEL_RE =
-  /(?:信用额度|可用额度|预借现金额度|取现额度|最低还款(?:额|金额)?|上期账单(?:金额)?|上期余额|积分余额|credit\s+limit|available\s+credit|cash\s+advance\s+limit|minimum\s+payment|previous\s+balance)\s*[:：]?\s*$/i;
+  /(?:信用额度|可用额度|预借现金额度|取现额度|最低还款(?:额|金额)?|上期账单(?:金额)?|上期余额|积分余额|credit\s+limit|available\s+credit|cash\s+advance\s+limit|minimum\s+payment|previous\s+balance)[:：\s]{0,6}$/i;
 
 const TIER1_AMOUNT_LABELS =
   "(?:本期应还(?:金额|款额)|应还(?:金额|款额)|账单(?:总)?金额|实付(?:金额)?|实收(?:金额)?|应付(?:金额)?|扣款(?:金额)?|续费(?:金额)?|消费(?:总)?金额|合计(?:金额)?|价税合计|总(?:金额|计)|Amount\\s+Due|Total\\s+Due|Amount\\s+Paid|Total\\s+Paid|Total\\s+Charged|Grand\\s+Total|Total\\s+Amount|New\\s+Balance|Statement\\s+Balance|Current\\s+Balance|Balance\\s+Due|Total)";
@@ -219,29 +222,95 @@ const TIER1_AMOUNT_LABELS =
 const CURRENCY_PREFIX_PATTERN =
   "(?<prefix>RMB|CNY|USD|EUR|GBP|HKD|JPY|CAD|AUD|SGD|TWD|US\\$|HK\\$|CA\\$|A\\$|S\\$|NT\\$|¥|￥|\\$|€|£)";
 
-const NUMBER_PATTERN = "(?<num>\\d{1,3}(?:,\\d{3})*(?:\\.\\d{1,2})?|\\d+(?:\\.\\d{1,2})?)";
+const NUMBER_PATTERN = "(?<num>(?:\\d{1,3}(?:,\\d{3})+|\\d{1,12})(?:\\.\\d{1,2})?)";
 
 const CURRENCY_SUFFIX_PATTERN = "(?<suffix>元|RMB|CNY|USD|EUR|GBP|HKD|JPY)";
 
 const TIER1_PREFIXED_RE = new RegExp(
-  `${TIER1_AMOUNT_LABELS}\\s*[:：]?\\s*(?:${CURRENCY_PREFIX_PATTERN}\\s*)?${NUMBER_PATTERN}\\s*(?:${CURRENCY_SUFFIX_PATTERN})?`,
+  `${TIER1_AMOUNT_LABELS}[:：\\s]{0,6}(?:${CURRENCY_PREFIX_PATTERN}[ \\t\\n]{0,3})?${NUMBER_PATTERN}(?:[ \\t\\n]{0,3}${CURRENCY_SUFFIX_PATTERN})?`,
   "gi"
 );
 
 const TIER2_CURRENCY_PREFIXED_RE = new RegExp(
-  `${CURRENCY_PREFIX_PATTERN}\\s*${NUMBER_PATTERN}(?:\\s*${CURRENCY_SUFFIX_PATTERN})?`,
+  `${CURRENCY_PREFIX_PATTERN}[ \\t\\n]{0,3}${NUMBER_PATTERN}(?:[ \\t\\n]{0,3}${CURRENCY_SUFFIX_PATTERN})?`,
   "gi"
 );
 
-const TIER2_YUAN_SUFFIXED_RE = /(?<num>\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d+(?:\.\d{1,2})?)\s*(?<suffix>元|RMB|CNY|USD|EUR|GBP)\b/gi;
+const TIER2_YUAN_SUFFIXED_RE = new RegExp(
+  `(?<num>(?:\\d{1,3}(?:,\\d{3})+|\\d{1,12})(?:\\.\\d{1,2})?)[ \\t]{0,3}(?<suffix>元|RMB|CNY|USD|EUR|GBP)\\b`,
+  "gi"
+);
+
+function stripTagBlock(html: string, tagName: "style" | "script"): string {
+  const lower = html.toLowerCase();
+  const openNeedle = `<${tagName}`;
+  const closeNeedle = `</${tagName}`;
+  let out = "";
+  let cursor = 0;
+
+  while (cursor < html.length) {
+    const start = lower.indexOf(openNeedle, cursor);
+    if (start === -1) {
+      out += html.slice(cursor);
+      break;
+    }
+
+    const charAfterName = lower[start + openNeedle.length];
+    if (
+      charAfterName !== undefined &&
+      charAfterName !== ">" &&
+      charAfterName !== " " &&
+      charAfterName !== "\t" &&
+      charAfterName !== "\n" &&
+      charAfterName !== "\r" &&
+      charAfterName !== "/"
+    ) {
+      out += html.slice(cursor, start + openNeedle.length);
+      cursor = start + openNeedle.length;
+      continue;
+    }
+
+    out += html.slice(cursor, start);
+    const openEnd = html.indexOf(">", start + openNeedle.length);
+    if (openEnd === -1) {
+      break;
+    }
+
+    const closeStart = lower.indexOf(closeNeedle, openEnd + 1);
+    if (closeStart !== -1) {
+      const closeEnd = html.indexOf(">", closeStart + closeNeedle.length);
+      if (closeEnd !== -1) {
+        out += " ";
+        cursor = closeEnd + 1;
+        continue;
+      }
+      break;
+    }
+
+    // Unclosed <style> / <script>: strip CSS/JS up to the next HTML tag start (or EOF)
+    // so malformed emails neither lose the remaining body nor leak raw script/style content.
+    const rest = html.slice(openEnd + 1);
+    const nextTagMatch = /<\/?[a-zA-Z][a-zA-Z0-9:-]*[\s>/]/.exec(rest);
+    if (nextTagMatch) {
+      out += " ";
+      cursor = openEnd + 1 + nextTagMatch.index;
+    } else {
+      break;
+    }
+  }
+
+  return out;
+}
 
 function htmlToPlainText(rawHtml: string): string {
-  return rawHtml
-    .replace(/<style[\s\S]*?<\/style>/gi, " ")
-    .replace(/<script[\s\S]*?<\/script>/gi, " ")
+  const bounded = rawHtml.slice(0, MAX_RAW_HTML_CHARS);
+  const withoutStyle = stripTagBlock(bounded, "style");
+  const withoutScript = stripTagBlock(withoutStyle, "script");
+  return withoutScript
     .replace(/<\/(?:td|th|tr|div|p|li|h[1-6]|blockquote|section|article)>/gi, "\n")
     .replace(/<br\s*\/?>/gi, "\n")
     .replace(/<[^>]+>/g, " ")
+    .replace(/<[^>]*$/g, "")
     .replace(/&nbsp;/gi, " ")
     .replace(/&amp;/gi, "&")
     .replace(/&lt;/gi, "<")
@@ -256,14 +325,17 @@ function htmlToPlainText(rawHtml: string): string {
 
 function normalizeText(text: string): string {
   return text
+    .slice(0, MAX_PARSE_TEXT_CHARS)
     .replace(/\u3000/g, " ")
     .replace(/[￥]/g, "¥")
     .replace(/[：]/g, ":")
     .replace(/[，]/g, ",")
-    .replace(/\r\n/g, "\n")
-    .replace(/[ \t]+/g, " ")
-    .replace(/\n{3,}/g, "\n\n")
-    .trim();
+    .replace(/\r\n?/g, "\n")
+    .replace(/[ \t\f\v]+/g, " ")
+    .replace(/ ?\n ?/g, "\n")
+    .replace(/\n{2,}/g, "\n")
+    .trim()
+    .slice(0, MAX_PARSE_TEXT_CHARS);
 }
 
 function normalizeCurrencyCode(rawToken?: string | null, fallback?: string): string | null {
@@ -461,7 +533,7 @@ function formatUtcDateIso(ms: number | null): string | null {
 
 function extractLabeledDateMs(text: string, labelPattern: string): number | null {
   const re = new RegExp(
-    `(?:${labelPattern})\\s*[:：]?\\s*([^\\n]{3,36})`,
+    `(?:${labelPattern})[:：\\s]{0,6}([^\\n]{3,36})`,
     "i"
   );
   const match = re.exec(text);
@@ -586,14 +658,14 @@ export function parseBillEmail(input: BillParseInput): ParsedBillMetadata {
   const invoiceNumber =
     extractIdentifier(
       combined,
-      /(?:发票号码|(?:Invoice|Receipt)\s*(?:#|No\.?|Number|ID)|(?:Invoice|Receipt)\s*[:：#])\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{2,40})/i
+      /(?:发票号码|(?:Invoice|Receipt)\s*(?:#|No\.?|Number|ID)|(?:Invoice|Receipt)[:：#])[:：\s#]{0,6}([A-Za-z0-9][A-Za-z0-9_-]{2,40})/i
     ) ??
     (hasAnyBillProof
       ? extractIdentifier(subjectNorm, /\(\s*#([A-Za-z0-9][A-Za-z0-9_-]{3,32})\s*\)/i)
       : null);
   const orderId = extractIdentifier(
     combined,
-    /(?:订单号|订单编号|Order\s*(?:#|ID|No\.?|Number))\s*[:：#]?\s*([A-Za-z0-9][A-Za-z0-9_-]{3,40})/i
+    /(?:订单号|订单编号|Order\s*(?:#|ID|No\.?|Number))[:：\s#]{0,6}([A-Za-z0-9][A-Za-z0-9_-]{3,40})/i
   );
 
   if (hasAnyBillProof && (invoiceNumber || orderId)) {
@@ -785,8 +857,8 @@ export function buildBillExportPayload(
 function escapeCsvCell(value: string | number | boolean | null | undefined): string {
   if (value === null || value === undefined) return "";
   let str = String(value);
-  // Prevent CSV formula injection in spreadsheet apps
-  if (/^[=+\-@\t\r]/.test(str)) {
+  // Prevent CSV formula injection even when preceded by spaces, tabs, or newlines
+  if (/^\s*[=+\-@]|^[\t\r\n]/.test(str)) {
     str = `'${str}`;
   }
   if (/[",\r\n]/.test(str)) {

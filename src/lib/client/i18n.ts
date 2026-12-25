@@ -136,6 +136,7 @@ export const I18N_DICTIONARY = {
     // Mobile & Tablet navigation
     "mobile.openMenu": "打开导航抽屉",
     "mobile.closeMenu": "关闭导航抽屉",
+    "mobile.bottomNavAria": "移动端底部导航",
     "mobile.allAccounts": "全部账号",
     "mobile.navInbox": "收件箱",
     "mobile.navStarred": "星标",
@@ -498,6 +499,7 @@ export const I18N_DICTIONARY = {
     // Mobile & Tablet navigation
     "mobile.openMenu": "Open navigation menu",
     "mobile.closeMenu": "Close navigation menu",
+    "mobile.bottomNavAria": "Mobile navigation",
     "mobile.allAccounts": "All accounts",
     "mobile.navInbox": "Inbox",
     "mobile.navStarred": "Starred",

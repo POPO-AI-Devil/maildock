@@ -55,7 +55,7 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
       if (u.pathname === "/icon.svg") {
         const res = new Response("<svg/>", {
           status: 200,
-          headers: { "content-type": "image/svg+xml" },
+          headers: { "content-type": "image/svg+xml; charset=utf-8" },
         });
         Object.defineProperty(res, "type", { value: "basic" });
         return res;
@@ -185,6 +185,105 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     expect(await manifestRes.text()).toBe('{"name":"Maildock"}');
   });
 
+  it("refuses to cache redirected or wrong-Content-Type responses for static shell paths in public/sw.js", async () => {
+    const swCode = fs.readFileSync(path.resolve(process.cwd(), "public/sw.js"), "utf8");
+    const listeners = new Map<string, (event: unknown) => void>();
+    const cachePutCalls: string[] = [];
+
+    const cachesMock = {
+      async open() {
+        return {
+          async match() {
+            return undefined;
+          },
+          async put(key: string) {
+            cachePutCalls.push(key);
+          },
+        };
+      },
+      async keys() {
+        return [];
+      },
+      async delete() {
+        return true;
+      },
+    };
+
+    let mode: "redirected" | "wrong-mime" = "redirected";
+    const fetchMock = async (req: Request) => {
+      const u = new URL(req.url);
+      if (mode === "redirected") {
+        const res = new Response("<svg/>", {
+          status: 200,
+          headers: {
+            "content-type":
+              u.pathname === "/icon.svg" ? "image/svg+xml" : "application/manifest+json",
+          },
+        });
+        Object.defineProperty(res, "type", { value: "basic" });
+        Object.defineProperty(res, "redirected", { value: true });
+        return res;
+      }
+      const res = new Response("<html>login</html>", {
+        status: 200,
+        headers: { "content-type": "text/html; charset=utf-8" },
+      });
+      Object.defineProperty(res, "type", { value: "basic" });
+      return res;
+    };
+
+    class MockRequest extends Request {
+      constructor(input: RequestInfo | URL, init?: RequestInit) {
+        const resolved =
+          typeof input === "string" && input.startsWith("/")
+            ? `https://mail.example.com${input}`
+            : input;
+        super(resolved, init);
+      }
+    }
+
+    vm.runInNewContext(swCode, {
+      self: {
+        location: { origin: "https://mail.example.com" },
+        addEventListener(type: string, cb: (event: unknown) => void) {
+          listeners.set(type, cb);
+        },
+        skipWaiting: async () => undefined,
+        clients: { claim: async () => undefined },
+      },
+      caches: cachesMock,
+      fetch: fetchMock,
+      Request: MockRequest,
+      URL,
+      Set,
+      Promise,
+    });
+
+    const installHandler = listeners.get("install")!;
+    let p: Promise<unknown> = Promise.resolve();
+    installHandler({
+      waitUntil(prom: Promise<unknown>) {
+        p = prom;
+      },
+    });
+    await p;
+    expect(cachePutCalls).toEqual([]);
+
+    mode = "wrong-mime";
+    const fetchHandler = listeners.get("fetch")!;
+    for (const pth of ["/icon.svg", "/manifest.webmanifest"]) {
+      let respProm: Promise<Response> | null = null;
+      fetchHandler({
+        request: new MockRequest(`https://mail.example.com${pth}`),
+        respondWith(rp: Promise<Response>) {
+          respProm = rp;
+        },
+      });
+      await respProm!;
+    }
+    expect(cachePutCalls).toEqual([]);
+  });
+
   it("includes responsive mobile components, iOS safe-area support, and safe BillSyncBanner UX", () => {
     const bottomBarSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/MobileBottomBar.tsx"),
@@ -193,6 +292,8 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     expect(bottomBarSrc).toContain("env(safe-area-inset-bottom)");
     expect(bottomBarSrc).toContain("md:hidden");
     expect(bottomBarSrc).toContain("min-h-[44px]");
+    expect(bottomBarSrc).toContain('tr("mobile.bottomNavAria")');
+    expect(bottomBarSrc).not.toContain('"Mobile Navigation"');
 
     const drawerSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/MobileDrawer.tsx"),
@@ -220,6 +321,9 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     expect(billBannerSrc).toContain("bill.exportCsv");
     expect(billBannerSrc).toContain("bill.syncButton");
     expect(billBannerSrc).toContain("confirm: true");
+    expect(billBannerSrc).toContain("pushingIds");
+    expect(billBannerSrc).toContain("pushedIds");
+    expect(billBannerSrc).toContain("pushErrors");
 
     const layoutSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/app/layout.tsx"),

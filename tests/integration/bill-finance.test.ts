@@ -270,14 +270,14 @@ describe("Bill API Caching, Online Auth/CSRF Gate & finance-tracker Anti-SSRF In
     expect(blockedEnvRes.status).toBe(503);
     expect(fetchSpy).not.toHaveBeenCalled();
 
-    // 7. Valid host-configured loopback target succeeds with redirect: "manual"
+    // 7. Valid host-configured loopback target succeeds with redirect: "manual" and releases response body
     process.env.MAILDOCK_FINANCE_TRACKER_URL = "http://127.0.0.1:4199/api/bills/import";
-    fetchSpy.mockResolvedValueOnce(
-      new Response(JSON.stringify({ ok: true }), {
-        status: 200,
-        headers: { "content-type": "application/json" },
-      })
-    );
+    const okRes = new Response(JSON.stringify({ ok: true }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+    const okCancelSpy = vi.spyOn(okRes.body!, "cancel");
+    fetchSpy.mockResolvedValueOnce(okRes);
 
     const pushOkRes = await pushFinanceTrackerRoute(
       new NextRequest("http://127.0.0.1:3000/api/integrations/finance-tracker/push", {
@@ -293,6 +293,7 @@ describe("Bill API Caching, Online Auth/CSRF Gate & finance-tracker Anti-SSRF In
       })
     );
     expect(pushOkRes.status).toBe(200);
+    expect(okCancelSpy).toHaveBeenCalledTimes(1);
     expect(fetchSpy).toHaveBeenCalledTimes(1);
     const [calledUrl, calledInit] = fetchSpy.mock.calls[0] as [string, RequestInit];
     expect(calledUrl).toBe("http://127.0.0.1:4199/api/bills/import");
@@ -304,13 +305,13 @@ describe("Bill API Caching, Online Auth/CSRF Gate & finance-tracker Anti-SSRF In
     expect(sentPayload.isSubscription).toBe(true);
     expect(sentPayload.billingCycle).toBe("monthly");
 
-    // 8. Upstream redirect (302) is blocked and never followed
-    fetchSpy.mockResolvedValueOnce(
-      new Response(null, {
-        status: 302,
-        headers: { location: "http://169.254.169.254/steal" },
-      })
-    );
+    // 8. Upstream redirect (302) is blocked, never followed, and cancels body if present
+    const redirRes = new Response("redirecting", {
+      status: 302,
+      headers: { location: "http://169.254.169.254/steal" },
+    });
+    const redirCancelSpy = vi.spyOn(redirRes.body!, "cancel");
+    fetchSpy.mockResolvedValueOnce(redirRes);
     const redirectRes = await pushFinanceTrackerRoute(
       new NextRequest("http://127.0.0.1:3000/api/integrations/finance-tracker/push", {
         method: "POST",
@@ -325,6 +326,27 @@ describe("Bill API Caching, Online Auth/CSRF Gate & finance-tracker Anti-SSRF In
       })
     );
     expect(redirectRes.status).toBe(502);
+    expect(redirCancelSpy).toHaveBeenCalledTimes(1);
+
+    // 9. Upstream non-OK (500) cancels response body cleanly
+    const errRes = new Response("upstream error", { status: 500 });
+    const errCancelSpy = vi.spyOn(errRes.body!, "cancel");
+    fetchSpy.mockResolvedValueOnce(errRes);
+    const errPushRes = await pushFinanceTrackerRoute(
+      new NextRequest("http://127.0.0.1:3000/api/integrations/finance-tracker/push", {
+        method: "POST",
+        headers: {
+          host: "127.0.0.1:3000",
+          origin: "http://127.0.0.1:3000",
+          "content-type": "application/json",
+          cookie: `${CSRF_COOKIE_NAME}=${csrfNonce}`,
+          [CSRF_HEADER_NAME]: csrfToken,
+        },
+        body: JSON.stringify({ messageId: openaiMsgId, confirm: true }),
+      })
+    );
+    expect(errPushRes.status).toBe(502);
+    expect(errCancelSpy).toHaveBeenCalledTimes(1);
   });
 
   it("enforces online-mode authentication and CSRF on bill and finance-tracker routes", async () => {
