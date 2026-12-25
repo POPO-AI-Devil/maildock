@@ -49,7 +49,6 @@ import { MessageListPane, type ListQuickFilter } from "./MessageListPane";
 import { MessageReaderPane } from "./MessageReaderPane";
 import { SettingsModal } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
-import { ThemePicker } from "./ThemePicker";
 
 type ViewFolder = "inbox" | "starred" | "sent" | "drafts" | "archive" | "trash";
 
@@ -691,8 +690,6 @@ export function MaildockWorkspace({
             />
             <span className="tabular-nums">{syncSummaryLabel}</span>
           </button>
-
-          <ThemePicker />
 
           <button
             type="button"
