@@ -1,0 +1,29 @@
+services:
+  maildock:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: maildock
+    restart: unless-stopped
+    # 仅绑定宿主机回环地址，防止局域网或公网未授权访问
+    ports:
+      - "127.0.0.1:${MAILDOCK_PORT:-3000}:3000"
+    environment:
+      NODE_ENV: production
+      HOSTNAME: "0.0.0.0"
+      PORT: "3000"
+      # 强制密钥与数据路径隔离，严禁合用同一卷或目录
+      MAILDOCK_DATA_DIR: /var/lib/maildock/data
+      MAILDOCK_KEY_FILE: /var/lib/maildock/keys/master.key
+      MAILDOCK_ALLOW_LOCAL_MOCK_MAIL: "0"
+    volumes:
+      - maildock_data:/var/lib/maildock/data
+      - maildock_keys:/var/lib/maildock/keys
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+volumes:
+  maildock_data:
+  maildock_keys:

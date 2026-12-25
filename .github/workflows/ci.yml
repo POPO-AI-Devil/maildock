@@ -1,0 +1,82 @@
+name: Maildock CI
+
+on:
+  push:
+    branches: [main, "POPO-AI-Devil/**"]
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify:
+    name: Typecheck, Lint, Vitest & Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci --no-audit --no-fund
+
+      - name: Check repository hygiene (no secrets or runtime DB files)
+        run: |
+          if git ls-files | grep -E '^(secrets/|data/|\.env(\..*)?$)' | grep -v '^\.env\.example$'; then
+            echo "Sensitive files or runtime data committed to git!"
+            exit 1
+          fi
+          if git ls-files | grep -E '\.(key|pem|db|sqlite)$'; then
+            echo "Key or database files committed to git!"
+            exit 1
+          fi
+
+      - name: TypeScript typecheck
+        run: npm run typecheck
+
+      - name: ESLint check
+        run: npm run lint
+
+      - name: Run Vitest unit & mock mail server integration tests
+        run: npm test
+
+      - name: Build production Next.js bundle
+        run: npm run build
+
+  docker:
+    name: Docker Compose & Container Smoke Check
+    runs-on: ubuntu-latest
+    needs: verify
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate docker-compose.yml
+        run: docker compose config --quiet
+
+      - name: Build single-container image
+        run: docker build -t maildock:ci .
+
+      - name: Smoke test container loopback health & host-header guard
+        run: |
+          docker run -d --name maildock-smoke \
+            -p 127.0.0.1:3000:3000 \
+            -e MAILDOCK_DATA_DIR=/var/lib/maildock/data \
+            -e MAILDOCK_KEY_FILE=/var/lib/maildock/keys/master.key \
+            maildock:ci
+          trap 'docker rm -f maildock-smoke' EXIT
+
+          for i in $(seq 1 30); do
+            if curl -fsS http://127.0.0.1:3000/api/health; then
+              echo ""
+              break
+            fi
+            sleep 1
+          done
+
+          curl -fsS http://127.0.0.1:3000/api/health | grep -q '"status":"ok"'
+          status_code=$(curl -s -o /dev/null -w "%{http_code}" -H "Host: evil.attacker.com:3000" http://127.0.0.1:3000/api/health)
+          test "$status_code" = "403"

@@ -1,0 +1,65 @@
+@import "tailwindcss";
+
+:root {
+  --md-bg: #fcfcfb;
+  --md-sidebar: #f7f7f5;
+  --md-surface: #ffffff;
+  --md-surface-subtle: #f4f4f1;
+  --md-border: #e7e7e4;
+  --md-text: #18181b;
+  --md-text-secondary: #52525b;
+  --md-text-muted: #71717a;
+  --md-selected-bg: #eef4ff;
+  --md-selected-border: #2563eb;
+  --md-primary-bg: #18181b;
+  --md-primary-text: #ffffff;
+  --md-primary-hover: #27272a;
+}
+
+html.dark {
+  --md-bg: #111317;
+  --md-sidebar: #15181e;
+  --md-surface: #181c23;
+  --md-surface-subtle: #1e232d;
+  --md-border: #262c38;
+  --md-text: #f4f4f5;
+  --md-text-secondary: #a1a1aa;
+  --md-text-muted: #71717a;
+  --md-selected-bg: #1b2842;
+  --md-selected-border: #60a5fa;
+  --md-primary-bg: #2563eb;
+  --md-primary-text: #ffffff;
+  --md-primary-hover: #1d4ed8;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background-color: var(--md-bg);
+  color: var(--md-text);
+  font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei",
+    "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Subtle desktop scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(113, 113, 122, 0.25);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(113, 113, 122, 0.45);
+}
