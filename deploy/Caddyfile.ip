@@ -1,3 +1,7 @@
+{
+	default_sni {$MAILDOCK_DOMAIN}
+}
+
 # 裸公网 IP 模式：使用 Caddy 内置 CA 自动签发自签名 HTTPS 证书（关闭 Let's Encrypt ACME 申请）
 # 仍保留 80 -> 443 HTTPS 自动跳转；若替换为其它反向代理，请确保覆写/剥离外部 X-Real-IP。
 
