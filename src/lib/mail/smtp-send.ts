@@ -5,12 +5,13 @@ import path from "node:path";
 import nodemailer from "nodemailer";
 import { eq } from "drizzle-orm";
 import { getDbContext } from "@/db";
-import { accounts, attachments, messages } from "@/db/schema";
+import { accounts, attachments, messages, type AccountRow } from "@/db/schema";
 import { upsertMessageFts } from "@/db/search";
 import { logger } from "@/lib/logger";
 import { validateBatchAttachments, sanitizeFilename } from "@/lib/security/attachments";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
+import { getValidOAuthAccessToken, OAuthError } from "@/lib/security/oauth";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
 import { upsertContactsFromAddresses } from "./contact-service";
 import { getDownloadableAttachment } from "./message-service";
@@ -94,16 +95,82 @@ function saveOutboundAttachmentFile(content: Buffer): string {
   return key;
 }
 
+export type SmtpAuthConfig =
+  | { type: "OAuth2"; user: string; accessToken: string }
+  | { user: string; pass: string };
+
+/**
+ * Builds Nodemailer SMTP auth configuration for either XOAUTH2 or standard password login.
+ */
+export function buildSmtpAuthConfig(params: {
+  authType?: string;
+  email?: string;
+  username: string;
+  secret?: string;
+  accessToken?: string;
+}): SmtpAuthConfig {
+  if (params.accessToken || params.authType === "oauth2") {
+    if (!params.accessToken) {
+      throw new OAuthError("缺少有效的 OAuth2 访问令牌。", 400, "OAUTH_NOT_BOUND");
+    }
+    return {
+      type: "OAuth2",
+      user: params.email || params.username,
+      accessToken: params.accessToken,
+    };
+  }
+  return {
+    user: params.username,
+    pass: params.secret ?? "",
+  };
+}
+
+async function resolveSmtpCredentialsForAccount(account: AccountRow): Promise<{
+  email: string;
+  username: string;
+  authType: string;
+  secret?: string;
+  accessToken?: string;
+}> {
+  if (account.authType === "oauth2") {
+    const tokenInfo = await getValidOAuthAccessToken(account.id);
+    return {
+      email: account.email,
+      username: account.email,
+      authType: "oauth2",
+      accessToken: tokenInfo.accessToken,
+    };
+  }
+  const secret = decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
+  return {
+    email: account.email,
+    username: account.username,
+    authType: "password",
+    secret,
+  };
+}
+
 export async function verifySmtpCredentials(
   params: {
     smtpHost: string;
     smtpPort: number;
     smtpSecurity: string;
     username: string;
-    secret: string;
+    secret?: string;
+    email?: string;
+    accessToken?: string;
+    authType?: string;
   },
   options: SendMailOptions = {}
 ): Promise<{ ok: boolean }> {
+  const auth = buildSmtpAuthConfig({
+    authType: params.authType,
+    email: params.email,
+    username: params.username,
+    secret: params.secret,
+    accessToken: params.accessToken,
+  });
+
   const pinned = await resolveAndPinHost(params.smtpHost, params.smtpPort, {
     allowLoopbackMock: options.allowLoopbackMock,
     purpose: "smtp",
@@ -117,10 +184,7 @@ export async function verifySmtpCredentials(
     secure: params.smtpSecurity === "tls",
     requireTLS: params.smtpSecurity === "starttls",
     ignoreTLS: params.smtpSecurity === "plain",
-    auth: {
-      user: params.username,
-      pass: params.secret,
-    },
+    auth,
     logger: false,
     debug: false,
     connectionTimeout: 15000,
@@ -146,14 +210,17 @@ export async function testSmtpConnection(
   const account = ctx.db.select().from(accounts).where(eq(accounts.id, accountId)).get();
   if (!account) throw new Error("账号不存在");
 
-  const secret = decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
+  const creds = await resolveSmtpCredentialsForAccount(account);
   return verifySmtpCredentials(
     {
       smtpHost: account.smtpHost,
       smtpPort: account.smtpPort,
       smtpSecurity: account.smtpSecurity,
-      username: account.username,
-      secret,
+      username: creds.username,
+      email: creds.email,
+      authType: creds.authType,
+      secret: creds.secret,
+      accessToken: creds.accessToken,
     },
     options
   );
@@ -214,11 +281,12 @@ export async function sendMailViaAccount(
     throw new Error(policyCheck.error || "附件安全检查未通过。");
   }
 
+  const creds = await resolveSmtpCredentialsForAccount(account);
+  const smtpAuth = buildSmtpAuthConfig(creds);
   const pinned = await resolveAndPinHost(account.smtpHost, account.smtpPort, {
     allowLoopbackMock: options.allowLoopbackMock,
     purpose: "smtp",
   });
-  const secret = decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
   const extraCa = loadExtraCa(options.tlsExtraCa);
 
   const servername = net.isIP(pinned.host) ? undefined : pinned.host;
@@ -229,10 +297,7 @@ export async function sendMailViaAccount(
     secure: account.smtpSecurity === "tls",
     requireTLS: account.smtpSecurity === "starttls",
     ignoreTLS: account.smtpSecurity === "plain",
-    auth: {
-      user: account.username,
-      pass: secret,
-    },
+    auth: smtpAuth,
     logger: false,
     debug: false,
     connectionTimeout: 15000,

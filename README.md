@@ -35,12 +35,31 @@
 - **Apple 排版与 SF Symbols 矢量图标**：采用 `SF Pro + PingFang SC` 字体排版、`tabular-nums` 等宽数字对齐、克制 Liquid Glass 通透浮层质感及纯手写轻量 SF Symbols 风格线性 SVG 图标集。
 - **全局效率快捷键**：`j / k` 上下切换邮件、`/` 聚焦跨账号搜索、`0` 切回统一收件箱、`1-9` 快速筛选账号、`c` 写信、`r` 快捷回复、`e` 归档、`s` 星标、`u` 切换已读、`#` 移至回收站、`⌘ / Ctrl + Enter` 立即发送、`,` 打开系统设置、`?` 查看全部快捷键。
 
-### 5. 本地 / 在线双模式纵深安全架构
+### 5. 效率工具链、存储配额与智能联动（v2.0 新增）
+- **会话串与后台调度**：支持 `In-Reply-To` / `References` 会话聚合折叠视图、首次同步窗口与按需「加载更早邮件」回溯；内置可配置周期（`0/1/3/5/10` 分钟）的后台自动增量同步调度器与 1 分钟定时发信扫描（带单飞并发锁与指数退避）。
+- **20GB 存储配额与缓存管控**：侧栏实时展示 SQLite（含 WAL/SHM）与本地附件缓存占用，达到 90% 水位自动按 LRU 淘汰可重拉 IMAP 附件缓存（永不删除本地发件与草稿附件，并拦截符号链接逃逸），支持一键手动清理缓存。
+- **写信与阅读效率工具**：自动聚合常用联系人实现模糊搜索 Chip 补全、账号独立签名档、剪贴板粘贴截图安全校验、定时发送队列、稍后提醒（Snooze）、自定义文件夹、本地过滤规则（新邮件同步自动执行，带 ReDoS 静态检查）、安全 `List-Unsubscribe` 退订栏、图片/PDF 沙箱预览、`.ics` 日程卡片、`.eml` 导出与非敏感 JSON 备份导出。
+- **移动端适配、PWA 外壳与账单联动**：全面适配桌面三栏 / 平板抽屉 / 手机单栏及底部导航栏；提供仅缓存静态外壳、不缓存任何邮件或 API 数据的 PWA Service Worker；自动识别账单与订阅邮件并支持 JSON/CSV 导出或安全推送至宿主机 `finance-tracker`。
+
+### 6. 安全中心、2FA 与本地 / 在线双模式纵深防御
+- **安全中心与两步验证（在线模式）**：支持 Web 登录密码在线覆盖修改（写入隔离密钥目录 `auth-override.enc` 并强制下线其他会话）、RFC 6238 TOTP 两步验证（纯本地离线 SVG 二维码 + 8 组一次性恢复码）、活跃设备会话管理/强制踢出及最近 50 条安全审计日志。
+- **可选 Gmail / Outlook OAuth2（XOAUTH2）**：支持 Google / Microsoft OAuth2（PKCE + CSRF `state` 会话绑定 + `AES-256-GCM` 令牌加密存储与过期自动刷新），打通 `ImapFlow`、`nodemailer` 与连接测试的 `XOAUTH2` 全链路；未配置环境变量时授权码模式完全正常可用。
 - **本地直连模式（`MAILDOCK_MODE=local`）**：仅绑定 `127.0.0.1:3000`，中间件 `src/proxy.ts` 与 API 守卫校验 `Host`、`X-Forwarded-Host`、`Forwarded` 与 `X-Forwarded-For`，拒收外部反代或 DNS 重绑定请求。
 - **在线公网模式（`MAILDOCK_MODE=online`）**：强制 **Fail-Closed** 启动与请求校验，配备单用户 `scrypt` 登录、IP+账号双桶 `429` 防爆破、HMAC-SHA256 落库会话（7 天绝对 / 24 小时空闲过期、登出即吊销）与内置 Caddy 2 自动 HTTPS / 裸 IP 自签 HTTPS。
 - **加密隔离与 SSRF 防护**：`AES-256-GCM` + 账号上下文 AAD 加密授权码；强制校验密钥目录（`master.key` / `session.key` `0600`）与数据目录物理隔离；全业务变更接口校验同源与双提交 HMAC CSRF；IMAP/SMTP 连接前解析并固定 IP 防止 DNS 重绑定，拦截回环、RFC1918 私网、云元数据（`169.254.169.254`）与混淆 IP。
 
 > 更多协议细节、API 路由全览表、SQLite/FTS5 ER 图与安全流程，请参阅 **[完整系统架构文档（docs/ARCHITECTURE.md）](docs/ARCHITECTURE.md)**。
+
+---
+
+## 可选环境变量说明（v2.0）
+
+| 变量名 | 默认值 | 说明 |
+| --- | --- | --- |
+| `MAILDOCK_STORAGE_QUOTA_GB` | `20` | 存储配额上限（单位 GB，需为正有限数值），超过 `90%` 时自动触发可重拉 IMAP 附件缓存 LRU 淘汰 |
+| `MAILDOCK_FINANCE_TRACKER_URL` | 未配置 | 可选宿主机 `finance-tracker` 导入地址（仅允许 `http://127.0.0.1:<port>/...` 或通过 SSRF 校验的公网 `https://`） |
+| `MAILDOCK_GOOGLE_CLIENT_ID` / `MAILDOCK_GOOGLE_CLIENT_SECRET` | 未配置 | 可选 Gmail OAuth2 客户端凭据（回调地址 `<origin>/api/oauth/gmail/callback`） |
+| `MAILDOCK_MICROSOFT_CLIENT_ID` / `MAILDOCK_MICROSOFT_CLIENT_SECRET` | 未配置 | 可选 Outlook OAuth2 客户端凭据（回调地址 `<origin>/api/oauth/outlook/callback`） |
 
 ---
 
@@ -152,7 +171,7 @@ npm run build
 
 - 当前版本聚焦单用户独立部署运行场景，暂不提供多租户注册体系或云端账号同步。
 - 宿主机若未安装 Docker，无法在本地直接运行容器构建测试，需通过 GitHub Actions CI 中的 Docker 任务完成验证。
-- 邮箱收发依赖外部服务商开启 IMAP / SMTP 与应用专用授权码（暂不支持 OAuth2 交互式授权流）。
+- Gmail / Outlook 支持配置 OAuth2 `XOAUTH2` 或应用专用密码；其他邮箱服务商需开启 IMAP / SMTP 并使用客户端授权码。
 
 ---
 

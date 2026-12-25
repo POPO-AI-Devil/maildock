@@ -5,6 +5,7 @@ import { formatSafeImapError, verifyImapCredentials } from "@/lib/mail/imap-sync
 import { verifySmtpCredentials } from "@/lib/mail/smtp-send";
 import { decryptSecret } from "@/lib/security/crypto";
 import { guardMutatingRequest } from "@/lib/security/http-guard";
+import { getValidOAuthAccessToken } from "@/lib/security/oauth";
 import { assertSafeHostLiteral, SsrfBlockedError, validateMailPort } from "@/lib/security/ssrf";
 
 const testOverrideSchema = z
@@ -61,9 +62,17 @@ export async function POST(
     assertSafeHostLiteral(imapHost, { allowLoopbackMock: allowMock, purpose: "imap" });
     assertSafeHostLiteral(smtpHost, { allowLoopbackMock: allowMock, purpose: "smtp" });
 
-    const username = overrides?.username ?? account.username;
-    const secret =
-      overrides?.secret ?? decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
+    const isOAuthAccount = account.authType === "oauth2" && !overrides?.secret;
+    const username = isOAuthAccount ? account.email : (overrides?.username ?? account.username);
+    let accessToken: string | undefined;
+    let secret: string | undefined;
+    if (isOAuthAccount) {
+      const tokenInfo = await getValidOAuthAccessToken(account.id);
+      accessToken = tokenInfo.accessToken;
+    } else {
+      secret =
+        overrides?.secret ?? decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
+    }
 
     const imapResult = await verifyImapCredentials({
       provider: account.provider,
@@ -72,14 +81,19 @@ export async function POST(
       imapPort,
       imapSecurity,
       username,
+      authType: isOAuthAccount ? "oauth2" : "password",
       secret,
+      accessToken,
     });
     await verifySmtpCredentials({
       smtpHost,
       smtpPort,
       smtpSecurity,
       username,
+      email: account.email,
+      authType: isOAuthAccount ? "oauth2" : "password",
       secret,
+      accessToken,
     });
 
     return NextResponse.json({

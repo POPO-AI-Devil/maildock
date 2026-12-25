@@ -829,3 +829,28 @@ export async function pushBillToFinanceTrackerApi(payload: {
     body: JSON.stringify(payload),
   });
 }
+
+export interface ParsedOAuthCallbackSearch {
+  hasParams: boolean;
+  status: string | null;
+  error: string | null;
+  provider: "gmail" | "outlook" | null;
+}
+
+/**
+ * Extracts OAuth2 callback status parameters from URL search query without logging or storing secrets.
+ */
+export function parseOAuthCallbackSearch(search: string): ParsedOAuthCallbackSearch {
+  const params = new URLSearchParams(search);
+  const status = params.get("oauth")?.trim() || null;
+  const rawError = params.get("oauthError")?.trim() || null;
+  const rawProvider = params.get("provider")?.trim().toLowerCase() || null;
+  const provider = rawProvider === "gmail" || rawProvider === "outlook" ? rawProvider : null;
+  const error = rawError ? rawError.slice(0, 200) : null;
+  return {
+    hasParams: Boolean(status || error),
+    status,
+    error,
+    provider,
+  };
+}

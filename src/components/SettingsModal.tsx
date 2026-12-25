@@ -619,7 +619,7 @@ function SettingsModalContent({
                     <div className="flex items-center justify-between py-2">
                       <dt className="text-[var(--md-text-2)]">{tr("settings.system.versionLabel")}</dt>
                       <dd className="font-mono font-medium tabular-nums text-[var(--md-text)]">
-                        Maildock v1.0.0
+                        Maildock v2.0.0
                       </dd>
                     </div>
                     <div className="flex items-center justify-between py-2">

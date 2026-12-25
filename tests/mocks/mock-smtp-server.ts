@@ -11,21 +11,36 @@ export interface MockSmtpServerOptions {
   key: string;
   expectedUser: string;
   expectedPass: string;
+  expectedAccessToken?: string;
 }
 
 export class MockSmtpServer {
   private server: SMTPServer;
   public port = 0;
   public receivedMessages: CapturedSmtpMessage[] = [];
+  public receivedAuthMethods: string[] = [];
 
   constructor(options: MockSmtpServerOptions) {
     this.server = new SMTPServer({
       secure: true,
       cert: options.cert,
       key: options.key,
-      authMethods: ["PLAIN", "LOGIN"],
+      authMethods: options.expectedAccessToken ? ["PLAIN", "LOGIN", "XOAUTH2"] : ["PLAIN", "LOGIN"],
       disabledCommands: [],
       onAuth: (auth, _session, callback) => {
+        this.receivedAuthMethods.push(auth.method);
+        if (auth.method === "XOAUTH2") {
+          if (
+            options.expectedAccessToken &&
+            auth.username === options.expectedUser &&
+            auth.accessToken === options.expectedAccessToken
+          ) {
+            callback(null, { user: auth.username });
+          } else {
+            callback(new Error("Invalid SMTP XOAUTH2 token"));
+          }
+          return;
+        }
         if (auth.username === options.expectedUser && auth.password === options.expectedPass) {
           callback(null, { user: auth.username });
         } else {

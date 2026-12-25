@@ -10,8 +10,11 @@ import { deleteMessageFts, updateMessageFtsFolderRole, upsertMessageFts } from "
 import { logger, redactString } from "@/lib/logger";
 import { getStoragePaths, SecurityConfigError } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
+import { getValidOAuthAccessToken, OAuthError } from "@/lib/security/oauth";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
+import { upsertContactsFromAddresses } from "./contact-service";
 import { parseRawEmail } from "./parser";
+import { applyRulesToMessage, listRules, precompileRulesRegexCache } from "./rule-service";
 import { evictAttachmentsLruIfNeeded } from "./storage-service";
 import { resolveThreadIdForInsert } from "./threading";
 import {
@@ -63,7 +66,7 @@ function loadExtraCa(tlsExtraCa?: string): string | undefined {
 
 export function isRetryableImapError(err: unknown): boolean {
   if (!err || typeof err !== "object") return false;
-  if (err instanceof SsrfBlockedError) return false;
+  if (err instanceof SsrfBlockedError || err instanceof OAuthError) return false;
 
   const anyErr = err as {
     authenticationFailed?: boolean;
@@ -117,7 +120,11 @@ export function isRetryableImapError(err: unknown): boolean {
 }
 
 export function formatSafeImapError(err: unknown): string {
-  if (err instanceof SsrfBlockedError || err instanceof SecurityConfigError) {
+  if (
+    err instanceof SsrfBlockedError ||
+    err instanceof SecurityConfigError ||
+    err instanceof OAuthError
+  ) {
     return redactString(err.message);
   }
   const anyErr = err as {
@@ -196,6 +203,35 @@ export async function withRetry<T>(
   throw lastError;
 }
 
+export type ImapAuthConfig =
+  | { user: string; pass: string }
+  | { user: string; accessToken: string };
+
+/**
+ * Builds ImapFlow auth configuration for either XOAUTH2 or standard password login.
+ */
+export function buildImapAuthConfig(params: {
+  authType?: string;
+  email: string;
+  username: string;
+  secret?: string;
+  accessToken?: string;
+}): ImapAuthConfig {
+  if (params.accessToken || params.authType === "oauth2") {
+    if (!params.accessToken) {
+      throw new OAuthError("缺少有效的 OAuth2 访问令牌。", 400, "OAUTH_NOT_BOUND");
+    }
+    return {
+      user: params.email,
+      accessToken: params.accessToken,
+    };
+  }
+  return {
+    user: params.username,
+    pass: params.secret ?? "",
+  };
+}
+
 export async function createConfiguredImapClientWithSecret(
   params: {
     provider: string;
@@ -204,7 +240,9 @@ export async function createConfiguredImapClientWithSecret(
     imapPort: number;
     imapSecurity: string;
     username: string;
-    secret: string;
+    secret?: string;
+    accessToken?: string;
+    authType?: string;
   },
   options: { allowLoopbackMock?: boolean; tlsExtraCa?: string; verifyOnly?: boolean } = {}
 ): Promise<ImapFlow> {
@@ -212,6 +250,13 @@ export async function createConfiguredImapClientWithSecret(
     options.allowLoopbackMock || process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL === "1"
   );
   const transportOpts = buildImapTransportOptions(params.imapSecurity, allowMock);
+  const auth = buildImapAuthConfig({
+    authType: params.authType,
+    email: params.email,
+    username: params.username,
+    secret: params.secret,
+    accessToken: params.accessToken,
+  });
 
   const pinned = await resolveAndPinHost(params.imapHost, params.imapPort, {
     allowLoopbackMock: options.allowLoopbackMock,
@@ -225,10 +270,7 @@ export async function createConfiguredImapClientWithSecret(
     port: params.imapPort,
     ...transportOpts,
     ...(servername ? { servername } : {}),
-    auth: {
-      user: params.username,
-      pass: params.secret,
-    },
+    auth,
     clientInfo: buildImapClientInfo(params.provider),
     logger: false,
     disableAutoIdle: true,
@@ -248,23 +290,49 @@ export async function createConfiguredImapClientWithSecret(
   return client;
 }
 
-export async function createConfiguredImapClient(
-  account: AccountRow,
-  options: { allowLoopbackMock?: boolean; tlsExtraCa?: string; verifyOnly?: boolean } = {}
-): Promise<ImapFlow> {
-  const secret = decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
-  return createConfiguredImapClientWithSecret(
-    {
+async function resolveImapCredentialsForAccount(account: AccountRow): Promise<{
+  provider: string;
+  email: string;
+  imapHost: string;
+  imapPort: number;
+  imapSecurity: string;
+  username: string;
+  authType: string;
+  secret?: string;
+  accessToken?: string;
+}> {
+  if (account.authType === "oauth2") {
+    const tokenInfo = await getValidOAuthAccessToken(account.id);
+    return {
       provider: account.provider,
       email: account.email,
       imapHost: account.imapHost,
       imapPort: account.imapPort,
       imapSecurity: account.imapSecurity,
-      username: account.username,
-      secret,
-    },
-    options
-  );
+      username: account.email,
+      authType: "oauth2",
+      accessToken: tokenInfo.accessToken,
+    };
+  }
+  const secret = decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
+  return {
+    provider: account.provider,
+    email: account.email,
+    imapHost: account.imapHost,
+    imapPort: account.imapPort,
+    imapSecurity: account.imapSecurity,
+    username: account.username,
+    authType: "password",
+    secret,
+  };
+}
+
+export async function createConfiguredImapClient(
+  account: AccountRow,
+  options: { allowLoopbackMock?: boolean; tlsExtraCa?: string; verifyOnly?: boolean } = {}
+): Promise<ImapFlow> {
+  const creds = await resolveImapCredentialsForAccount(account);
+  return createConfiguredImapClientWithSecret(creds, options);
 }
 
 async function ensurePostAuthImapId(
@@ -294,7 +362,9 @@ export async function verifyImapCredentials(
     imapPort: number;
     imapSecurity: string;
     username: string;
-    secret: string;
+    secret?: string;
+    accessToken?: string;
+    authType?: string;
   },
   options: { allowLoopbackMock?: boolean; tlsExtraCa?: string } = {}
 ): Promise<{
@@ -346,19 +416,8 @@ export async function testImapConnection(
   foldersCount: number;
   mappedFolders: Array<{ remotePath: string; decodedPath: string; role: FolderRole }>;
 }> {
-  const secret = decryptSecret(account.encryptedSecret, `account:${account.id}:secret`);
-  return verifyImapCredentials(
-    {
-      provider: account.provider,
-      email: account.email,
-      imapHost: account.imapHost,
-      imapPort: account.imapPort,
-      imapSecurity: account.imapSecurity,
-      username: account.username,
-      secret,
-    },
-    options
-  );
+  const creds = await resolveImapCredentialsForAccount(account);
+  return verifyImapCredentials(creds, options);
 }
 
 function removeAttachmentsFiles(storageKeys: Array<string | null>): void {
@@ -430,6 +489,72 @@ function upsertFolderRecord(
   return created;
 }
 
+interface NewlySyncedMessageEntry {
+  messageId: string;
+  dateMs: number;
+  fromName: string;
+  fromAddress: string;
+  to: Array<{ name: string; address: string }>;
+  cc: Array<{ name: string; address: string }>;
+}
+
+function runPostSyncAutomation(
+  account: AccountRow,
+  newlySyncedEntries: NewlySyncedMessageEntry[],
+  allowLocalDomain: boolean
+): void {
+  if (newlySyncedEntries.length === 0) return;
+
+  try {
+    const enabledRules = listRules().filter((r) => r.enabled);
+    const compiledRegexCache = precompileRulesRegexCache(enabledRules);
+    const accountEmailMap = new Map([[account.id, account.email]]);
+    for (const entry of newlySyncedEntries) {
+      try {
+        applyRulesToMessage(entry.messageId, {
+          enabledRules,
+          accountEmailMap,
+          compiledRegexCache,
+        });
+      } catch (ruleErr) {
+        logger.warn("Post-sync rule evaluation failed for message", {
+          accountId: account.id,
+          messageId: entry.messageId,
+          error: redactString(ruleErr instanceof Error ? ruleErr.message : String(ruleErr)),
+        });
+      }
+    }
+  } catch (rulesErr) {
+    logger.warn("Post-sync rules initialization failed", {
+      accountId: account.id,
+      error: redactString(rulesErr instanceof Error ? rulesErr.message : String(rulesErr)),
+    });
+  }
+
+  for (const entry of newlySyncedEntries) {
+    try {
+      const addresses = [
+        ...(entry.fromAddress ? [{ name: entry.fromName, address: entry.fromAddress }] : []),
+        ...entry.to,
+        ...entry.cc,
+      ];
+      if (addresses.length > 0) {
+        upsertContactsFromAddresses(addresses, {
+          accountId: account.id,
+          usedAt: entry.dateMs,
+          allowLocalDomain,
+        });
+      }
+    } catch (contactErr) {
+      logger.warn("Post-sync contact aggregation failed for message", {
+        accountId: account.id,
+        messageId: entry.messageId,
+        error: redactString(contactErr instanceof Error ? contactErr.message : String(contactErr)),
+      });
+    }
+  }
+}
+
 async function syncSingleFolder(
   ctx: DbContext,
   client: ImapFlow,
@@ -440,6 +565,9 @@ async function syncSingleFolder(
   const maxInitial = options.maxInitialMessages ?? 100;
   const lock = await client.getMailboxLock(folderRow.remotePath);
   let fetchedCount = 0;
+  let finalLastUid = folderRow.lastUid;
+  let finalUidValidity = folderRow.uidValidity;
+  const newlySyncedEntries: NewlySyncedMessageEntry[] = [];
 
   try {
     const mailbox = client.mailbox;
@@ -720,6 +848,15 @@ async function syncSingleFolder(
                 })
                 .run();
             }
+
+            newlySyncedEntries.push({
+              messageId,
+              dateMs: item.parsed.dateMs,
+              fromName: item.parsed.fromName,
+              fromAddress: item.parsed.fromAddress,
+              to: item.parsed.to,
+              cc: item.parsed.cc,
+            });
           }
 
           upsertMessageFts(ctx, {
@@ -759,6 +896,7 @@ async function syncSingleFolder(
     }
 
     // Refresh recent flags (\Seen / \Flagged) on up to 50 already-cached UIDs in this folder
+    const newlySyncedIdSet = new Set(newlySyncedEntries.map((e) => e.messageId));
     const recentCached = ctx.db
       .select({ id: messages.id, imapUid: messages.imapUid, isRead: messages.isRead, isStarred: messages.isStarred })
       .from(messages)
@@ -766,7 +904,10 @@ async function syncSingleFolder(
       .orderBy(desc(messages.imapUid))
       .limit(50)
       .all()
-      .filter((m): m is { id: string; imapUid: number; isRead: boolean; isStarred: boolean } => m.imapUid !== null);
+      .filter(
+        (m): m is { id: string; imapUid: number; isRead: boolean; isStarred: boolean } =>
+          m.imapUid !== null && !newlySyncedIdSet.has(m.id)
+      );
 
     if (recentCached.length > 0) {
       const uidMap = new Map(recentCached.map((m) => [m.imapUid, m]));
@@ -810,16 +951,25 @@ async function syncSingleFolder(
         .run();
     }
 
-    return {
-      remotePath: folderRow.remotePath,
-      role: folderRow.role as FolderRole,
-      fetchedCount,
-      lastUid,
-      uidValidity: currentUidValidity,
-    };
+    finalLastUid = lastUid;
+    finalUidValidity = currentUidValidity;
   } finally {
     lock.release();
   }
+
+  runPostSyncAutomation(
+    account,
+    newlySyncedEntries,
+    Boolean(options.allowLoopbackMock || process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL === "1")
+  );
+
+  return {
+    remotePath: folderRow.remotePath,
+    role: folderRow.role as FolderRole,
+    fetchedCount,
+    lastUid: finalLastUid,
+    uidValidity: finalUidValidity,
+  };
 }
 
 async function runSyncAccountOnce(
