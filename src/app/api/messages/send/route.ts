@@ -10,6 +10,11 @@ import {
 import { guardMutatingRequest } from "@/lib/security/http-guard";
 import { SsrfBlockedError } from "@/lib/security/ssrf";
 
+const forwardAttachmentRefSchema = z.object({
+  messageId: z.string().min(1).max(128),
+  attachmentId: z.string().min(1).max(128),
+});
+
 const jsonSendSchema = z.object({
   accountId: z.string().min(1, "请选择发件账号").max(128),
   draftId: z.string().max(128).optional(),
@@ -31,6 +36,7 @@ const jsonSendSchema = z.object({
     )
     .max(MAX_ATTACHMENT_COUNT)
     .optional(),
+  forwardAttachments: z.array(forwardAttachmentRefSchema).max(MAX_ATTACHMENT_COUNT).optional(),
 });
 
 function splitAddressString(raw: FormDataEntryValue | null): string[] {
@@ -92,8 +98,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         return NextResponse.json({ error: "邮件回复线程头长度超出限制" }, { status: 400 });
       }
 
+      const fwdRaw = form.get("forwardAttachments");
+      const forwardAttachments =
+        typeof fwdRaw === "string" && fwdRaw.trim()
+          ? z.array(forwardAttachmentRefSchema).max(MAX_ATTACHMENT_COUNT).parse(JSON.parse(fwdRaw))
+          : undefined;
+
       const fileEntries = form.getAll("attachments");
-      if (fileEntries.length > MAX_ATTACHMENT_COUNT) {
+      if (fileEntries.length + (forwardAttachments?.length ?? 0) > MAX_ATTACHMENT_COUNT) {
         return NextResponse.json(
           { error: `最多支持上传 ${MAX_ATTACHMENT_COUNT} 个附件。` },
           { status: 400 }
@@ -136,6 +148,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         inReplyTo,
         references,
         attachments,
+        forwardAttachments,
       });
 
       if (typeof draftIdRaw === "string" && draftIdRaw && draftIdRaw.length <= 128) {
@@ -163,6 +176,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       inReplyTo: parsed.inReplyTo,
       references: parsed.references,
       attachments,
+      forwardAttachments: parsed.forwardAttachments,
     });
 
     if (parsed.draftId) {

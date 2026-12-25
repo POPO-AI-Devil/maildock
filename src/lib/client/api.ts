@@ -1,6 +1,13 @@
 "use client";
 
 import type { AccountBadgeColorKey, MailProviderId, MailProviderPreset, SecurityMode } from "@/lib/presets";
+import type {
+  ContactRecord,
+  MailRuleAction,
+  MailRuleCondition,
+  MailRuleRecord,
+  ScheduledSendRecord,
+} from "@/lib/v2-types";
 
 export interface ClientAccount {
   id: string;
@@ -20,6 +27,8 @@ export interface ClientAccount {
   syncStatus: string;
   lastSyncedAt: number | null;
   lastError: string | null;
+  signatureText: string;
+  signatureHtml: string;
   unreadCount: number;
 }
 
@@ -46,6 +55,9 @@ export interface ClientMessageSummary {
   isStarred: boolean;
   isArchived: boolean;
   hasAttachments: boolean;
+  snoozedUntil: number | null;
+  customFolder: string | null;
+  listUnsubscribeUrl: string | null;
   dateMs: number;
 }
 
@@ -79,6 +91,12 @@ export interface FolderCounts {
   sent: number;
   archive: number;
   trash: number;
+  snoozed: number;
+}
+
+export interface CustomFolderSummary {
+  name: string;
+  count: number;
 }
 
 export class ApiRequestError extends Error {
@@ -240,18 +258,21 @@ export async function fetchMessagesApi(params: {
   q?: string;
   accountId?: string;
   folder?: string;
+  customFolder?: string;
   unreadOnly?: boolean;
   hasAttachments?: boolean;
 }): Promise<{
   total: number;
   unreadInboxCount: number;
   folderCounts: FolderCounts;
+  customFolders: CustomFolderSummary[];
   messages: ClientMessageSummary[];
 }> {
   const qs = new URLSearchParams();
   if (params.q?.trim()) qs.set("q", params.q.trim());
   if (params.accountId) qs.set("accountId", params.accountId);
   if (params.folder) qs.set("folder", params.folder);
+  if (params.customFolder) qs.set("customFolder", params.customFolder);
   if (params.unreadOnly) qs.set("unread", "1");
   if (params.hasAttachments) qs.set("attachments", "1");
   return apiRequest(`/api/messages?${qs.toString()}`);
@@ -326,10 +347,178 @@ export async function sendMessageJsonApi(payload: {
   textBody: string;
   inReplyTo?: string;
   references?: string;
+  forwardAttachments?: Array<{ messageId: string; attachmentId: string }>;
 }): Promise<{ messageId: string }> {
   return apiRequest("/api/messages/send", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(payload),
   });
+}
+
+export async function searchContactsApi(
+  query: string,
+  limit = 15
+): Promise<ContactRecord[]> {
+  const qs = new URLSearchParams();
+  if (query.trim()) qs.set("q", query.trim().slice(0, 200));
+  qs.set("limit", String(limit));
+  const data = await apiRequest<{ contacts: ContactRecord[] }>(`/api/contacts?${qs.toString()}`);
+  return data.contacts;
+}
+
+export async function fetchScheduledSendsApi(status?: string): Promise<ScheduledSendRecord[]> {
+  const qs = status ? `?status=${encodeURIComponent(status)}` : "";
+  const data = await apiRequest<{ scheduledSends: ScheduledSendRecord[] }>(
+    `/api/scheduled-sends${qs}`
+  );
+  return data.scheduledSends;
+}
+
+export async function createScheduledSendFormApi(
+  formData: FormData
+): Promise<ScheduledSendRecord> {
+  const data = await apiRequest<{ scheduledSend: ScheduledSendRecord }>("/api/scheduled-sends", {
+    method: "POST",
+    body: formData,
+  });
+  return data.scheduledSend;
+}
+
+export async function cancelScheduledSendApi(id: string): Promise<void> {
+  await apiRequest(`/api/scheduled-sends?id=${encodeURIComponent(id)}`, {
+    method: "DELETE",
+  });
+}
+
+export async function processDueScheduledSendsApi(): Promise<{
+  processed: number;
+  sent: number;
+  failed: number;
+}> {
+  return apiRequest("/api/scheduled-sends/process", { method: "POST" });
+}
+
+export async function snoozeMessageApi(id: string, snoozedUntil: number | null): Promise<void> {
+  await apiRequest(`/api/messages/${encodeURIComponent(id)}/snooze`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ snoozedUntil }),
+  });
+}
+
+export async function moveMessageFolderApi(
+  id: string,
+  customFolder: string | null
+): Promise<{ ok: boolean; customFolder: string | null }> {
+  return apiRequest(`/api/messages/${encodeURIComponent(id)}/move`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ customFolder }),
+  });
+}
+
+export async function fetchCustomFoldersApi(): Promise<CustomFolderSummary[]> {
+  const data = await apiRequest<{ folders: CustomFolderSummary[] }>("/api/folders/custom");
+  return data.folders;
+}
+
+export async function createCustomFolderApi(name: string): Promise<CustomFolderSummary[]> {
+  const data = await apiRequest<{ folders: CustomFolderSummary[] }>("/api/folders/custom", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ name }),
+  });
+  return data.folders;
+}
+
+export async function deleteCustomFolderApi(name: string): Promise<CustomFolderSummary[]> {
+  const data = await apiRequest<{ folders: CustomFolderSummary[] }>(
+    `/api/folders/custom?name=${encodeURIComponent(name)}`,
+    { method: "DELETE" }
+  );
+  return data.folders;
+}
+
+export async function fetchRulesApi(): Promise<MailRuleRecord[]> {
+  const data = await apiRequest<{ rules: MailRuleRecord[] }>("/api/rules");
+  return data.rules;
+}
+
+export async function createRuleApi(payload: {
+  name: string;
+  enabled?: boolean;
+  priority?: number;
+  accountId?: string | null;
+  matchMode?: "all" | "any";
+  conditions: MailRuleCondition[];
+  actions: MailRuleAction[];
+}): Promise<MailRuleRecord> {
+  const data = await apiRequest<{ rule: MailRuleRecord }>("/api/rules", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return data.rule;
+}
+
+export async function updateRuleApi(payload: {
+  id: string;
+  name?: string;
+  enabled?: boolean;
+  priority?: number;
+  accountId?: string | null;
+  matchMode?: "all" | "any";
+  conditions?: MailRuleCondition[];
+  actions?: MailRuleAction[];
+}): Promise<MailRuleRecord> {
+  const data = await apiRequest<{ rule: MailRuleRecord }>("/api/rules", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  return data.rule;
+}
+
+export async function deleteRuleApi(id: string): Promise<void> {
+  await apiRequest(`/api/rules?id=${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export async function applyRulesApi(payload?: {
+  ruleId?: string;
+  accountId?: string;
+}): Promise<{ evaluated: number; matched: number; updated: number }> {
+  return apiRequest("/api/rules/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload ?? {}),
+  });
+}
+
+export async function exportBackupApi(): Promise<{ blob: Blob; filename: string }> {
+  const runRequest = async (refreshToken: boolean) => {
+    const token = await ensureCsrfToken(refreshToken);
+    return fetch("/api/backup/export", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: {
+        "X-Maildock-CSRF": token,
+      },
+    });
+  };
+
+  let res = await runRequest(false);
+  if (res.status === 403) {
+    res = await runRequest(true);
+  }
+  if (!res.ok) {
+    const errData = (await res.json().catch(() => ({}))) as { error?: string };
+    throw new ApiRequestError(errData.error || `备份导出失败 (${res.status})`, res.status);
+  }
+
+  const disposition = res.headers.get("content-disposition") ?? "";
+  const match = disposition.match(/filename="([^"]+)"/i);
+  const filename = match?.[1] || `maildock-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  const blob = await res.blob();
+  return { blob, filename };
 }

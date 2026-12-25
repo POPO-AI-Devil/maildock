@@ -8,6 +8,8 @@ import { AccountBadge } from "./AccountBadge";
 import {
   ArchiveIcon,
   CheckSquareIcon,
+  ClockIcon,
+  FolderIcon,
   MailOpenIcon,
   PaperclipIcon,
   PlusIcon,
@@ -297,6 +299,12 @@ export function MessageListPane({
                   </span>
 
                   <div className="flex shrink-0 items-center gap-1">
+                    {msg.snoozedUntil && (
+                      <ClockIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                    )}
+                    {msg.customFolder && (
+                      <FolderIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                    )}
                     {msg.hasAttachments && (
                       <PaperclipIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
                     )}

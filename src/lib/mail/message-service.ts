@@ -1,18 +1,19 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import { and, desc, eq, inArray, ne, notInArray, sql, type SQL } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNotNull, isNull, lte, ne, notInArray, or, sql, type SQL } from "drizzle-orm";
 import { getDbContext } from "@/db";
-import { accounts, attachments, messages } from "@/db/schema";
+import { accounts, appSettings, attachments, messages } from "@/db/schema";
 import { deleteMessageFts, searchMessageIdsFts, upsertMessageFts } from "@/db/search";
 import { getPresetById, type AccountBadgeColorKey } from "@/lib/presets";
-import { INLINE_RASTER_MIMES } from "@/lib/security/attachments";
+import { INLINE_RASTER_MIMES, resolveSafePreviewMime } from "@/lib/security/attachments";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import {
   buildSandboxedEmailDocument,
   plainTextToHtml,
   sanitizeEmailHtml,
 } from "@/lib/security/email-sanitizer";
+import { validateCustomFolderName } from "./custom-folder";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
 
 export interface MessageSummaryDto {
@@ -33,6 +34,9 @@ export interface MessageSummaryDto {
   isStarred: boolean;
   isArchived: boolean;
   hasAttachments: boolean;
+  snoozedUntil: number | null;
+  customFolder: string | null;
+  listUnsubscribeUrl: string | null;
   dateMs: number;
 }
 
@@ -71,7 +75,8 @@ function safeParseAddresses(rawJson: string): EmailAddressEntry[] {
 export interface ListMessagesParams {
   query?: string;
   accountId?: string;
-  folder?: string; // inbox | sent | drafts | archive | trash | junk | starred | all
+  folder?: string; // inbox | sent | drafts | archive | trash | junk | starred | snoozed | all
+  customFolder?: string;
   unreadOnly?: boolean;
   starredOnly?: boolean;
   hasAttachments?: boolean;
@@ -86,30 +91,129 @@ export interface FolderCountsDto {
   sent: number;
   archive: number;
   trash: number;
+  snoozed: number;
+}
+
+export interface CustomFolderSummaryDto {
+  name: string;
+  count: number;
+}
+
+const CUSTOM_FOLDERS_SETTING_KEY = "custom_folders";
+
+function readStoredCustomFolderNames(): string[] {
+  const ctx = getDbContext();
+  const row = ctx.db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, CUSTOM_FOLDERS_SETTING_KEY))
+    .get();
+  if (!row) return [];
+  try {
+    const parsed = JSON.parse(row.valueJson);
+    if (!Array.isArray(parsed)) return [];
+    const valid: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== "string") continue;
+      try {
+        valid.push(validateCustomFolderName(item));
+      } catch {
+        // Ignore invalid entries
+      }
+    }
+    return valid;
+  } catch {
+    return [];
+  }
+}
+
+function writeStoredCustomFolderNames(names: string[]): void {
+  const ctx = getDbContext();
+  const deduped = Array.from(new Set(names));
+  const now = Date.now();
+  ctx.sqlite
+    .prepare(
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_at = excluded.updated_at`
+    )
+    .run(CUSTOM_FOLDERS_SETTING_KEY, JSON.stringify(deduped), now);
+}
+
+export function listCustomFolders(): CustomFolderSummaryDto[] {
+  const ctx = getDbContext();
+  const stored = readStoredCustomFolderNames();
+  const dbRows = ctx.sqlite
+    .prepare(
+      `SELECT custom_folder AS name, COUNT(*) AS cnt
+       FROM messages
+       WHERE custom_folder IS NOT NULL AND custom_folder != '' AND folder_role NOT IN ('trash', 'junk')
+       GROUP BY custom_folder`
+    )
+    .all() as Array<{ name: string; cnt: number }>;
+
+  const countsMap = new Map<string, number>();
+  for (const name of stored) {
+    countsMap.set(name, 0);
+  }
+  for (const r of dbRows) {
+    countsMap.set(r.name, Number(r.cnt));
+  }
+
+  return Array.from(countsMap.entries())
+    .map(([name, count]) => ({ name, count }))
+    .sort((a, b) => a.name.localeCompare(b.name, "zh-CN"));
+}
+
+export function createCustomFolder(rawName: string): CustomFolderSummaryDto[] {
+  const name = validateCustomFolderName(rawName);
+  const existing = readStoredCustomFolderNames();
+  if (!existing.includes(name)) {
+    writeStoredCustomFolderNames([...existing, name]);
+  }
+  return listCustomFolders();
+}
+
+export function deleteCustomFolder(rawName: string): CustomFolderSummaryDto[] {
+  const name = validateCustomFolderName(rawName);
+  const ctx = getDbContext();
+  const existing = readStoredCustomFolderNames();
+  ctx.sqlite.transaction(() => {
+    ctx.db
+      .update(messages)
+      .set({ customFolder: null, updatedAt: Date.now() })
+      .where(eq(messages.customFolder, name))
+      .run();
+    writeStoredCustomFolderNames(existing.filter((item) => item !== name));
+  })();
+  return listCustomFolders();
 }
 
 export function listMessages(params: ListMessagesParams): {
   total: number;
   unreadInboxCount: number;
   folderCounts: FolderCountsDto;
+  customFolders: CustomFolderSummaryDto[];
   messages: MessageSummaryDto[];
 } {
   const ctx = getDbContext();
   const limit = Math.min(Math.max(params.limit ?? 50, 1), 100);
   const offset = Math.max(params.offset ?? 0, 0);
+  const nowMs = Date.now();
 
   const countStats = ctx.sqlite
     .prepare(
       `SELECT
-        SUM(CASE WHEN folder_role = 'inbox' AND is_read = 0 THEN 1 ELSE 0 END) AS inboxUnread,
+        SUM(CASE WHEN folder_role = 'inbox' AND is_read = 0 AND (custom_folder IS NULL OR custom_folder = '') AND (snoozed_until IS NULL OR snoozed_until <= @nowMs) THEN 1 ELSE 0 END) AS inboxUnread,
         SUM(CASE WHEN is_starred = 1 AND folder_role NOT IN ('trash', 'junk') THEN 1 ELSE 0 END) AS starred,
         SUM(CASE WHEN folder_role = 'drafts' THEN 1 ELSE 0 END) AS drafts,
         SUM(CASE WHEN folder_role = 'sent' THEN 1 ELSE 0 END) AS sent,
         SUM(CASE WHEN folder_role = 'archive' THEN 1 ELSE 0 END) AS archive,
-        SUM(CASE WHEN folder_role = 'trash' THEN 1 ELSE 0 END) AS trash
+        SUM(CASE WHEN folder_role = 'trash' THEN 1 ELSE 0 END) AS trash,
+        SUM(CASE WHEN snoozed_until IS NOT NULL AND snoozed_until > @nowMs AND folder_role NOT IN ('trash', 'junk') THEN 1 ELSE 0 END) AS snoozed
        FROM messages`
     )
-    .get() as Record<string, number | null> | undefined;
+    .get({ nowMs }) as Record<string, number | null> | undefined;
 
   const folderCounts: FolderCountsDto = {
     inboxUnread: Number(countStats?.inboxUnread ?? 0),
@@ -118,15 +222,22 @@ export function listMessages(params: ListMessagesParams): {
     sent: Number(countStats?.sent ?? 0),
     archive: Number(countStats?.archive ?? 0),
     trash: Number(countStats?.trash ?? 0),
+    snoozed: Number(countStats?.snoozed ?? 0),
   };
 
   const unreadInboxCount = folderCounts.inboxUnread;
+  const customFolders = listCustomFolders();
 
   const accountRows = ctx.db.select().from(accounts).all();
   const accountMap = new Map(accountRows.map((a) => [a.id, a]));
 
   const isStarredView = params.folder === "starred" || Boolean(params.starredOnly);
-  const effectiveFolder = params.folder === "starred" ? undefined : params.folder;
+  const isSnoozedView = params.folder === "snoozed";
+  const effectiveFolder =
+    params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
+  const validatedCustomFolder = params.customFolder
+    ? validateCustomFolderName(params.customFolder)
+    : undefined;
 
   if (params.query && params.query.trim()) {
     const ftsResult = searchMessageIdsFts(ctx, {
@@ -141,7 +252,7 @@ export function listMessages(params: ListMessagesParams): {
     });
 
     if (ftsResult.hits.length === 0) {
-      return { total: ftsResult.total, unreadInboxCount, folderCounts, messages: [] };
+      return { total: ftsResult.total, unreadInboxCount, folderCounts, customFolders, messages: [] };
     }
 
     const ids = ftsResult.hits.map((h) => h.id);
@@ -155,6 +266,7 @@ export function listMessages(params: ListMessagesParams): {
       total: ftsResult.total,
       unreadInboxCount,
       folderCounts,
+      customFolders,
       messages: ordered.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
     };
   }
@@ -163,13 +275,27 @@ export function listMessages(params: ListMessagesParams): {
   if (params.accountId) {
     conditions.push(eq(messages.accountId, params.accountId));
   }
-  if (effectiveFolder && effectiveFolder !== "all") {
+
+  if (validatedCustomFolder) {
+    conditions.push(eq(messages.customFolder, validatedCustomFolder));
+    conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
+  } else if (isSnoozedView) {
+    conditions.push(isNotNull(messages.snoozedUntil));
+    conditions.push(gt(messages.snoozedUntil, nowMs));
+    conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
+  } else if (effectiveFolder && effectiveFolder !== "all") {
     conditions.push(eq(messages.folderRole, effectiveFolder));
+    if (effectiveFolder === "inbox") {
+      conditions.push(or(isNull(messages.customFolder), eq(messages.customFolder, ""))!);
+      conditions.push(or(isNull(messages.snoozedUntil), lte(messages.snoozedUntil, nowMs))!);
+    }
   } else if (!effectiveFolder) {
     if (isStarredView) {
       conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
     } else {
       conditions.push(eq(messages.folderRole, "inbox"));
+      conditions.push(or(isNull(messages.customFolder), eq(messages.customFolder, ""))!);
+      conditions.push(or(isNull(messages.snoozedUntil), lte(messages.snoozedUntil, nowMs))!);
     }
   } else if (effectiveFolder === "all") {
     conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
@@ -205,6 +331,7 @@ export function listMessages(params: ListMessagesParams): {
     total: Number(countRow?.cnt ?? 0),
     unreadInboxCount,
     folderCounts,
+    customFolders,
     messages: rows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
   };
 }
@@ -233,6 +360,9 @@ function toSummaryDto(
     isStarred: row.isStarred,
     isArchived: row.isArchived,
     hasAttachments: row.hasAttachments,
+    snoozedUntil: row.snoozedUntil ?? null,
+    customFolder: row.customFolder ?? null,
+    listUnsubscribeUrl: row.listUnsubscribeUrl ?? null,
     dateMs: row.dateMs,
   };
 }
@@ -342,6 +472,105 @@ export function getDownloadableAttachment(messageId: string, attachmentId: strin
     size: row.size,
     filePath: resolvedFile,
   };
+}
+
+export function getPreviewableAttachment(messageId: string, attachmentId: string): {
+  filename: string;
+  mimeType: string;
+  bytes: Buffer;
+} {
+  const fileInfo = getDownloadableAttachment(messageId, attachmentId);
+  const bytes = fs.readFileSync(fileInfo.filePath);
+  const safeMime = resolveSafePreviewMime(fileInfo.mimeType, fileInfo.filename, bytes);
+  if (!safeMime) {
+    throw new AttachmentAccessError(
+      403,
+      `安全策略禁止在线预览该类型附件（${fileInfo.mimeType}），请下载后在本地查验。`
+    );
+  }
+
+  const ctx = getDbContext();
+  ctx.db
+    .update(attachments)
+    .set({ lastAccessedAt: Date.now() })
+    .where(eq(attachments.id, attachmentId))
+    .run();
+
+  return {
+    filename: fileInfo.filename,
+    mimeType: safeMime,
+    bytes,
+  };
+}
+
+export function snoozeMessage(
+  messageId: string,
+  snoozedUntil: number | null
+): { ok: boolean; snoozedUntil: number | null } {
+  const ctx = getDbContext();
+  const existing = ctx.db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .get();
+  if (!existing) {
+    throw new AttachmentAccessError(404, "邮件不存在");
+  }
+
+  const now = Date.now();
+  if (snoozedUntil !== null) {
+    if (!Number.isInteger(snoozedUntil) || snoozedUntil <= now) {
+      throw new Error("稍后提醒时间必须晚于当前时间。");
+    }
+    if (snoozedUntil > now + 365 * 24 * 60 * 60 * 1000) {
+      throw new Error("稍后提醒时间不能超过未来 365 天。");
+    }
+  }
+
+  ctx.db
+    .update(messages)
+    .set({ snoozedUntil, updatedAt: now })
+    .where(eq(messages.id, messageId))
+    .run();
+
+  return { ok: true, snoozedUntil };
+}
+
+export function moveMessageToCustomFolder(
+  messageId: string,
+  rawCustomFolder: string | null
+): { ok: boolean; customFolder: string | null } {
+  const ctx = getDbContext();
+  const existing = ctx.db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(eq(messages.id, messageId))
+    .get();
+  if (!existing) {
+    throw new AttachmentAccessError(404, "邮件不存在");
+  }
+
+  const nextFolder =
+    rawCustomFolder === null || rawCustomFolder.trim() === ""
+      ? null
+      : validateCustomFolderName(rawCustomFolder);
+
+  ctx.sqlite.transaction(() => {
+    ctx.db
+      .update(messages)
+      .set({ customFolder: nextFolder, updatedAt: Date.now() })
+      .where(eq(messages.id, messageId))
+      .run();
+
+    if (nextFolder) {
+      const stored = readStoredCustomFolderNames();
+      if (!stored.includes(nextFolder)) {
+        writeStoredCustomFolderNames([...stored, nextFolder]);
+      }
+    }
+  })();
+
+  return { ok: true, customFolder: nextFolder };
 }
 
 export class AttachmentAccessError extends Error {

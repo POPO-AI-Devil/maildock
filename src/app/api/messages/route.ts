@@ -27,20 +27,27 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   const accountId = url.searchParams.get("accountId") ?? undefined;
   const folder = url.searchParams.get("folder") ?? undefined;
+  const customFolder = url.searchParams.get("customFolder") ?? undefined;
   const unreadOnly = url.searchParams.get("unread") === "1";
   const starredOnly = url.searchParams.get("starred") === "1";
   const hasAttachments = url.searchParams.get("attachments") === "1";
 
-  const data = listMessages({
-    query,
-    accountId: accountId || undefined,
-    folder: folder || undefined,
-    unreadOnly,
-    starredOnly,
-    hasAttachments,
-    limit,
-    offset,
-  });
+  try {
+    const data = listMessages({
+      query,
+      accountId: accountId || undefined,
+      folder: folder || undefined,
+      customFolder: customFolder || undefined,
+      unreadOnly,
+      starredOnly,
+      hasAttachments,
+      limit,
+      offset,
+    });
 
-  return NextResponse.json(data);
+    return NextResponse.json(data);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : "查询邮件失败";
+    return NextResponse.json({ error: msg }, { status: 400 });
+  }
 }

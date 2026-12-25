@@ -72,6 +72,9 @@ function AccountWizardContent({
   const [badgeColor, setBadgeColor] = useState<AccountBadgeColorKey>(
     initialEditAccount?.badgeColor ?? initialPreset?.defaultColorKey ?? "emerald"
   );
+  const [signatureText, setSignatureText] = useState(
+    initialEditAccount?.signatureText ?? ""
+  );
   const [imapHost, setImapHost] = useState(
     initialEditAccount?.imapHost ?? initialPreset?.imapHost ?? "imap.163.com"
   );
@@ -118,6 +121,7 @@ function AccountWizardContent({
     setDisplayName("");
     setUsername("");
     setSecret("");
+    setSignatureText("");
     setShowSecret(false);
     setShowAdvanced(false);
     setError(null);
@@ -133,6 +137,7 @@ function AccountWizardContent({
     setUsername(acc.username);
     setSecret("");
     setBadgeColor(acc.badgeColor);
+    setSignatureText(acc.signatureText ?? "");
     setImapHost(acc.imapHost);
     setImapPort(acc.imapPort);
     setImapSecurity(acc.imapSecurity);
@@ -156,6 +161,7 @@ function AccountWizardContent({
           username: username.trim() || email.trim(),
           ...(secret.trim() ? { secret: secret.trim() } : {}),
           badgeColor,
+          signatureText,
           imapHost: imapHost.trim(),
           imapPort: Number(imapPort),
           imapSecurity,
@@ -180,6 +186,7 @@ function AccountWizardContent({
           username: username.trim() || undefined,
           secret: secret.trim(),
           badgeColor,
+          signatureText,
           imapHost: imapHost.trim(),
           imapPort: Number(imapPort),
           imapSecurity,
@@ -471,6 +478,20 @@ function AccountWizardContent({
                   })}
                 </div>
               </div>
+
+              {/* Per-account email signature */}
+              <label className="block space-y-1">
+                <span className="text-[12px] font-medium text-[var(--md-text-2)]">
+                  {tr("wizard.signatureLabel")}
+                </span>
+                <textarea
+                  value={signatureText}
+                  onChange={(e) => setSignatureText(e.target.value)}
+                  rows={3}
+                  placeholder={tr("wizard.signaturePlaceholder")}
+                  className="w-full resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                />
+              </label>
 
               {/* Server host/port settings */}
               <div>
