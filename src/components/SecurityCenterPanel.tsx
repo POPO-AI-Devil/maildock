@@ -238,7 +238,8 @@ export function SecurityCenterPanel({
     setTotpNotice(null);
     setTotpBusy(true);
     try {
-      const res = await verifyTotpSetupApi(totpVerifyCode.trim());
+      const normalizedCode = totpVerifyCode.replace(/\s+/g, "");
+      const res = await verifyTotpSetupApi(normalizedCode);
       setTotpSetupData(null);
       setTotpVerifyCode("");
       setRecoveryCodesModal(res.recoveryCodes);
@@ -721,16 +722,18 @@ export function SecurityCenterPanel({
                               <input
                                 type="text"
                                 inputMode="numeric"
-                                maxLength={6}
+                                maxLength={16}
                                 required
                                 value={totpVerifyCode}
                                 onChange={(e) => setTotpVerifyCode(e.target.value)}
-                                placeholder="123456"
+                                placeholder="123 456"
                                 className="w-36 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-1.5 text-center font-mono text-[14px] tracking-widest tabular-nums text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
                               />
                               <button
                                 type="submit"
-                                disabled={totpBusy || totpVerifyCode.trim().length < 6}
+                                disabled={
+                                  totpBusy || totpVerifyCode.replace(/\s+/g, "").length < 6
+                                }
                                 className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
                               >
                                 {totpBusy && <LoaderIcon className="h-3.5 w-3.5" />}
@@ -1010,7 +1013,7 @@ export function SecurityCenterPanel({
           )}
         </div>
         <p className="text-[11.5px] leading-relaxed text-[var(--md-text-2)]">
-          {tr("security.oauthDesc")}
+          {tr("security.oauthDesc")}（{tr("security.oauthTokensEncryptedReady")}）
         </p>
 
         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
@@ -1120,6 +1123,7 @@ export function SecurityCenterPanel({
                   <CheckCircleIcon className="h-3 w-3 shrink-0" />
                   <span>
                     {acc.email} ({acc.oauthProvider ?? acc.provider})
+                    {acc.hasOauthTokens ? ` · ${tr("security.oauthTokensEncryptedReady")}` : ""}
                   </span>
                 </span>
               ))}

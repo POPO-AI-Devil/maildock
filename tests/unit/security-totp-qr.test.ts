@@ -1,10 +1,12 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { maskClientIp, parseDeviceLabel, sanitizeUserAgent } from "@/lib/security/audit";
 import {
   createDefaultAuthOverride,
   getAuthOverrideFilePath,
+  mutateAuthOverride,
   readAuthOverride,
   writeAuthOverride,
 } from "@/lib/security/auth-override";
@@ -259,7 +261,10 @@ describe("TOTP RFC 6238, Recovery Codes, Local QR SVG & Auth Override", () => {
     const tooOldCode = generateTotpCode(secret, baseMs - 60_000);
     const tooNewCode = generateTotpCode(secret, baseMs + 60_000);
 
-    // +-1 window succeeds
+    // +-1 window succeeds (including spaces pasted in code like "123 456")
+    const spacedCurrCode = `${currCode.slice(0, 3)} ${currCode.slice(3)}`;
+    const resSpaced = verifyTotpCode(secret, spacedCurrCode, { nowMs: baseMs });
+    expect(resSpaced.valid).toBe(true);
     const resPrev = verifyTotpCode(secret, prevCode, { nowMs: baseMs });
     expect(resPrev.valid).toBe(true);
     const resCurr = verifyTotpCode(secret, currCode, { nowMs: baseMs });
@@ -370,10 +375,56 @@ describe("TOTP RFC 6238, Recovery Codes, Local QR SVG & Auth Override", () => {
       const qr = generateQrMatrix(sample);
       expect(decodeQrMatrixBytePayload(qr)).toBe(sample);
     }
+
+    // Strict hex color & geometry validation prevents SVG attribute injection
+    const customSvg = generateQrSvg("otpauth://totp/Maildock:a?secret=GEZDGNBVGY3TQOJQ", {
+      darkColor: "#0f172a",
+      lightColor: "#fff",
+      size: 200,
+      margin: 2,
+    });
+    expect(customSvg).toContain('fill="#0f172a"');
+    expect(customSvg).toContain('fill="#fff"');
+
+    for (const badColor of [
+      '" onload="alert(1)',
+      "red",
+      "#12345",
+      "#gggggg",
+      "url(https://evil.com)",
+    ]) {
+      expect(() => generateQrSvg("test", { darkColor: badColor })).toThrow();
+      expect(() => generateQrSvg("test", { lightColor: badColor })).toThrow();
+    }
+    expect(() => generateQrSvg("test", { size: 10 })).toThrow();
+    expect(() => generateQrSvg("test", { margin: -1 })).toThrow();
+
+    // Verify SecurityCenterPanel relaxes maxLength to allow spaced TOTP paste
+    const secPanelSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/SecurityCenterPanel.tsx"),
+      "utf8"
+    );
+    expect(secPanelSrc).toContain("maxLength={16}");
+    expect(secPanelSrc).not.toContain("dangerouslySetInnerHTML");
   });
 
-  it("stores encrypted auth-override.enc in isolated keyDir with 0600 mode and fails closed on tampering", () => {
+  it("supports atomic mutateAuthOverride decision+write and stores encrypted auth-override.enc in isolated keyDir", () => {
     expect(readAuthOverride()).toBeNull();
+    // Atomic decision without write when rejected
+    const noWrite = mutateAuthOverride((cur) => ({
+      result: { allowed: !cur.totpEnabled, wrote: false },
+    }));
+    expect(noWrite).toEqual({ allowed: true, wrote: false });
+    expect(readAuthOverride()).toBeNull();
+
+    // Atomic decision + write
+    const didWrite = mutateAuthOverride((cur) => ({
+      next: { ...cur, pendingTotpSecret: "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ" },
+      result: true,
+    }));
+    expect(didWrite).toBe(true);
+    expect(readAuthOverride()?.pendingTotpSecret).toBe("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    fs.unlinkSync(getAuthOverrideFilePath());
     const overridePath = getAuthOverrideFilePath();
     expect(overridePath.startsWith(fs.realpathSync(env.secretsDir))).toBe(true);
     expect(overridePath.startsWith(fs.realpathSync(env.dataDir))).toBe(false);

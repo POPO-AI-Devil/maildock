@@ -12,7 +12,7 @@ import {
   verifyOnlineLoginCredentials,
   verifyTotpChallengeToken,
 } from "@/lib/security/auth";
-import { readAuthOverride, updateAuthOverride } from "@/lib/security/auth-override";
+import { mutateAuthOverride, readAuthOverride } from "@/lib/security/auth-override";
 import { SecurityConfigError } from "@/lib/security/config-isolation";
 import {
   guardMutatingRequest,
@@ -48,6 +48,10 @@ const challengeStepSchema = z
   });
 
 const loginPayloadSchema = z.union([challengeStepSchema, passwordStepSchema]);
+
+type SecondFactorOutcome =
+  | { ok: true; method: "totp" | "recovery_code"; remainingRecoveryCodes?: number }
+  | { ok: false; replayed: boolean; error: string };
 
 function issueSessionResponse(params: {
   username: string;
@@ -85,6 +89,18 @@ function issueSessionResponse(params: {
     ...buildSessionCookieAttributes(true, false),
   });
   return res;
+}
+
+function buildSecondFactorExtra(
+  outcome: Extract<SecondFactorOutcome, { ok: true }>
+): Record<string, unknown> | undefined {
+  if (outcome.method === "recovery_code") {
+    return {
+      usedRecoveryCode: true,
+      remainingRecoveryCodes: outcome.remainingRecoveryCodes,
+    };
+  }
+  return undefined;
 }
 
 function buildRateLimitedResponse(params: {
@@ -126,63 +142,73 @@ function verifySecondFactorForUser(params: {
   totpCode?: string;
   recoveryCode?: string;
   unifiedCode?: string;
-}):
-  | { ok: true; method: "totp" | "recovery_code"; remainingRecoveryCodes?: number }
-  | { ok: false; replayed: boolean; error: string } {
-  const override = readAuthOverride();
-  if (!override?.totpEnabled || !override.totpSecret) {
-    return { ok: false, replayed: false, error: "当前账号未开启两步验证。" };
-  }
-
-  const normalizedUnified = params.unifiedCode?.trim().replace(/\s+/g, "");
-  const isSixDigits = Boolean(normalizedUnified && /^\d{6}$/.test(normalizedUnified));
-
-  // Prefer TOTP when totpCode is given or unified code is 6 digits
-  const candidateTotp = params.totpCode ?? (isSixDigits ? normalizedUnified : undefined);
-  if (candidateTotp !== undefined) {
-    const totpResult = verifyTotpCode(override.totpSecret, candidateTotp, {
-      lastUsedStep: override.totpLastUsedStep,
-    });
-    if (totpResult.valid) {
-      updateAuthOverride((cur) => ({
-        ...cur,
-        totpLastUsedStep: totpResult.matchedStep,
-      }));
-      return { ok: true, method: "totp" };
-    }
-    if (totpResult.reason === "replayed") {
+}): SecondFactorOutcome {
+  return mutateAuthOverride((cur) => {
+    if (!cur.totpEnabled || !cur.totpSecret) {
       return {
-        ok: false,
-        replayed: true,
-        error: "该动态验证码已被使用，请等待下一个 30 秒周期后重试。",
+        result: { ok: false as const, replayed: false, error: "当前账号未开启两步验证。" },
       };
     }
-    // If unifiedCode was explicitly 6 digits, do not fall through unless recovery code is also 6 digits (ours are 10 chars)
-    if (params.totpCode !== undefined || isSixDigits) {
-      return { ok: false, replayed: false, error: "动态验证码或恢复码错误" };
-    }
-  }
 
-  const candidateRecovery = params.recoveryCode ?? (!isSixDigits ? normalizedUnified : undefined);
-  if (candidateRecovery !== undefined) {
-    const recoveryResult = verifyAndConsumeRecoveryCode(
-      candidateRecovery,
-      override.recoveryCodeHashes
-    );
-    if (recoveryResult.valid) {
-      updateAuthOverride((cur) => ({
-        ...cur,
-        recoveryCodeHashes: recoveryResult.remainingHashes,
-      }));
-      return {
-        ok: true,
-        method: "recovery_code",
-        remainingRecoveryCodes: recoveryResult.remainingHashes.length,
-      };
-    }
-  }
+    const normalizedUnified = params.unifiedCode?.trim().replace(/\s+/g, "");
+    const isSixDigits = Boolean(normalizedUnified && /^\d{6}$/.test(normalizedUnified));
 
-  return { ok: false, replayed: false, error: "动态验证码或恢复码错误" };
+    // Prefer TOTP when totpCode is given or unified code is 6 digits
+    const candidateTotp = params.totpCode ?? (isSixDigits ? normalizedUnified : undefined);
+    if (candidateTotp !== undefined) {
+      const totpResult = verifyTotpCode(cur.totpSecret, candidateTotp, {
+        lastUsedStep: cur.totpLastUsedStep,
+      });
+      if (totpResult.valid) {
+        return {
+          next: {
+            ...cur,
+            totpLastUsedStep: totpResult.matchedStep,
+          },
+          result: { ok: true as const, method: "totp" as const },
+        };
+      }
+      if (totpResult.reason === "replayed") {
+        return {
+          result: {
+            ok: false as const,
+            replayed: true,
+            error: "该动态验证码已被使用，请等待下一个 30 秒周期后重试。",
+          },
+        };
+      }
+      if (params.totpCode !== undefined || isSixDigits) {
+        return {
+          result: { ok: false as const, replayed: false, error: "动态验证码或恢复码错误" },
+        };
+      }
+    }
+
+    const candidateRecovery = params.recoveryCode ?? (!isSixDigits ? normalizedUnified : undefined);
+    if (candidateRecovery !== undefined) {
+      const recoveryResult = verifyAndConsumeRecoveryCode(
+        candidateRecovery,
+        cur.recoveryCodeHashes
+      );
+      if (recoveryResult.valid) {
+        return {
+          next: {
+            ...cur,
+            recoveryCodeHashes: recoveryResult.remainingHashes,
+          },
+          result: {
+            ok: true as const,
+            method: "recovery_code" as const,
+            remainingRecoveryCodes: recoveryResult.remainingHashes.length,
+          },
+        };
+      }
+    }
+
+    return {
+      result: { ok: false as const, replayed: false, error: "动态验证码或恢复码错误" },
+    };
+  });
 }
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -287,13 +313,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         clientIp,
         userAgent,
         detail: secondFactor.method,
-        extraJson:
-          secondFactor.method === "recovery_code"
-            ? {
-                usedRecoveryCode: true,
-                remainingRecoveryCodes: secondFactor.remainingRecoveryCodes,
-              }
-            : undefined,
+        extraJson: buildSecondFactorExtra(secondFactor),
       });
     }
 
@@ -355,6 +375,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
           clientIp,
           userAgent,
           detail: secondFactor.method,
+          extraJson: buildSecondFactorExtra(secondFactor),
         });
       }
 

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { logger } from "@/lib/logger";
+import { logger, redactString } from "@/lib/logger";
 import { recordAuthAuditLog } from "@/lib/security/audit";
 import {
   authenticateRequestSession,
@@ -9,6 +9,7 @@ import {
 } from "@/lib/security/http-guard";
 import {
   OAUTH_TX_COOKIE_NAME,
+  OAuthError,
   buildOAuthTxCookieAttributes,
   exchangeOAuthCodeAndResolveProfile,
   parseOAuthProvider,
@@ -60,13 +61,16 @@ export async function GET(
     );
   }
 
+  let sessionId: string | null = null;
   let sessionUsername: string | null = null;
   let clientIp = "direct";
   if (cfg.config.mode === "online") {
     const auth = authenticateRequestSession(req, cfg.config, { touchLastSeen: false });
-    if (auth.ok && auth.session) {
-      sessionUsername = auth.session.username;
+    if (!auth.ok || !auth.session) {
+      return auth.ok ? NextResponse.json({ error: "未登录" }, { status: 401 }) : auth.response;
     }
+    sessionId = auth.session.id;
+    sessionUsername = auth.session.username;
     clientIp = extractOnlineClientIp(req, cfg.config.trustProxy);
   }
   const userAgent = req.headers.get("user-agent");
@@ -77,6 +81,8 @@ export async function GET(
     rawCookie,
     expectedProvider: provider,
     returnedState,
+    currentSessionId: sessionId,
+    isOnline,
   });
 
   if (!stateCheck.ok) {
@@ -101,13 +107,16 @@ export async function GET(
 
   const providerError = req.nextUrl.searchParams.get("error")?.trim();
   if (providerError) {
-    const errDesc = req.nextUrl.searchParams.get("error_description")?.trim() || providerError;
+    const safeProviderError = redactString(providerError);
+    const errDesc = redactString(
+      req.nextUrl.searchParams.get("error_description")?.trim() || safeProviderError
+    );
     recordAuthAuditLog({
       eventType: "oauth_connect_failed",
       username: sessionUsername,
       ip: clientIp,
       userAgent,
-      detail: `provider=${provider}, error=${providerError}`,
+      detail: `provider=${provider}, error=${safeProviderError.slice(0, 120)}`,
     });
     if (prefersHtmlRedirect(req)) {
       const target = new URL("/", baseOrigin);
@@ -204,19 +213,22 @@ export async function GET(
       isOnline
     );
   } catch (err) {
-    const message = err instanceof Error ? err.message : "OAuth2 授权回调处理失败";
+    const rawMessage = err instanceof Error ? err.message : "OAuth2 授权回调处理失败";
+    const safeMessage = redactString(rawMessage);
+    const status = err instanceof OAuthError ? err.status : 400;
+
     recordAuthAuditLog({
       eventType: "oauth_connect_failed",
       username: sessionUsername,
       ip: clientIp,
       userAgent,
-      detail: `provider=${provider}, reason=${message.slice(0, 120)}`,
+      detail: `provider=${provider}, reason=${safeMessage.slice(0, 120)}`,
     });
-    logger.warn("OAuth2 callback exchange failed", { provider, error: message });
+    logger.warn("OAuth2 callback exchange failed", { provider, error: safeMessage });
 
     if (prefersHtmlRedirect(req)) {
       const target = new URL("/", baseOrigin);
-      target.searchParams.set("oauthError", message);
+      target.searchParams.set("oauthError", safeMessage);
       target.searchParams.set("provider", provider);
       return clearTxCookie(
         NextResponse.redirect(target, { status: 302, headers: { "Cache-Control": "no-store" } }),
@@ -226,8 +238,8 @@ export async function GET(
 
     return clearTxCookie(
       NextResponse.json(
-        { error: message },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
+        { error: safeMessage },
+        { status, headers: { "Cache-Control": "no-store" } }
       ),
       isOnline
     );

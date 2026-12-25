@@ -16,6 +16,11 @@ import {
 } from "@/lib/security/http-guard";
 import { extractOnlineClientIp } from "@/lib/security/online-request";
 import { MIN_AUTH_PASSWORD_LENGTH, hashPasswordScrypt } from "@/lib/security/password";
+import {
+  checkSensitiveAuthRateLimit,
+  clearSensitiveAuthRateLimit,
+  recordFailedSensitiveAuthAttempt,
+} from "@/lib/security/rate-limit";
 
 const changePasswordSchema = z.object({
   currentPassword: z.string().min(1, "请输入当前登录密码").max(512),
@@ -45,6 +50,33 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return auth.ok ? NextResponse.json({ error: "未登录" }, { status: 401 }) : auth.response;
   }
 
+  const clientIp = extractOnlineClientIp(req, cfg.config.trustProxy);
+  const userAgent = req.headers.get("user-agent");
+
+  const rateCheck = checkSensitiveAuthRateLimit(clientIp, auth.session.id);
+  if (!rateCheck.allowed) {
+    recordAuthAuditLog({
+      eventType: "password_change_rate_limited",
+      username: auth.session.username,
+      ip: clientIp,
+      userAgent,
+      detail: `retry_after=${rateCheck.retryAfterSeconds}s`,
+    });
+    return NextResponse.json(
+      {
+        error: `修改密码验证失败次数过多，请在 ${rateCheck.retryAfterSeconds} 秒后重试。`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rateCheck.retryAfterSeconds),
+          "Cache-Control": "no-store",
+        },
+      }
+    );
+  }
+
   const rawBody = await readBoundedJsonBody(req, 16 * 1024);
   if (!rawBody.ok) {
     return NextResponse.json({ error: rawBody.error }, { status: rawBody.status });
@@ -63,9 +95,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "密码参数格式无效" }, { status: 400 });
   }
 
-  const clientIp = extractOnlineClientIp(req, cfg.config.trustProxy);
-  const userAgent = req.headers.get("user-agent");
-
   try {
     const currentValid = verifyOnlineLoginCredentials(
       auth.session.username,
@@ -74,6 +103,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     );
 
     if (!currentValid) {
+      recordFailedSensitiveAuthAttempt(clientIp, auth.session.id);
       recordAuthAuditLog({
         eventType: "password_change_failure",
         username: auth.session.username,
@@ -86,6 +116,8 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
+
+    clearSensitiveAuthRateLimit(clientIp, auth.session.id);
 
     const nextHash = hashPasswordScrypt(parsed.newPassword);
     updateAuthOverride((cur) => ({

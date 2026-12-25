@@ -143,15 +143,35 @@ export function writeAuthOverride(config: AuthOverrideConfig): AuthOverrideConfi
   return validated;
 }
 
+export interface AuthOverrideMutation<TResult = unknown> {
+  next?: AuthOverrideConfig;
+  result: TResult;
+}
+
+/**
+ * Atomically evaluates and conditionally updates `auth-override.enc` from a single read snapshot.
+ */
+export function mutateAuthOverride<TMutation extends AuthOverrideMutation>(
+  mutator: (current: AuthOverrideConfig) => TMutation
+): TMutation["result"] {
+  const nowMs = Date.now();
+  const current = readAuthOverride() ?? createDefaultAuthOverride(nowMs);
+  const outcome = mutator(current);
+  if (outcome.next !== undefined) {
+    writeAuthOverride({
+      ...outcome.next,
+      version: 1,
+      updatedAt: nowMs,
+    });
+  }
+  return outcome.result;
+}
+
 export function updateAuthOverride(
   updater: (current: AuthOverrideConfig) => AuthOverrideConfig
 ): AuthOverrideConfig {
-  const nowMs = Date.now();
-  const current = readAuthOverride() ?? createDefaultAuthOverride(nowMs);
-  const next = updater(current);
-  return writeAuthOverride({
-    ...next,
-    version: 1,
-    updatedAt: nowMs,
+  return mutateAuthOverride((current) => {
+    const next = updater(current);
+    return { next, result: next };
   });
 }

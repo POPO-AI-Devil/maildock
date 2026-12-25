@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { recordAuthAuditLog } from "@/lib/security/audit";
-import { readAuthOverride, updateAuthOverride } from "@/lib/security/auth-override";
+import { mutateAuthOverride } from "@/lib/security/auth-override";
 import { SecurityConfigError } from "@/lib/security/config-isolation";
 import {
   authenticateRequestSession,
@@ -13,7 +13,7 @@ import { extractOnlineClientIp } from "@/lib/security/online-request";
 import { generateRecoveryCodes, verifyTotpCode } from "@/lib/security/totp";
 
 const verifySchema = z.object({
-  code: z.string().trim().min(1, "请输入 6 位动态验证码").max(16),
+  code: z.string().trim().min(1, "请输入 6 位动态验证码").max(32),
 });
 
 export async function POST(req: NextRequest): Promise<NextResponse> {
@@ -57,46 +57,61 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const userAgent = req.headers.get("user-agent");
 
   try {
-    const existing = readAuthOverride();
-    if (existing?.totpEnabled) {
-      return NextResponse.json(
-        { error: "两步验证已开启。" },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
-      );
-    }
+    const verifyOutcome = mutateAuthOverride((cur) => {
+      if (cur.totpEnabled) {
+        return { result: { ok: false as const, kind: "already_enabled" as const } };
+      }
+      if (!cur.pendingTotpSecret) {
+        return { result: { ok: false as const, kind: "no_pending_secret" as const } };
+      }
 
-    const pendingSecret = existing?.pendingTotpSecret;
-    if (!pendingSecret) {
-      return NextResponse.json(
-        { error: "尚未初始化两步验证密钥，请先生成绑定二维码。" },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
-      );
-    }
+      const check = verifyTotpCode(cur.pendingTotpSecret, parsed.code);
+      if (!check.valid) {
+        return {
+          result: { ok: false as const, kind: "invalid_code" as const, reason: check.reason },
+        };
+      }
 
-    const check = verifyTotpCode(pendingSecret, parsed.code);
-    if (!check.valid) {
+      const { plainCodes, hashes } = generateRecoveryCodes(8);
+      return {
+        next: {
+          ...cur,
+          totpSecret: cur.pendingTotpSecret,
+          pendingTotpSecret: null,
+          totpEnabled: true,
+          totpLastUsedStep: check.matchedStep,
+          recoveryCodeHashes: hashes,
+        },
+        result: { ok: true as const, plainCodes },
+      };
+    });
+
+    if (!verifyOutcome.ok) {
+      if (verifyOutcome.kind === "already_enabled") {
+        return NextResponse.json(
+          { error: "两步验证已开启。" },
+          { status: 400, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      if (verifyOutcome.kind === "no_pending_secret") {
+        return NextResponse.json(
+          { error: "尚未初始化两步验证密钥，请先生成绑定二维码。" },
+          { status: 400, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
       recordAuthAuditLog({
         eventType: "totp_enable_failure",
         username: auth.session.username,
         ip: clientIp,
         userAgent,
-        detail: check.reason,
+        detail: verifyOutcome.reason,
       });
       return NextResponse.json(
         { error: "6 位动态验证码错误，请确认验证器时间同步后重试。" },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
-
-    const { plainCodes, hashes } = generateRecoveryCodes(8);
-    updateAuthOverride((cur) => ({
-      ...cur,
-      totpSecret: pendingSecret,
-      pendingTotpSecret: null,
-      totpEnabled: true,
-      totpLastUsedStep: check.matchedStep,
-      recoveryCodeHashes: hashes,
-    }));
 
     recordAuthAuditLog({
       eventType: "totp_enabled",
@@ -109,7 +124,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       {
         ok: true,
         totpEnabled: true,
-        recoveryCodes: plainCodes,
+        recoveryCodes: verifyOutcome.plainCodes,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
     );

@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { recordAuthAuditLog } from "@/lib/security/audit";
 import { verifyOnlineLoginCredentials } from "@/lib/security/auth";
-import { readAuthOverride, updateAuthOverride } from "@/lib/security/auth-override";
+import { mutateAuthOverride } from "@/lib/security/auth-override";
 import { SecurityConfigError } from "@/lib/security/config-isolation";
 import {
   authenticateRequestSession,
@@ -11,6 +11,11 @@ import {
   readBoundedJsonBody,
 } from "@/lib/security/http-guard";
 import { extractOnlineClientIp } from "@/lib/security/online-request";
+import {
+  checkSensitiveAuthRateLimit,
+  clearSensitiveAuthRateLimit,
+  recordFailedSensitiveAuthAttempt,
+} from "@/lib/security/rate-limit";
 import { verifyAndConsumeRecoveryCode, verifyTotpCode } from "@/lib/security/totp";
 
 const disableSchema = z
@@ -43,6 +48,33 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return auth.ok ? NextResponse.json({ error: "未登录" }, { status: 401 }) : auth.response;
   }
 
+  const clientIp = extractOnlineClientIp(req, cfg.config.trustProxy);
+  const userAgent = req.headers.get("user-agent");
+
+  const rateCheck = checkSensitiveAuthRateLimit(clientIp, auth.session.id);
+  if (!rateCheck.allowed) {
+    recordAuthAuditLog({
+      eventType: "totp_disable_rate_limited",
+      username: auth.session.username,
+      ip: clientIp,
+      userAgent,
+      detail: `retry_after=${rateCheck.retryAfterSeconds}s`,
+    });
+    return NextResponse.json(
+      {
+        error: `关闭两步验证失败次数过多，请在 ${rateCheck.retryAfterSeconds} 秒后重试。`,
+        retryAfterSeconds: rateCheck.retryAfterSeconds,
+      },
+      {
+        status: 429,
+        headers: {
+          "Retry-After": String(rateCheck.retryAfterSeconds),
+          "Cache-Control": "no-store",
+        },
+      }
+    );
+  }
+
   const rawBody = await readBoundedJsonBody(req, 16 * 1024);
   if (!rawBody.ok) {
     return NextResponse.json({ error: rawBody.error }, { status: rawBody.status });
@@ -61,24 +93,14 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "参数格式无效" }, { status: 400 });
   }
 
-  const clientIp = extractOnlineClientIp(req, cfg.config.trustProxy);
-  const userAgent = req.headers.get("user-agent");
-
   try {
-    const existing = readAuthOverride();
-    if (!existing?.totpEnabled || !existing.totpSecret) {
-      return NextResponse.json(
-        { error: "当前尚未开启两步验证。" },
-        { status: 400, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
     const passwordOk = verifyOnlineLoginCredentials(
       auth.session.username,
       parsed.currentPassword,
       cfg.config
     );
     if (!passwordOk) {
+      recordFailedSensitiveAuthAttempt(clientIp, auth.session.id);
       recordAuthAuditLog({
         eventType: "totp_disable_failure",
         username: auth.session.username,
@@ -95,53 +117,82 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     const rawCode = (parsed.totpCode ?? parsed.recoveryCode ?? parsed.code ?? "").trim();
     const isSixDigits = /^\d{6}$/.test(rawCode.replace(/\s+/g, ""));
 
-    let factorVerified = false;
-    let replayed = false;
-
-    if (parsed.totpCode || isSixDigits) {
-      const totpRes = verifyTotpCode(existing.totpSecret, rawCode, {
-        lastUsedStep: existing.totpLastUsedStep,
-      });
-      if (totpRes.valid) {
-        factorVerified = true;
-      } else if (totpRes.reason === "replayed") {
-        replayed = true;
+    const outcome = mutateAuthOverride((cur) => {
+      if (!cur.totpEnabled || !cur.totpSecret) {
+        return { result: { ok: false as const, reason: "not_enabled" as const } };
       }
-    }
 
-    if (!factorVerified && !replayed && (parsed.recoveryCode || !isSixDigits)) {
-      const recRes = verifyAndConsumeRecoveryCode(rawCode, existing.recoveryCodeHashes);
-      if (recRes.valid) {
-        factorVerified = true;
+      let factorVerified = false;
+      let replayed = false;
+
+      if (parsed.totpCode || isSixDigits) {
+        const totpRes = verifyTotpCode(cur.totpSecret, rawCode, {
+          lastUsedStep: cur.totpLastUsedStep,
+        });
+        if (totpRes.valid) {
+          factorVerified = true;
+        } else if (totpRes.reason === "replayed") {
+          replayed = true;
+        }
       }
-    }
 
-    if (!factorVerified) {
+      if (!factorVerified && !replayed && (parsed.recoveryCode || !isSixDigits)) {
+        const recRes = verifyAndConsumeRecoveryCode(rawCode, cur.recoveryCodeHashes);
+        if (recRes.valid) {
+          factorVerified = true;
+        }
+      }
+
+      if (!factorVerified) {
+        return {
+          result: {
+            ok: false as const,
+            reason: replayed ? ("replayed" as const) : ("invalid_code" as const),
+          },
+        };
+      }
+
+      return {
+        next: {
+          ...cur,
+          totpSecret: null,
+          pendingTotpSecret: null,
+          totpEnabled: false,
+          totpLastUsedStep: null,
+          recoveryCodeHashes: [],
+        },
+        result: { ok: true as const },
+      };
+    });
+
+    if (!outcome.ok) {
+      if (outcome.reason === "not_enabled") {
+        return NextResponse.json(
+          { error: "当前尚未开启两步验证。" },
+          { status: 400, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+
+      recordFailedSensitiveAuthAttempt(clientIp, auth.session.id);
       recordAuthAuditLog({
         eventType: "totp_disable_failure",
         username: auth.session.username,
         ip: clientIp,
         userAgent,
-        detail: replayed ? "totp_replayed" : "invalid_code",
+        detail: outcome.reason === "replayed" ? "totp_replayed" : "invalid_code",
       });
       return NextResponse.json(
         {
-          error: replayed
-            ? "该动态验证码已被使用，请等待下一个 30 秒周期或改用恢复码。"
-            : "动态验证码或恢复码错误。",
+          error:
+            outcome.reason === "replayed"
+              ? "该动态验证码已被使用，请等待下一个 30 秒周期或改用恢复码。"
+              : "动态验证码或恢复码错误。",
         },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    updateAuthOverride((cur) => ({
-      ...cur,
-      totpSecret: null,
-      pendingTotpSecret: null,
-      totpEnabled: false,
-      totpLastUsedStep: null,
-      recoveryCodeHashes: [],
-    }));
+    clearSensitiveAuthRateLimit(clientIp, auth.session.id);
 
     recordAuthAuditLog({
       eventType: "totp_disabled",

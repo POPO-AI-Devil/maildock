@@ -1,7 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { guardReadRequest, loadRuntimeConfigSafe } from "@/lib/security/http-guard";
+import {
+  authenticateRequestSession,
+  guardReadRequest,
+  loadRuntimeConfigSafe,
+} from "@/lib/security/http-guard";
 import {
   OAUTH_TX_COOKIE_NAME,
+  OAuthError,
   buildOAuthCallbackUrl,
   buildOAuthTxCookieAttributes,
   getOAuthProviderPublicStatus,
@@ -29,6 +34,15 @@ export async function GET(
     );
   }
 
+  let sessionId: string | null = null;
+  if (cfg.config.mode === "online") {
+    const auth = authenticateRequestSession(req, cfg.config, { touchLastSeen: false });
+    if (!auth.ok || !auth.session) {
+      return auth.ok ? NextResponse.json({ error: "未登录" }, { status: 401 }) : auth.response;
+    }
+    sessionId = auth.session.id;
+  }
+
   const baseOrigin = resolveOAuthBaseOrigin(req, cfg.config);
   const status = getOAuthProviderPublicStatus(provider, baseOrigin);
 
@@ -47,20 +61,32 @@ export async function GET(
   }
 
   const accountId = req.nextUrl.searchParams.get("accountId")?.trim() || null;
-  const started = startOAuthAuthorization({
-    provider,
-    baseOrigin,
-    accountId,
-  });
 
-  const res = NextResponse.redirect(started.authorizationUrl, {
-    status: 302,
-    headers: { "Cache-Control": "no-store" },
-  });
-  res.cookies.set({
-    name: OAUTH_TX_COOKIE_NAME,
-    value: started.sealedCookie,
-    ...buildOAuthTxCookieAttributes(cfg.config.mode === "online", false),
-  });
-  return res;
+  try {
+    const started = startOAuthAuthorization({
+      provider,
+      baseOrigin,
+      accountId,
+      sessionId,
+    });
+
+    const res = NextResponse.redirect(started.authorizationUrl, {
+      status: 302,
+      headers: { "Cache-Control": "no-store" },
+    });
+    res.cookies.set({
+      name: OAUTH_TX_COOKIE_NAME,
+      value: started.sealedCookie,
+      ...buildOAuthTxCookieAttributes(cfg.config.mode === "online", false),
+    });
+    return res;
+  } catch (err) {
+    if (err instanceof OAuthError) {
+      return NextResponse.json(
+        { error: err.message, code: err.code },
+        { status: err.status, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+    throw err;
+  }
 }

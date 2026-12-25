@@ -7,7 +7,7 @@ const SECRET_STRING_PATTERNS: Array<[RegExp, string]> = [
   [/\bt1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b/g, "[REDACTED_CHALLENGE_TOKEN]"],
   [/(Bearer\s+)[A-Za-z0-9._~+/=-]+/gi, "$1[REDACTED]"],
   [/((?:PASS|LOGIN|PLAIN)\s+)[^\r\n]+/gi, "$1[REDACTED]"],
-  [/(password|passwordHash|secret|authCode|token|masterKey|sessionSecret|maildock_session|maildock_oauth_tx|client_secret|code_verifier|refresh_token|access_token)=([^&\s;]+)/gi, "$1=[REDACTED]"],
+  [/(password|passwordHash|secret|authCode|token|masterKey|sessionSecret|maildock_session|maildock_oauth_tx|client_secret|code_verifier|refresh_token|access_token|id_token)=([^&\s;]+)/gi, "$1=[REDACTED]"],
 ];
 
 export function redactString(input: string): string {

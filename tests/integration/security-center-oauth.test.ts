@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import fs from "node:fs";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
@@ -19,10 +20,12 @@ import { getDbContext } from "@/db";
 import { accounts, authAuditLogs, sessions } from "@/db/schema";
 import { SESSION_COOKIE_NAME } from "@/lib/security/auth";
 import { getAuthOverrideFilePath, readAuthOverride } from "@/lib/security/auth-override";
+import { encryptSecret } from "@/lib/security/crypto";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from "@/lib/security/http-guard";
 import {
   OAUTH_TX_COOKIE_NAME,
   decryptAccountOAuthTokens,
+  getValidOAuthAccessToken,
 } from "@/lib/security/oauth";
 import { hashPasswordScrypt } from "@/lib/security/password";
 import { clearLoginRateLimit } from "@/lib/security/rate-limit";
@@ -757,7 +760,11 @@ describe("Security Center (Web Password Override, TOTP 2FA, Sessions/Audit) & OA
 
     // 5. Valid cross-site top-level browser redirect from Google exchanges PKCE code and saves encrypted tokens
     const fakeIdPayload = Buffer.from(
-      JSON.stringify({ email: "Alice.Gmail@gmail.com", name: "Alice Google" }),
+      JSON.stringify({
+        email: "Alice.Gmail@gmail.com",
+        email_verified: true,
+        name: "Alice Google",
+      }),
       "utf8"
     ).toString("base64url");
     const fakeIdToken = `hdr.${fakeIdPayload}.sig`;
@@ -980,5 +987,482 @@ describe("Security Center (Web Password Override, TOTP 2FA, Sessions/Audit) & OA
     const bundle = decryptAccountOAuthTokens(row.id, row.encryptedOauthTokens!);
     expect(bundle.accessToken).toBe("EwA.outlook-access-2");
     expect(bundle.refreshToken).toBe("M.R3_BL2.outlook-refresh-1");
+  });
+
+  it("enforces [M-1/M-2] OAuth2 existingAccountId validation, online sessionHash binding, email_verified checks, fetch timeout, and [H-1] getValidOAuthAccessToken refresh", async () => {
+    process.env.MAILDOCK_GOOGLE_CLIENT_ID = "google-client-id-123";
+    process.env.MAILDOCK_GOOGLE_CLIENT_SECRET = "google-super-secret-xyz";
+    const csrf = await obtainCsrf();
+
+    // Two distinct online sessions for the same user
+    const loginA = await loginWithPassword(INITIAL_PW, csrf, {
+      "x-forwarded-for": "203.0.113.10",
+    });
+    const loginB = await loginWithPassword(INITIAL_PW, csrf, {
+      "x-forwarded-for": "203.0.113.20",
+    });
+    const tokenA = extractCookie(loginA, SESSION_COOKIE_NAME);
+    const tokenB = extractCookie(loginB, SESSION_COOKIE_NAME);
+    const cookieA = `${CSRF_COOKIE_NAME}=${csrf.csrfNonce}; ${SESSION_COOKIE_NAME}=${tokenA}`;
+    const cookieB = `${CSRF_COOKIE_NAME}=${csrf.csrfNonce}; ${SESSION_COOKIE_NAME}=${tokenB}`;
+
+    // Seed a 163 account and a Gmail account in SQLite
+    const now = Date.now();
+    const acc163Id = crypto.randomUUID();
+    const accGmailId = crypto.randomUUID();
+    const ctx = getDbContext();
+    ctx.db
+      .insert(accounts)
+      .values([
+        {
+          id: acc163Id,
+          email: "user@163.com",
+          displayName: "163 Account",
+          provider: "163",
+          imapHost: "imap.163.com",
+          imapPort: 993,
+          imapSecurity: "tls",
+          smtpHost: "smtp.163.com",
+          smtpPort: 465,
+          smtpSecurity: "tls",
+          username: "user@163.com",
+          encryptedSecret: encryptSecret("s1", `account:${acc163Id}:secret`),
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: accGmailId,
+          email: "target@gmail.com",
+          displayName: "Target Gmail",
+          provider: "gmail",
+          imapHost: "imap.gmail.com",
+          imapPort: 993,
+          imapSecurity: "tls",
+          smtpHost: "smtp.gmail.com",
+          smtpPort: 465,
+          smtpSecurity: "tls",
+          username: "target@gmail.com",
+          encryptedSecret: encryptSecret("s2", `account:${accGmailId}:secret`),
+          createdAt: now,
+          updatedAt: now,
+        },
+      ])
+      .run();
+
+    // [M-1] Nonexistent existingAccountId rejected at /start with 404
+    const missingAccStart = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${crypto.randomUUID()}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(missingAccStart.status).toBe(404);
+
+    // [M-1] Provider mismatch (163 account passed to gmail start) rejected with 409
+    const providerMismatchStart = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${acc163Id}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(providerMismatchStart.status).toBe(409);
+
+    // Valid target account start from Session A
+    const startA = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(startA.status).toBe(302);
+    const stateA = new URL(startA.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA = extractCookie(startA, OAUTH_TX_COOKIE_NAME);
+
+    // [M-1] Cross-session replay: Session B replaying Session A's transaction cookie is blocked with 403
+    const crossSessionReplay = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c1&state=${stateA}`, {
+        headers: {
+          cookie: `${cookieB}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(crossSessionReplay.status).toBe(403);
+    expect((await crossSessionReplay.json() as { reason: string }).reason).toBe("session_mismatch");
+
+    // [M-1] Email mismatch on callback when re-authorizing existingAccountId -> rejected 409
+    const startA2 = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    const stateA2 = new URL(startA2.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA2 = extractCookie(startA2, OAUTH_TX_COOKIE_NAME);
+
+    const otherGmailIdToken = `hdr.${Buffer.from(
+      JSON.stringify({ email: "attacker@gmail.com", email_verified: true }),
+      "utf8"
+    ).toString("base64url")}.sig`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          access_token: "ya29.attacker",
+          refresh_token: "1//attacker-refresh",
+          token_type: "Bearer",
+          expires_in: 3600,
+          id_token: otherGmailIdToken,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    const emailConflictRes = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c2&state=${stateA2}`, {
+        headers: {
+          cookie: `${cookieA}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA2}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(emailConflictRes.status).toBe(409);
+    // Target account remains untouched
+    expect(
+      ctx.db.select().from(accounts).where(eq(accounts.id, accGmailId)).get()?.encryptedOauthTokens
+    ).toBeNull();
+
+    // [M-2] email_verified=false rejected with 403
+    const startA3 = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    const stateA3 = new URL(startA3.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA3 = extractCookie(startA3, OAUTH_TX_COOKIE_NAME);
+    const unverifiedIdToken = `hdr.${Buffer.from(
+      JSON.stringify({ email: "target@gmail.com", email_verified: false }),
+      "utf8"
+    ).toString("base64url")}.sig`;
+    vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          access_token: "ya29.unverified",
+          token_type: "Bearer",
+          expires_in: 3600,
+          id_token: unverifiedIdToken,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    const unverifiedRes = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c3&state=${stateA3}`, {
+        headers: {
+          cookie: `${cookieA}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA3}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(unverifiedRes.status).toBe(403);
+
+    // [M-2] id_token missing email_verified falls back to userInfoUrl, rejects if userInfoUrl omits email_verified, and rejects invalid email
+    const startA4 = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    const stateA4 = new URL(startA4.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA4 = extractCookie(startA4, OAUTH_TX_COOKIE_NAME);
+    const noVerifiedIdToken = `hdr.${Buffer.from(
+      JSON.stringify({ email: "target@gmail.com" }),
+      "utf8"
+    ).toString("base64url")}.sig`;
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            access_token: "ya29.t1",
+            token_type: "Bearer",
+            expires_in: 3600,
+            id_token: noVerifiedIdToken,
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({ email: "target@gmail.com" }), // Missing email_verified=true
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    const missingVerifiedRes = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c4&state=${stateA4}`, {
+        headers: {
+          cookie: `${cookieA}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA4}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(missingVerifiedRes.status).toBe(403);
+
+    // [M-2] AbortSignal.timeout(15_000) attached on fetch & TimeoutError handled as 504 + secret redacted in audit log
+    const startA5 = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    const stateA5 = new URL(startA5.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA5 = extractCookie(startA5, OAUTH_TX_COOKIE_NAME);
+    const timeoutFetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockRejectedValueOnce(new Error("upstream fail client_secret=google-super-secret-xyz"));
+    const secretLeakAttempt = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c5&state=${stateA5}`, {
+        headers: {
+          cookie: `${cookieA}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA5}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(secretLeakAttempt.status).toBe(400);
+    expect((timeoutFetchSpy.mock.calls[0]![1] as RequestInit).signal).toBeInstanceOf(AbortSignal);
+    const latestLogs = ctx.db.select().from(authAuditLogs).all();
+    expect(JSON.stringify(latestLogs)).not.toContain("google-super-secret-xyz");
+
+    // [M-2] TimeoutError handled as 504 cleanly & secret redacted in audit log
+    const startA5b = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    const stateA5b = new URL(startA5b.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA5b = extractCookie(startA5b, OAUTH_TX_COOKIE_NAME);
+    vi.spyOn(globalThis, "fetch").mockRejectedValueOnce(
+      new DOMException("Signal timed out", "TimeoutError")
+    );
+    const timeoutRes = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c5b&state=${stateA5b}`, {
+        headers: {
+          cookie: `${cookieA}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA5b}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(timeoutRes.status).toBe(504);
+
+    // [M-2] Valid userInfoUrl verification succeeds and connects accGmailId
+    const startA6 = await oauthStartRoute(
+      makeOnlineReq(`/api/oauth/gmail/start?accountId=${accGmailId}`, {
+        headers: { cookie: cookieA },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    const stateA6 = new URL(startA6.headers.get("location")!).searchParams.get("state")!;
+    const txCookieA6 = extractCookie(startA6, OAUTH_TX_COOKIE_NAME);
+    vi.spyOn(globalThis, "fetch")
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            access_token: "ya29.initial-valid",
+            refresh_token: "1//initial-refresh",
+            token_type: "Bearer",
+            expires_in: 30, // Expires in 30s (<= 60s refresh buffer!)
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            email: "target@gmail.com",
+            email_verified: true,
+            name: "Verified Target",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } }
+        )
+      );
+    const okConnectRes = await oauthCallbackRoute(
+      makeOnlineReq(`/api/oauth/gmail/callback?code=c6&state=${stateA6}`, {
+        headers: {
+          cookie: `${cookieA}; ${OAUTH_TX_COOKIE_NAME}=${txCookieA6}`,
+          accept: "application/json",
+        },
+      }),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(okConnectRes.status).toBe(200);
+
+    // [H-1 readiness] getValidOAuthAccessToken auto-refreshes when <= 60s from expiry and writes back encrypted token
+    const refreshSpy = vi.spyOn(globalThis, "fetch");
+    refreshSpy.mockClear();
+    refreshSpy.mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          access_token: "ya29.refreshed-token",
+          expires_in: 3600,
+          token_type: "Bearer",
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      )
+    );
+    const refreshedToken = await getValidOAuthAccessToken(accGmailId);
+    expect(refreshedToken.refreshed).toBe(true);
+    expect(refreshedToken.accessToken).toBe("ya29.refreshed-token");
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+    expect((refreshSpy.mock.calls[0]![1] as RequestInit).signal).toBeInstanceOf(AbortSignal);
+
+    // Subsequent call within valid window (> 60s left) returns cached token without calling fetch
+    const cachedToken = await getValidOAuthAccessToken(accGmailId);
+    expect(cachedToken.refreshed).toBe(false);
+    expect(cachedToken.accessToken).toBe("ya29.refreshed-token");
+    expect(refreshSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it("enforces [M-3] 429 brute-force limits on /api/auth/password & /api/auth/totp/disable and [L-3] Step-1 recoveryCode return fields", async () => {
+    const csrf = await obtainCsrf();
+    const loginRes = await loginWithPassword(INITIAL_PW, csrf);
+    const sessionToken = extractCookie(loginRes, SESSION_COOKIE_NAME);
+    const authCookie = `${CSRF_COOKIE_NAME}=${csrf.csrfNonce}; ${SESSION_COOKIE_NAME}=${sessionToken}`;
+
+    // 1. [M-3] 5 failed currentPassword checks on /api/auth/password -> 6th returns 429 + Retry-After
+    for (let i = 0; i < 5; i++) {
+      const failPwd = await passwordRoute(
+        makeOnlineReq("/api/auth/password", {
+          method: "POST",
+          headers: {
+            origin: PUBLIC_ORIGIN,
+            "content-type": "application/json",
+            cookie: authCookie,
+            [CSRF_HEADER_NAME]: csrf.csrfToken,
+          },
+          body: JSON.stringify({ currentPassword: "wrong-password-guess", newPassword: NEW_PW }),
+        })
+      );
+      expect(failPwd.status).toBe(400);
+    }
+
+    const blockedPwd = await passwordRoute(
+      makeOnlineReq("/api/auth/password", {
+        method: "POST",
+        headers: {
+          origin: PUBLIC_ORIGIN,
+          "content-type": "application/json",
+          cookie: authCookie,
+          [CSRF_HEADER_NAME]: csrf.csrfToken,
+        },
+        body: JSON.stringify({ currentPassword: INITIAL_PW, newPassword: NEW_PW }),
+      })
+    );
+    expect(blockedPwd.status).toBe(429);
+    expect(Number(blockedPwd.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    // Enable TOTP on a second session IP so we can test both Step-1 recoveryCode & /totp/disable rate limit
+    const login2 = await loginWithPassword(INITIAL_PW, csrf, {
+      "x-forwarded-for": "203.0.113.99",
+    });
+    const token2 = extractCookie(login2, SESSION_COOKIE_NAME);
+    const cookie2 = `${CSRF_COOKIE_NAME}=${csrf.csrfNonce}; ${SESSION_COOKIE_NAME}=${token2}`;
+
+    const setupRes = await totpSetupRoute(
+      makeOnlineReq("/api/auth/totp/setup", {
+        method: "POST",
+        headers: {
+          origin: PUBLIC_ORIGIN,
+          "x-forwarded-for": "203.0.113.99",
+          cookie: cookie2,
+          [CSRF_HEADER_NAME]: csrf.csrfToken,
+        },
+      })
+    );
+    const { secret } = (await setupRes.json()) as { secret: string };
+    const code = generateTotpCode(secret);
+    const verifyRes = await totpVerifyRoute(
+      makeOnlineReq("/api/auth/totp/verify", {
+        method: "POST",
+        headers: {
+          origin: PUBLIC_ORIGIN,
+          "x-forwarded-for": "203.0.113.99",
+          "content-type": "application/json",
+          cookie: cookie2,
+          [CSRF_HEADER_NAME]: csrf.csrfToken,
+        },
+        body: JSON.stringify({ code }),
+      })
+    );
+    const { recoveryCodes } = (await verifyRes.json()) as { recoveryCodes: string[] };
+
+    // 2. [L-3] Step-1 direct recoveryCode submission returns usedRecoveryCode & remainingRecoveryCodes
+    const directRecLogin = await loginRoute(
+      makeOnlineReq("/api/auth/login", {
+        method: "POST",
+        headers: {
+          origin: PUBLIC_ORIGIN,
+          "x-forwarded-for": "203.0.113.99",
+          "content-type": "application/json",
+          cookie: `${CSRF_COOKIE_NAME}=${csrf.csrfNonce}`,
+          [CSRF_HEADER_NAME]: csrf.csrfToken,
+        },
+        body: JSON.stringify({
+          username: TEST_USER,
+          password: INITIAL_PW,
+          recoveryCode: recoveryCodes[0],
+        }),
+      })
+    );
+    expect(directRecLogin.status).toBe(200);
+    const directRecJson = (await directRecLogin.json()) as {
+      ok: boolean;
+      usedRecoveryCode: boolean;
+      remainingRecoveryCodes: number;
+    };
+    expect(directRecJson.ok).toBe(true);
+    expect(directRecJson.usedRecoveryCode).toBe(true);
+    expect(directRecJson.remainingRecoveryCodes).toBe(7);
+
+    // 3. [M-3] 5 failed attempts on /api/auth/totp/disable -> 6th returns 429 + Retry-After
+    for (let i = 0; i < 5; i++) {
+      const failDisable = await totpDisableRoute(
+        makeOnlineReq("/api/auth/totp/disable", {
+          method: "POST",
+          headers: {
+            origin: PUBLIC_ORIGIN,
+            "x-forwarded-for": "203.0.113.99",
+            "content-type": "application/json",
+            cookie: cookie2,
+            [CSRF_HEADER_NAME]: csrf.csrfToken,
+          },
+          body: JSON.stringify({ currentPassword: INITIAL_PW, code: "000000" }),
+        })
+      );
+      expect(failDisable.status).toBe(400);
+    }
+
+    const blockedDisable = await totpDisableRoute(
+      makeOnlineReq("/api/auth/totp/disable", {
+        method: "POST",
+        headers: {
+          origin: PUBLIC_ORIGIN,
+          "x-forwarded-for": "203.0.113.99",
+          "content-type": "application/json",
+          cookie: cookie2,
+          [CSRF_HEADER_NAME]: csrf.csrfToken,
+        },
+        body: JSON.stringify({ currentPassword: INITIAL_PW, code: recoveryCodes[1] }),
+      })
+    );
+    expect(blockedDisable.status).toBe(429);
+    expect(Number(blockedDisable.headers.get("retry-after"))).toBeGreaterThan(0);
+
+    const logs = getDbContext().db.select().from(authAuditLogs).all();
+    expect(logs.some((l) => l.eventType === "password_change_rate_limited")).toBe(true);
+    expect(logs.some((l) => l.eventType === "totp_disable_rate_limited")).toBe(true);
   });
 });

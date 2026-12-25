@@ -62,7 +62,10 @@ export function LoginForm() {
 
     try {
       if (challengeToken) {
-        const res = await verifyLoginTotpApi(challengeToken, totpCode.trim());
+        const normalizedCode = useRecoveryMode
+          ? totpCode.trim()
+          : totpCode.replace(/\s+/g, "");
+        const res = await verifyLoginTotpApi(challengeToken, normalizedCode);
         if (res.requiresTotp) {
           setChallengeToken(res.challengeToken);
           setSubmitting(false);
@@ -245,6 +248,7 @@ export function LoginForm() {
                     type="text"
                     inputMode={useRecoveryMode ? "text" : "numeric"}
                     autoComplete="one-time-code"
+                    maxLength={32}
                     autoFocus
                     required
                     value={totpCode}

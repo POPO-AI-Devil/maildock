@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { recordAuthAuditLog } from "@/lib/security/audit";
-import { readAuthOverride, updateAuthOverride } from "@/lib/security/auth-override";
+import { mutateAuthOverride } from "@/lib/security/auth-override";
 import { SecurityConfigError } from "@/lib/security/config-isolation";
 import {
   authenticateRequestSession,
@@ -34,24 +34,31 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const userAgent = req.headers.get("user-agent");
 
   try {
-    const existing = readAuthOverride();
-    if (existing?.totpEnabled) {
+    const setupOutcome = mutateAuthOverride((cur) => {
+      if (cur.totpEnabled) {
+        return { result: { ok: false as const } };
+      }
+      const secret = generateTotpSecret();
+      return {
+        next: {
+          ...cur,
+          pendingTotpSecret: secret,
+        },
+        result: { ok: true as const, secret },
+      };
+    });
+
+    if (!setupOutcome.ok) {
       return NextResponse.json(
         { error: "两步验证已处于开启状态，如需重新绑定请先关闭当前两步验证。" },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    const secret = generateTotpSecret();
-    updateAuthOverride((cur) => ({
-      ...cur,
-      pendingTotpSecret: secret,
-    }));
-
     const otpauthUri = buildOtpauthUri({
       issuer: "Maildock",
       accountName: auth.session.username,
-      secret,
+      secret: setupOutcome.secret,
     });
     const qrSvg = generateQrSvg(otpauthUri);
 
@@ -65,7 +72,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json(
       {
         ok: true,
-        secret,
+        secret: setupOutcome.secret,
         otpauthUri,
         qrSvg,
       },

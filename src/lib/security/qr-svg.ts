@@ -476,6 +476,16 @@ export function generateQrMatrix(text: string): QrMatrixResult {
   };
 }
 
+const STRICT_HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
+
+function assertValidHexColor(color: string, label: string): string {
+  const trimmed = color.trim();
+  if (!STRICT_HEX_COLOR_RE.test(trimmed)) {
+    throw new Error(`${label} 颜色参数无效：必须为标准十六进制色值（如 #111111）。`);
+  }
+  return trimmed;
+}
+
 export function generateQrSvg(
   text: string,
   options: {
@@ -487,8 +497,14 @@ export function generateQrSvg(
 ): string {
   const margin = options.margin ?? 4;
   const pxSize = options.size ?? 220;
-  const darkColor = options.darkColor ?? "#111111";
-  const lightColor = options.lightColor ?? "#ffffff";
+  if (!Number.isInteger(margin) || margin < 0 || margin > 16) {
+    throw new Error("QR SVG 边距参数无效（必须为 0-16 的整数）。");
+  }
+  if (!Number.isInteger(pxSize) || pxSize < 64 || pxSize > 2048) {
+    throw new Error("QR SVG 尺寸参数无效（必须为 64-2048 的整数）。");
+  }
+  const darkColor = assertValidHexColor(options.darkColor ?? "#111111", "darkColor");
+  const lightColor = assertValidHexColor(options.lightColor ?? "#ffffff", "lightColor");
   const { size, modules } = generateQrMatrix(text);
   const viewBoxSize = size + margin * 2;
 
