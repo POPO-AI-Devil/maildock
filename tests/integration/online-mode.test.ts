@@ -23,7 +23,7 @@ import {
 import { encryptSecret } from "@/lib/security/crypto";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME } from "@/lib/security/http-guard";
 import { hashPasswordScrypt } from "@/lib/security/password";
-import { proxy } from "@/proxy";
+import { config as proxyConfig, proxy } from "@/proxy";
 import { createIsolatedTestEnv, type IsolatedTestEnv } from "../helpers/test-env";
 
 const PUBLIC_ORIGIN = "https://mail.example.com";
@@ -519,5 +519,85 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
         })
       ).status
     ).toBe(403);
+  });
+
+  it("enforces Fail-Closed, Host guard, and exact method/path matching for /icon.svg and /favicon.ico without prefix/regex bypass", () => {
+    const matcherPattern = proxyConfig.matcher[0];
+    expect(matcherPattern).toBe("/((?!_next/static|_next/image).*)");
+    const matcherRegex = new RegExp(`^${matcherPattern}$`);
+
+    // Ensure icon paths and lookalike variants are ALL routed through proxy() instead of excluded by matcher
+    const guardedPaths = [
+      "/icon.svg",
+      "/favicon.ico",
+      "/icon.svg/",
+      "/icon.svg/foo",
+      "/icon.svgbar",
+      "/iconXsvg",
+      "/api/icon.svg",
+      "/api/v1/icon.svg",
+    ];
+    for (const p of guardedPaths) {
+      expect(matcherRegex.test(p)).toBe(true);
+    }
+
+    // Exact GET and HEAD for /icon.svg and /favicon.ico pass Host check without login
+    for (const assetPath of ["/icon.svg", "/favicon.ico"]) {
+      expect(proxy(makeOnlineRequest(assetPath, { method: "GET" })).status).toBe(200);
+      expect(proxy(makeOnlineRequest(assetPath, { method: "HEAD" })).status).toBe(200);
+
+      // Mutating methods on public icon paths remain protected by auth gate
+      const postRes = proxy(
+        makeOnlineRequest(assetPath, {
+          method: "POST",
+          headers: { origin: PUBLIC_ORIGIN },
+        })
+      );
+      expect(postRes.status).toBe(307);
+      expect(postRes.headers.get("location")).toBe(`${PUBLIC_ORIGIN}/login`);
+
+      // Forged Host header on public icon paths must be rejected with 403
+      const forgedHostRes = proxy(
+        makeOnlineRequest(assetPath, {
+          method: "GET",
+          headers: { host: "evil.attacker.com" },
+        })
+      );
+      expect(forgedHostRes.status).toBe(403);
+    }
+
+    // Lookalike / trailing-slash / subpath variants must NOT bypass online auth gate
+    for (const variantPath of ["/icon.svg/", "/icon.svg/foo", "/icon.svgbar", "/iconXsvg"]) {
+      const validHostRes = proxy(makeOnlineRequest(variantPath, { method: "GET" }));
+      expect(validHostRes.status).toBe(307);
+      expect(validHostRes.headers.get("location")).toBe(`${PUBLIC_ORIGIN}/login`);
+
+      const forgedHostRes = proxy(
+        makeOnlineRequest(variantPath, {
+          method: "GET",
+          headers: { host: "evil.attacker.com" },
+        })
+      );
+      expect(forgedHostRes.status).toBe(403);
+    }
+
+    // API paths ending in icon.svg must return 401 when unauthenticated and 403 on forged Host
+    for (const apiIconPath of ["/api/icon.svg", "/api/v1/icon.svg"]) {
+      expect(proxy(makeOnlineRequest(apiIconPath, { method: "GET" })).status).toBe(401);
+      expect(
+        proxy(
+          makeOnlineRequest(apiIconPath, {
+            method: "GET",
+            headers: { host: "evil.attacker.com" },
+          })
+        ).status
+      ).toBe(403);
+    }
+
+    // Fail-Closed: incomplete online config must return 503 even for /icon.svg and lookalikes
+    delete process.env.MAILDOCK_AUTH_PASSWORD_HASH;
+    for (const p of guardedPaths) {
+      expect(proxy(makeOnlineRequest(p, { method: "GET" })).status).toBe(503);
+    }
   });
 });
