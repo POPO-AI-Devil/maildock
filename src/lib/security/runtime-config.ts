@@ -324,3 +324,24 @@ export function getRuntimeSecurityConfig(): RuntimeSecurityConfig {
     sessionSecret,
   };
 }
+
+export function enforceStartupSecurityConfigOrExit(): RuntimeSecurityConfig {
+  try {
+    return getRuntimeSecurityConfig();
+  } catch (err) {
+    const message =
+      err instanceof SecurityConfigError
+        ? err.message
+        : "在线模式安全配置无效，服务已拒绝启动（Fail-Closed）。";
+    console.error(
+      JSON.stringify({
+        ts: new Date().toISOString(),
+        level: "error",
+        msg: "Maildock startup aborted due to invalid security configuration (Fail-Closed)",
+        code: err instanceof SecurityConfigError ? err.code : "CONFIG_ERROR",
+        reason: message,
+      })
+    );
+    process.exit(1);
+  }
+}

@@ -6,12 +6,12 @@ export async function register(): Promise<void> {
     return;
   }
 
-  const [{ logger }, { getRuntimeSecurityConfig }] = await Promise.all([
+  const [{ logger }, { enforceStartupSecurityConfigOrExit }] = await Promise.all([
     import("@/lib/logger"),
     import("@/lib/security/runtime-config"),
   ]);
 
-  const config = getRuntimeSecurityConfig();
+  const config = enforceStartupSecurityConfigOrExit();
   if (config.mode === "online") {
     logger.info("Maildock online mode security configuration validated", {
       publicOrigin: config.publicOrigin.origin,
