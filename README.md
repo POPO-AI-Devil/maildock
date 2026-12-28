@@ -1,73 +1,73 @@
 # Maildock
 
-**轻量、安全、可自托管的单用户多邮箱桌面级 Web 客户端。**
+**A lightweight, security-hardened, self-hosted single-user multi-account webmail client.**
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-18181B.svg)](LICENSE)
+[![CI](https://github.com/POPO-AI-Devil/maildock/actions/workflows/ci.yml/badge.svg)](https://github.com/POPO-AI-Devil/maildock/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/POPO-AI-Devil/maildock?color=2563EB)](https://github.com/POPO-AI-Devil/maildock/releases)
 [![Next.js 16](https://img.shields.io/badge/Next.js-16.5-000000.svg?logo=nextdotjs&logoColor=white)](package.json)
 [![SQLite FTS5](https://img.shields.io/badge/SQLite-FTS5_CJK-059669.svg?logo=sqlite&logoColor=white)](src/db/search.ts)
 [![Docker Ready](https://img.shields.io/badge/Docker-Local_%26_Online_HTTPS-2563EB.svg?logo=docker&logoColor=white)](docker-compose.online.yml)
 
-在一套极简纸感桌面三栏工作台中，统一聚合管理 **网易 163 / 126、Gmail、QQ 邮箱、iCloud、Outlook、腾讯企业邮、阿里企业邮** 及自定义 IMAP / SMTP 邮箱；同时提供 **本地单机免密模式** 与 **公网 HTTPS + 单用户登录保护模式**。
+**English** | [简体中文](README.zh-CN.md)
 
-![Maildock 系统架构图](docs/architecture.svg)
+<!-- v2.1.0-screenshots-slot
+Drop v2.1.0 desktop & mobile screenshots here once captured, e.g.:
+<p align="center">
+  <img src="docs/screenshots/desktop-light.png" alt="Maildock Desktop Workspace" width="100%" />
+</p>
+-->
 
----
-
-## 核心功能全景
-
-### 1. 多邮箱深度适配与防撞色视觉体系
-- **网易 163 / 126（翡翠绿徽章）**：自动发送 RFC 2971 `IMAP ID`，避免服务端报 `Unsafe Login` 拒绝 `SELECT`；支持 Modified UTF-7 中文文件夹映射（`已发送`、`已删除`、`草稿箱`、`垃圾邮件`）及 `GBK / GB18030` 编码邮件头与正文修复。
-- **Gmail（珊瑚红徽章）**：支持 16 位应用专用密码、精确映射 `[Gmail]/Sent Mail`、`[Gmail]/Trash`、`[Gmail]/Drafts`、`[Gmail]/Starred`、`[Gmail]/All Mail`，默认跳过 `[Gmail]/All Mail` 重复索引，并遵循 Gmail 归档语义（移除 Inbox 标签并追踪目标 UID）。
-- **QQ 邮箱（晴空蓝徽章）**：内置 16 位授权码三步指引，精确映射 `Sent Messages`、`Deleted Messages`、`Drafts`、`Junk`。
-- **更多邮局与自定义防撞色**：内置 iCloud、Outlook、腾讯企业邮、阿里企业邮与自定义服务器预设，支持 7 色防撞色徽章自定义与「先测试连接再保存/更新」。
-
-### 2. 跨账号中文秒搜与可靠增量同步
-- **中文混合分词全文检索**：基于 SQLite WAL + Drizzle ORM + FTS5（`messages_fts`），采用 **CJK 二元组 + 单字混合分词** 与英文前缀匹配，结合 `bm25` 字段加权排序（主题 > 发件人 > 收件人 > 附件 > 正文），并自动转义输入防御 FTS5 语法注入。
-- **增量同步与断线容错**：基于 `imapflow` 实现 `UIDVALIDITY` 变更自动重建缓存、增量 `UID` 拉取、近期 50 封旗标同步、单账号并发互斥锁及临时网络异常指数退避重试。
-
-### 3. 安全阅读器、防追踪与防发错写信
-- **沙箱隔离与默认防追踪**：服务端 `sanitize-html` 剥离脚本、`on*` 事件与 CSS `url(...)` 追踪，HTML 正文在 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` + 严格 CSP（`script-src 'none'; connect-src 'none'; object-src 'none'`）独立路由中渲染；默认拦截所有远程图片并显示隐私横幅，仅在用户主动点击「加载此封图片」后放行该封公网图片（持续阻断内网 SSRF 地址）。
-- **防发错回复与草稿箱**：基于 `nodemailer` SMTP 收发，支持 `In-Reply-To` / `References` 线程回复与抄送/密送；回复及底部快捷回复栏默认锁定原收件账号并显示防撞色标识，防止误用错误邮箱发信；支持 1.5s 防抖自动保存本地草稿与安全附件上传（白名单 + 文件头魔数校验 + 拦截双扩展名与可执行文件，单文件 `≤ 10MB`、单封 `≤ 25MB`、最多 `10` 个）。
-
-### 4. 多主题系统、系统设置与苹果级桌面体验
-- **8 套精选浅/深色主题**：内置 4 套浅色主题（极简纸感 `paper-light`、晨雾玫瑰纸 `rose-pine-dawn`、拿铁粉彩 `catppuccin-latte`、北欧冰雾白 `arc-frost`）与 4 套深色主题（护眼石墨 `graphite-dark`、摩卡丝绒 `catppuccin-mocha`、东京午夜 `tokyo-night`、迷雾森林 `everforest-dark`），支持无闪烁初始化、旧版 `"light"`/`"dark"` 迁移、独立阅读沙箱自适应与账号防撞色徽章联动。
-- **系统设置中心与中英双语**：支持顶部/侧栏或快捷键 `,` 打开「系统设置」，实时切换主题色卡、列表密度与字号（紧凑 / 舒适 / 大字护眼）、简体中文 / English 双语界面、默认邮件视图偏好与快捷键开关。
-- **Apple 排版与 SF Symbols 矢量图标**：采用 `SF Pro + PingFang SC` 字体排版、`tabular-nums` 等宽数字对齐、克制 Liquid Glass 通透浮层质感及纯手写轻量 SF Symbols 风格线性 SVG 图标集。
-- **全局效率快捷键**：`j / k` 上下切换邮件、`/` 聚焦跨账号搜索、`0` 切回统一收件箱、`1-9` 快速筛选账号、`c` 写信、`r` 快捷回复、`e` 归档、`s` 星标、`u` 切换已读、`#` 移至回收站、`⌘ / Ctrl + Enter` 立即发送、`,` 打开系统设置、`?` 查看全部快捷键。
-
-### 5. 效率工具链、存储配额与智能联动（v2.0 新增）
-- **会话串与后台调度**：支持 `In-Reply-To` / `References` 会话聚合折叠视图、首次同步窗口与按需「加载更早邮件」回溯；内置可配置周期（`0/1/3/5/10` 分钟）的后台自动增量同步调度器与 1 分钟定时发信扫描（带单飞并发锁与指数退避）。
-- **20GB 存储配额与缓存管控**：侧栏实时展示 SQLite（含 WAL/SHM）与本地附件缓存占用，达到 90% 水位自动按 LRU 淘汰可重拉 IMAP 附件缓存（永不删除本地发件与草稿附件，并拦截符号链接逃逸），支持一键手动清理缓存。
-- **写信与阅读效率工具**：自动聚合常用联系人实现模糊搜索 Chip 补全、账号独立签名档、剪贴板粘贴截图安全校验、定时发送队列、稍后提醒（Snooze）、自定义文件夹、本地过滤规则（新邮件同步自动执行，带 ReDoS 静态检查）、安全 `List-Unsubscribe` 退订栏、图片/PDF 沙箱预览、`.ics` 日程卡片、`.eml` 导出与非敏感 JSON 备份导出。
-- **移动端适配、PWA 外壳与账单联动**：全面适配桌面三栏 / 平板抽屉 / 手机单栏及底部导航栏；提供仅缓存静态外壳、不缓存任何邮件或 API 数据的 PWA Service Worker；自动识别账单与订阅邮件并支持 JSON/CSV 导出或安全推送至宿主机 `finance-tracker`。
-
-### 6. 安全中心、2FA 与本地 / 在线双模式纵深防御
-- **安全中心与两步验证（在线模式）**：支持 Web 登录密码在线覆盖修改（写入隔离密钥目录 `auth-override.enc` 并强制下线其他会话）、RFC 6238 TOTP 两步验证（纯本地离线 SVG 二维码 + 8 组一次性恢复码）、活跃设备会话管理/强制踢出及最近 50 条安全审计日志。
-- **可选 Gmail / Outlook OAuth2（XOAUTH2）**：支持 Google / Microsoft OAuth2（PKCE + CSRF `state` 会话绑定 + `AES-256-GCM` 令牌加密存储与过期自动刷新），打通 `ImapFlow`、`nodemailer` 与连接测试的 `XOAUTH2` 全链路；未配置环境变量时授权码模式完全正常可用。
-- **本地直连模式（`MAILDOCK_MODE=local`）**：仅绑定 `127.0.0.1:3000`，中间件 `src/proxy.ts` 与 API 守卫校验 `Host`、`X-Forwarded-Host`、`Forwarded` 与 `X-Forwarded-For`，拒收外部反代或 DNS 重绑定请求。
-- **在线公网模式（`MAILDOCK_MODE=online`）**：强制 **Fail-Closed** 启动与请求校验，配备单用户 `scrypt` 登录、IP+账号双桶 `429` 防爆破、HMAC-SHA256 落库会话（7 天绝对 / 24 小时空闲过期、登出即吊销）与内置 Caddy 2 自动 HTTPS / 裸 IP 自签 HTTPS。
-- **加密隔离与 SSRF 防护**：`AES-256-GCM` + 账号上下文 AAD 加密授权码；强制校验密钥目录（`master.key` / `session.key` `0600`）与数据目录物理隔离；全业务变更接口校验同源与双提交 HMAC CSRF；IMAP/SMTP 连接前解析并固定 IP 防止 DNS 重绑定，拦截回环、RFC1918 私网、云元数据（`169.254.169.254`）与混淆 IP。
-
-> 更多协议细节、API 路由全览表、SQLite/FTS5 ER 图与安全流程，请参阅 **[完整系统架构文档（docs/ARCHITECTURE.md）](docs/ARCHITECTURE.md)**。
+Maildock unifies **Gmail, NetEase 163/126, QQ Mail, iCloud, Outlook, Tencent Exmail, Alibaba Exmail**, and any standard **IMAP / SMTP** mailbox in a single keyboard-first three-pane workspace—backed by embedded **SQLite + FTS5** (zero external database services required). Run it locally on `127.0.0.1` without a login wall, or self-host it online behind **Caddy 2 HTTPS** with single-user authentication, TOTP 2FA, and fail-closed security guards.
 
 ---
 
-## 可选环境变量说明（v2.0）
+## Feature Highlights
 
-| 变量名 | 默认值 | 说明 |
-| --- | --- | --- |
-| `MAILDOCK_STORAGE_QUOTA_GB` | `20` | 存储配额上限（单位 GB，需为正有限数值），超过 `90%` 时自动触发可重拉 IMAP 附件缓存 LRU 淘汰 |
-| `MAILDOCK_FINANCE_TRACKER_URL` | 未配置 | 可选宿主机 `finance-tracker` 导入地址（仅允许 `http://127.0.0.1:<port>/...` 或通过 SSRF 校验的公网 `https://`） |
-| `MAILDOCK_GOOGLE_CLIENT_ID` / `MAILDOCK_GOOGLE_CLIENT_SECRET` | 未配置 | 可选 Gmail OAuth2 客户端凭据（回调地址 `<origin>/api/oauth/gmail/callback`） |
-| `MAILDOCK_MICROSOFT_CLIENT_ID` / `MAILDOCK_MICROSOFT_CLIENT_SECRET` | 未配置 | 可选 Outlook OAuth2 客户端凭据（回调地址 `<origin>/api/oauth/outlook/callback`） |
+| Area | Capabilities |
+| --- | --- |
+| **Multi-Account & Provider Quirks** | Built-in presets for **Gmail** (`[Gmail]/*` mapping, All Mail dedupe, Gmail archive semantics, optional OAuth2 `XOAUTH2`), **NetEase 163/126** (automatic RFC 2971 `IMAP ID` to avoid `Unsafe Login`, Modified UTF-7 Chinese folder decoding, `GBK`/`GB18030` header & body repair), **QQ Mail**, **iCloud**, **Outlook** (optional OAuth2 `XOAUTH2`), **Tencent/Alibaba Exmail**, and custom IMAP/SMTP servers. 7-color collision-resistant account badges + connection test before saving. |
+| **Search & Incremental Sync** | Embedded **SQLite WAL + Drizzle ORM + FTS5** full-text search with **CJK bigram + unigram hybrid tokenization**, English prefix search, weighted `bm25` ranking (Subject > Sender > Recipients > Attachments > Body), and FTS5 syntax-injection escaping. Incremental `imapflow` sync with `UIDVALIDITY` reset detection, configurable sync window (`30/90/365/All` days), load-older backfill, per-account concurrency locks, and background auto-sync (`0/1/3/5/10` min). |
+| **Safe Reading & Composing** | Server-side `sanitize-html` scrubbing + isolated `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` route with strict CSP (`script-src 'none'; connect-src 'none'; object-src 'none'`). Blocks remote images & CSS `url()` trackers by default with per-message opt-in (while continuing to block private/metadata SSRF URLs). Reply & quick-reply lock to the original receiving account to prevent sending from the wrong address, with 1.5s debounced local drafts and magic-byte verified attachments (`≤ 10MB` each, `≤ 25MB` total, max `10`). |
+| **Productivity Workflow (v2.0)** | Thread aggregation (`In-Reply-To` / `References`), auto-aggregated contact chip autocomplete, per-account signatures, clipboard image paste with magic-byte checks, scheduled sends, Snooze, custom folders, local mail filter rules (with static ReDoS guard), SSRF-checked `List-Unsubscribe` bar, sandboxed image/PDF preview, inline `cid:` images, `.ics` calendar cards, `.eml` export, non-sensitive JSON backup, and optional invoice/bill parsing with JSON/CSV export or `finance-tracker` push. |
+| **Themes, Settings & Mobile PWA** | **8 curated themes** (4 light: `Paper Light`, `Rosé Pine Dawn`, `Catppuccin Latte`, `Arc Frost`; 4 dark: `Graphite Dark`, `Catppuccin Mocha`, `Tokyo Night`, `Everforest Dark`) with flicker-free initialization and reader-sandbox theme sync. Bilingual UI (`English` / `简体中文`), 3 density modes, SF Symbols-inspired linear SVG icons, desktop/tablet/mobile responsive layouts, and a safe PWA shell (caches static UI shell only—never emails or API responses). |
+| **Storage Quota & Cache Control** | Live sidebar storage gauge for SQLite (including WAL/SHM) and local attachment cache (default `20GB`, configurable via `MAILDOCK_STORAGE_QUOTA_GB`). Automatically runs LRU eviction on re-fetchable IMAP attachment caches above `90%` (never deletes local sent/draft attachments and blocks symlink traversal), plus one-click manual cache purge. |
 
 ---
 
-## 快速上手
+## Why Maildock? Comparison with Alternatives
 
-### 方式一：本地开发启动
+Maildock occupies a specific niche: **a single-user, self-hosted multi-account webmail client** that sits on top of the mailboxes you already use. Here is an objective comparison with common alternatives:
 
-要求 **Node.js 24+** 及系统 C++ 编译工具（用于编译原生模块 `better-sqlite3`）。
+| Dimension | **Maildock** | **Roundcube / SnappyMail** *(Traditional PHP Webmail)* | **Thunderbird / Foxmail** *(Desktop Clients)* | **Mailcow / Stalwart / docker-mailserver** *(Self-Hosted MTA)* |
+| --- | --- | --- | --- | --- |
+| **Core Role** | Single-user multi-account webmail client | Multi-user webmail frontend for IMAP servers | Local native desktop email client | Full mail server (SMTP/IMAP/MTA/antispam) |
+| **Multi-Account Unified Inbox & Search** | Built-in unified inbox across 163/Gmail/QQ/iCloud/Outlook/custom IMAP + cross-account SQLite FTS5 (with CJK hybrid tokenization) | Primarily single-account sessions or switching accounts; server-side IMAP `SEARCH` | Strong local multi-account support, but index lives per device | Hosts domains/mailboxes; webmail is bundled separately (e.g., SOGo/Roundcube) |
+| **Cross-Device Access** | Self-hosted web + responsive mobile PWA; one centralized index on your server | Web-accessible, typically tied to an existing mail server stack | Requires installing & syncing separately on each computer | Server-side; pair with any IMAP/webmail client |
+| **Runtime & Resource Footprint** | Single Node.js container + embedded SQLite (zero PHP / MySQL / Redis) + optional Caddy 2 | Requires PHP-FPM + web server (+ optional DB for Roundcube) | Local desktop app (no server needed) | Multi-container stack or dedicated mail server; requires port 25, rDNS, SPF/DKIM/DMARC |
+| **UI, Privacy & Extras** | Apple HIG typography, subtle Liquid Glass surfaces, 8 themes, built-in bill parsing/export, 20GB quota + LRU cache purge, TOTP 2FA & session revocation | Classic utilitarian webmail UI; mature plugin ecosystem | Mature desktop features & extensions; Foxmail is closed-source | Focused on mail delivery, antispam, and domain administration |
+| **Best Fit** | One person aggregating multiple existing mailboxes privately with full-text search & HTTPS access anywhere | Multi-user hosting panels or shared ISP/company webmail | Offline-first desktop power users who never need a browser UI | Organizations or enthusiasts running their own mail server and custom domain delivery |
+
+### Honest Boundaries (What Maildock Is Not)
+- **Not multi-tenant SaaS**: Maildock is intentionally single-user—there is no public sign-up, team workspace, or multi-tenant isolation.
+- **Not a mail server (MTA)**: Maildock does not receive SMTP mail on port 25 or manage DNS deliverability (SPF/DKIM/DMARC). It connects to your existing IMAP/SMTP providers—and pairs well with Mailcow, Stalwart, or docker-mailserver if you already run one.
+- **Not a native mobile app**: Mobile access is provided through a responsive web UI and a strict static-shell PWA (never caching emails or API responses offline).
+
+---
+
+## System Architecture
+
+![Maildock System Architecture](docs/architecture.svg)
+
+For the complete API route matrix, SQLite + FTS5 ER diagram, IMAP/SMTP sync and auth sequence diagrams, and defense-in-depth details, see **[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)**.
+
+---
+
+## Quick Start
+
+### Option 1: Local Development
+
+Requires **Node.js 24+** and a C++ build toolchain (for compiling native `better-sqlite3`).
 
 ```bash
 cp .env.example .env
@@ -75,86 +75,138 @@ npm install
 npm run dev
 ```
 
-浏览器访问 `http://127.0.0.1:3000`（本地模式下请勿使用非本机域名访问）。
+Open `http://127.0.0.1:3000`. In `local` mode, requests from non-loopback `Host` headers or external reverse proxies are rejected by design.
 
 ---
 
-### 方式二：Docker Compose 本地单机部署
+### Option 2: Docker Compose (Local Single-Machine)
 
-适用于个人电脑或本机工作站，非 root 只读容器运行，服务仅暴露于宿主机回环地址 `http://127.0.0.1:3000`：
+Runs as a hardened, non-root, read-only container bound strictly to `127.0.0.1:3000` with physically separated data (`maildock_data`) and key (`maildock_keys`) volumes:
 
 ```bash
 docker compose up -d --build
 ```
 
-容器内数据卷（`maildock_data`）与密钥卷（`maildock_keys`）完全物理隔离，默认开箱即用。
+Then visit `http://127.0.0.1:3000`.
 
 ---
 
-### 方式三：Docker Compose 在线公网部署（Caddy HTTPS + 登录保护）
+### Option 3: Docker Compose Online Deployment (Caddy 2 HTTPS + Login Protection)
 
-适用于部署在自有云服务器（例如 `/opt/maildock`），通过公网 HTTPS 安全访问单用户邮箱工作台（`MAILDOCK_MODE=online`）。提供 **方案 A（绑定域名自动申请 Let's Encrypt HTTPS）** 与 **方案 B（无域名先用服务器公网裸 IP 自签 HTTPS）**，两方案全程均走 HTTPS 加密传输，绝不通过明文 HTTP 传递登录密码或邮箱授权码。
+Designed for self-hosting on your own VPS (e.g., `/opt/maildock`) with `MAILDOCK_MODE=online`. Supports both **Option A (domain with automatic Let's Encrypt HTTPS)** and **Option B (bare public IP with Caddy `tls internal` self-signed HTTPS)**—credentials are never transmitted over plaintext HTTP.
 
-#### 1. 放行防火墙端口
-- 放行服务器 `80/tcp`、`443/tcp`、`443/udp` 入站端口。
-- **无需且严禁**将 `3000` 端口暴露到公网；`docker-compose.online.yml` 仅在内部 Docker 网络向 Caddy 暴露 `maildock:3000`。
+#### 1. Configure Firewall Ports
+- Allow inbound `80/tcp`, `443/tcp`, and `443/udp`.
+- **Do not** expose port `3000` publicly. `docker-compose.online.yml` only exposes `maildock:3000` on an internal Docker network to Caddy.
 
-#### 2. 生成 scrypt 登录密码哈希
+#### 2. Generate a Salted `scrypt` Password Hash
 ```bash
-cd /opt/maildock
 npm run hash-password
 ```
-按提示输入至少 12 位的强密码，工具会输出形如 `MAILDOCK_AUTH_PASSWORD_HASH=scrypt:16384:8:1:...` 的配置行（不含 `$` 符号，避免 Docker Compose 变量转义问题）。若服务器未预装 Node，也可在本地执行后复制哈希到服务器 `.env.online`。
+Enter a strong password (minimum 12 characters). Copy the generated `scrypt:16384:8:1:...` line (contains no `$` characters, avoiding Docker Compose variable interpolation issues). If Node.js is not installed on the server, run this locally and copy the hash into `.env.online`.
 
-#### 3. 选择部署方案并填写 `.env.online`
+#### 3. Configure `.env.online`
 ```bash
 cp .env.online.example .env.online
 ```
 
-- **方案 A：有域名自动申请 Let's Encrypt HTTPS（推荐正式长期使用）**
-  - 提前将域名（如 `mail.example.com`）的 `A / AAAA` 记录解析到服务器公网 IP。
-  - 在 `.env.online` 中设置：
-    ```env
-    CADDYFILE_PATH=./deploy/Caddyfile
-    MAILDOCK_DOMAIN=mail.example.com
-    CADDY_ACME_EMAIL=admin@example.com
-    MAILDOCK_AUTH_USERNAME=admin
-    MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
-    ```
+- **Option A — Custom Domain + Automatic Let's Encrypt HTTPS (Recommended)**
+  Point your domain's `A` / `AAAA` record to your server IP, then set:
+  ```env
+  CADDYFILE_PATH=./deploy/Caddyfile
+  MAILDOCK_DOMAIN=mail.example.com
+  CADDY_ACME_EMAIL=admin@example.com
+  MAILDOCK_AUTH_USERNAME=admin
+  MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
+  ```
 
-- **方案 B：暂不绑域名，先用公网裸 IP 部署（`tls internal` 自签名 HTTPS）**
-  - 无需域名与 DNS 解析，直接通过 `https://<公网IP>` 访问，由 Caddy 内置 CA 自动签发自签名证书（关闭 ACME 申请）。
-  - 在 `.env.online` 中设置：
-    ```env
-    CADDYFILE_PATH=./deploy/Caddyfile.ip
-    MAILDOCK_DOMAIN=你的服务器公网IP
-    CADDY_ACME_EMAIL=
-    MAILDOCK_AUTH_USERNAME=admin
-    MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
-    ```
-  - 首次在浏览器访问 `https://<公网IP>` 时点击一次「高级 → 继续前往」确认自签名证书即可；后续绑定域名后，只需把 `.env.online` 改回 `CADDYFILE_PATH=./deploy/Caddyfile` 与真实域名/邮箱并重启容器，即可自动平滑切换为 Let's Encrypt 正式证书。
+- **Option B — Bare Public IP + Caddy Self-Signed HTTPS (`tls internal`)**
+  No domain required. Access via `https://<YOUR_SERVER_IP>` and accept the self-signed certificate once in your browser (ACME is disabled):
+  ```env
+  CADDYFILE_PATH=./deploy/Caddyfile.ip
+  MAILDOCK_DOMAIN=203.0.113.10
+  CADDY_ACME_EMAIL=
+  MAILDOCK_AUTH_USERNAME=admin
+  MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
+  ```
+  You can switch to Option A later by updating `.env.online` and recreating the containers.
 
-#### 4. 启动在线版服务
+#### 4. Start the Online Stack
 ```bash
 docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
 ```
-访问 `https://<你的域名或公网IP>`，系统将自动跳转至登录页；除 `/login`、`/api/health`、`/api/csrf` 与认证接口外，所有页面与 API（含沙箱正文与附件下载）均强制要求有效登录会话。
+Open `https://<your-domain-or-ip>`. All routes and APIs (including sandboxed email bodies and attachment downloads) require an authenticated session except `/login`, `/api/health`, `/api/csrf`, and auth endpoints.
 
-#### 5. 在线安全机制、反代注意与升级备份
-- **Fail-Closed 校验**：`MAILDOCK_MODE=online` 下若缺失 `MAILDOCK_PUBLIC_ORIGIN`（必须为 `https://`）、用户名、密码哈希或 `MAILDOCK_MASTER_KEY` 格式无效，服务将直接拒绝启动（`exit 1`）或拒绝放行，绝不降级为免登录。
-- **防爆破与会话控制**：登录接口内置按 IP 与账号双独立桶的滑动窗口限流（15 分钟内连续失败 5 次返回 `429`）；SQLite 仅存储会话 Token 的 HMAC-SHA256 哈希，支持 7 天绝对过期、24 小时空闲过期与登出立即吊销，`Set-Cookie` 强制设置 `HttpOnly; SameSite=Lax; Secure; Path=/`。
-- **替换前置反向代理注意**：`MAILDOCK_TRUST_PROXY=true` 模式下程序优先采信直接反代追加的 `X-Forwarded-For` 最右一跳；若你在最外层使用 Nginx / Cloudflare / 负载均衡替代内置 Caddy，务必配置其剥离或覆写客户端传入的外部 `X-Real-IP` 并正确追加 `X-Forwarded-For`。
-- **升级服务**：
+#### 5. Upgrades, Backups & Custom Reverse Proxy Notes
+- **Upgrade**:
   ```bash
-  cd /opt/maildock
   git pull
   docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
   ```
-- **数据与密钥备份**：`maildock_online_data`（SQLite 与附件）与 `maildock_online_keys`（`master.key` 与 `session.key`）分别独立存储，请分别备份两套卷以防凭据无法解密。
+- **Backup**: `maildock_online_data` (SQLite DB + attachments) and `maildock_online_keys` (`master.key`, `session.key`, optional `auth-override.enc`) are stored in separate volumes. Back up **both** volumes; without the key volume, encrypted mailbox credentials cannot be decrypted.
+- **Replacing Caddy with Nginx / Cloudflare / Load Balancer**: With `MAILDOCK_TRUST_PROXY=true`, Maildock reads the rightmost `X-Forwarded-For` hop and requires `X-Forwarded-Proto: https`. Ensure your outermost proxy strips or overwrites client-supplied `X-Real-IP` and appends the real client IP to `X-Forwarded-For`.
 
 ---
 
-## 测试与质量验证
+## Optional Environment Variables (v2.0)
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MAILDOCK_STORAGE_QUOTA_GB` | `20` | Storage quota cap in GB (positive finite number). Exceeding `90%` triggers automatic LRU eviction of re-fetchable IMAP attachment caches. |
+| `MAILDOCK_FINANCE_TRACKER_URL` | Unset | Optional host `finance-tracker` import endpoint (only `http://127.0.0.1:<port>/...` or SSRF-validated public `https://` URLs are allowed). |
+| `MAILDOCK_GOOGLE_CLIENT_ID` / `MAILDOCK_GOOGLE_CLIENT_SECRET` | Unset | Optional Gmail OAuth2 (`XOAUTH2`) credentials. Callback URL: `<origin>/api/oauth/gmail/callback`. |
+| `MAILDOCK_MICROSOFT_CLIENT_ID` / `MAILDOCK_MICROSOFT_CLIENT_SECRET` | Unset | Optional Outlook OAuth2 (`XOAUTH2`) credentials. Callback URL: `<origin>/api/oauth/outlook/callback`. |
+
+---
+
+## Security Architecture Highlights
+
+Security is a first-class design constraint rather than an afterthought (see [SECURITY.md](SECURITY.md) for the full model and vulnerability reporting):
+
+- **Fail-Closed Startup & Request Guards**: In `online` mode, missing `https://` `MAILDOCK_PUBLIC_ORIGIN`, username, valid password/`scrypt` hash, or key-isolation violations terminate startup (`exit 1`) and reject requests (`503`)—never silently falling back to unauthenticated access.
+- **Credential Encryption & Physical Key Isolation**: Mailbox secrets and OAuth2 tokens are encrypted with `AES-256-GCM` bound to per-account AAD. Startup verifies via `realpathSync` that `master.key` / `session.key` (`0600`) are never placed inside `MAILDOCK_DATA_DIR`.
+- **Single-User Auth, TOTP 2FA & Audit Logs**: Salted `scrypt` password verification, dual-bucket IP + username `429` rate limiting (5 failures / 15 min), HMAC-SHA256 hashed DB sessions (7-day absolute / 24-hour idle expiry, instant logout revocation), offline RFC 6238 TOTP 2FA with 8 one-time recovery codes, online password override, active session revocation, and 50-entry security audit log.
+- **XSS, Tracker & Attachment Defense**: `sanitize-html` + `<iframe sandbox>` + strict CSP (`script-src 'none'`), default remote image blocking, attachment extension allowlist + double-extension blocking + file header magic-byte verification.
+- **SSRF, CSRF & Container Hardening**: DNS lookup + IP pinning prior to IMAP/SMTP connections (blocking loopback, RFC1918, `169.254.169.254`, CGNAT, obfuscated IPs, and non-mail sensitive ports), Same-Origin + double-submit HMAC CSRF on all mutating endpoints, static ReDoS checks on filter rules, and non-root `read_only: true` Docker containers with `cap_drop: [ALL]` and `no-new-privileges:true`.
+
+---
+
+## Keyboard Shortcuts
+
+Press `?` anywhere outside an input field to toggle the in-app shortcut cheatsheet:
+
+| Category | Shortcut | Action |
+| --- | --- | --- |
+| **Navigation** | `j` / `k` | Next / previous message |
+| **Navigation** | `/` | Focus global cross-account search |
+| **Navigation** | `0` | Switch to Unified Inbox |
+| **Navigation** | `1`–`9` | Filter by bound account `#1`–`#9` |
+| **Message Actions** | `e` | Archive current message |
+| **Message Actions** | `s` | Toggle star (`\Flagged`) |
+| **Message Actions** | `u` | Toggle read / unread (`\Seen`) |
+| **Message Actions** | `#` | Move to Trash (or permanently delete from Trash/Drafts) |
+| **Compose** | `c` | Compose new message |
+| **Compose** | `r` | Focus quick-reply box (locked to original receiving account) |
+| **Compose** | `⌘ / Ctrl + Enter` | Send message immediately |
+| **General** | `,` | Open System Settings |
+| **General** | `?` / `Esc` | Toggle shortcuts modal / close modal or blur input |
+
+---
+
+## Known Limitations & Roadmap
+
+### Current Limitations
+- **Single-user by design**: Maildock focuses on private single-user self-hosting; multi-tenant registration and cloud sync are intentionally out of scope.
+- **Provider authentication**: Gmail and Outlook support both optional OAuth2 (`XOAUTH2`) and app-specific passwords; other providers require enabling IMAP/SMTP and generating a client authorization code.
+- **Container smoke tests**: Local Docker verification requires a host Docker daemon; GitHub Actions CI automatically validates both Docker Compose stacks, Caddyfiles, and read-only container security checks.
+
+### Roadmap
+- **v2.1.0 (In Progress)**: Apple HIG visual alignment, refined typography/spacing polish, and official desktop/mobile screenshot showcase.
+- **Future Exploration**: Enhanced contact & thread ergonomics, richer keyboard workflows, and community-requested IMAP provider presets (feel free to open a [Feature Request](https://github.com/POPO-AI-Devil/maildock/issues/new/choose)).
+
+---
+
+## Testing & Quality Verification
 
 ```bash
 npm run typecheck
@@ -163,21 +215,14 @@ npm test
 npm run build
 ```
 
-所有测试均在隔离临时目录中执行，并通过本机自签 TLS 模拟 IMAP 与 `smtp-server` 模拟 SMTP 服务验证协议交互与安全策略，**严禁在测试或仓库中使用真实账号凭据或真实对外发信**。
+All tests run in isolated temporary directories against local self-signed TLS mock IMAP and `smtp-server` mock SMTP instances—never using real credentials or sending real external emails.
 
 ---
 
-## 已知限制
+## Contributing, Security & License
 
-- 当前版本聚焦单用户独立部署运行场景，暂不提供多租户注册体系或云端账号同步。
-- 宿主机若未安装 Docker，无法在本地直接运行容器构建测试，需通过 GitHub Actions CI 中的 Docker 任务完成验证。
-- Gmail / Outlook 支持配置 OAuth2 `XOAUTH2` 或应用专用密码；其他邮箱服务商需开启 IMAP / SMTP 并使用客户端授权码。
-
----
-
-## 文档与开源协议
-
-- 版本更新日志：[CHANGELOG.md](CHANGELOG.md)
-- 详细系统架构、接口矩阵与安全设计：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- 系统架构图源文件：[docs/architecture.svg](docs/architecture.svg)
-- 开源协议：本项目基于 [MIT License](LICENSE) 开源。
+- **Architecture & API Reference**: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
+- **Changelog**: [CHANGELOG.md](CHANGELOG.md)
+- **Contributing Guide**: [CONTRIBUTING.md](CONTRIBUTING.md)
+- **Security Policy & Vulnerability Reporting**: [SECURITY.md](SECURITY.md)
+- **License**: Released under the [MIT License](LICENSE).

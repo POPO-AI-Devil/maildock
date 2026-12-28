@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Report a Security Vulnerability (Private)
+    url: https://github.com/POPO-AI-Devil/maildock/security/advisories/new
+    about: Please report security issues privately via GitHub Security Advisories instead of opening a public issue.
+  - name: System Architecture & Deployment Guide
+    url: https://github.com/POPO-AI-Devil/maildock/blob/main/docs/ARCHITECTURE.md
+    about: Read the full architecture, API matrix, SQLite/FTS5 design, and Docker deployment reference.
