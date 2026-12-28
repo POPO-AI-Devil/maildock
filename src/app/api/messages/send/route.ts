@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import { permanentlyDeleteMessage } from "@/lib/mail/message-service";
 import { sendMailViaAccount, type OutboundAttachmentInput } from "@/lib/mail/smtp-send";
 import {
@@ -50,6 +51,9 @@ function splitAddressString(raw: FormDataEntryValue | null): string[] {
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("发送邮件");
+  if (demoBlocked) return demoBlocked;
 
   const contentLengthHeader = req.headers.get("content-length");
   if (contentLengthHeader) {

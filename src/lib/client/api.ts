@@ -110,6 +110,7 @@ export interface FolderCounts {
   drafts: number;
   sent: number;
   archive: number;
+  junk?: number;
   trash: number;
   snoozed: number;
 }
@@ -458,18 +459,61 @@ export async function syncAllApi(): Promise<{
   return apiRequest("/api/sync", { method: "POST" });
 }
 
-export async function fetchMessagesApi(params: {
-  q?: string;
-  accountId?: string;
-  folder?: string;
-  unreadOnly?: boolean;
-  hasAttachments?: boolean;
-  groupBy?: "message" | "thread";
-  from?: string;
-  dateFrom?: string | number;
-  dateTo?: string | number;
-  customFolder?: string;
-}): Promise<{
+export const DEFAULT_MESSAGES_PAGE_SIZE = 50;
+
+/**
+ * Appends incoming paginated messages onto existing items while deduplicating by `id`,
+ * preserving stable display ordering even when new messages arrive between page fetches.
+ */
+export function mergePaginatedMessages<T extends { id: string }>(
+  existing: T[],
+  incoming: T[]
+): T[] {
+  if (incoming.length === 0) return existing;
+  if (existing.length === 0) {
+    const seen = new Set<string>();
+    const result: T[] = [];
+    for (const item of incoming) {
+      if (!seen.has(item.id)) {
+        seen.add(item.id);
+        result.push(item);
+      }
+    }
+    return result;
+  }
+
+  const seen = new Set(existing.map((item) => item.id));
+  const merged = existing.slice();
+  for (const item of incoming) {
+    if (!seen.has(item.id)) {
+      seen.add(item.id);
+      merged.push(item);
+    }
+  }
+  return merged;
+}
+
+export async function fetchDemoStatusApi(): Promise<{ demoMode: boolean }> {
+  return apiRequest("/api/demo/status");
+}
+
+export async function fetchMessagesApi(
+  params: {
+    q?: string;
+    accountId?: string;
+    folder?: string;
+    unreadOnly?: boolean;
+    hasAttachments?: boolean;
+    groupBy?: "message" | "thread";
+    from?: string;
+    dateFrom?: string | number;
+    dateTo?: string | number;
+    customFolder?: string;
+    limit?: number;
+    offset?: number;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<{
   total: number;
   unreadInboxCount: number;
   folderCounts: FolderCounts;
@@ -489,7 +533,11 @@ export async function fetchMessagesApi(params: {
   if (params.dateFrom !== undefined && params.dateFrom !== "") qs.set("dateFrom", String(params.dateFrom));
   if (params.dateTo !== undefined && params.dateTo !== "") qs.set("dateTo", String(params.dateTo));
   if (params.customFolder?.trim()) qs.set("customFolder", params.customFolder.trim());
-  return apiRequest(`/api/messages?${qs.toString()}`);
+  const limit = Math.min(Math.max(Math.trunc(params.limit ?? DEFAULT_MESSAGES_PAGE_SIZE), 1), 100);
+  const offset = Math.max(Math.trunc(params.offset ?? 0), 0);
+  qs.set("limit", String(limit));
+  qs.set("offset", String(offset));
+  return apiRequest(`/api/messages?${qs.toString()}`, options?.signal ? { signal: options.signal } : {});
 }
 
 export async function fetchMessageDetailApi(

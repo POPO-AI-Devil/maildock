@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import {
   cancelScheduledSend,
   createScheduledSend,
@@ -66,6 +67,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("创建定时发送任务");
+  if (demoBlocked) return demoBlocked;
 
   const contentLengthHeader = req.headers.get("content-length");
   if (contentLengthHeader) {

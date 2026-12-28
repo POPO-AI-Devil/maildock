@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import { getAccountById } from "@/lib/mail/account-service";
 import { formatSafeImapError, syncAccount, type SyncAccountOptions } from "@/lib/mail/imap-sync";
 import { guardMutatingRequest } from "@/lib/security/http-guard";
@@ -23,6 +24,9 @@ export async function POST(
 ): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("同步远端邮箱");
+  if (demoBlocked) return demoBlocked;
 
   const { id } = await context.params;
   const account = getAccountById(id);

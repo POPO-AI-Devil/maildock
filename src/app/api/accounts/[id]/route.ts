@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import { deleteAccount, updateAccount } from "@/lib/mail/account-service";
 import { guardMutatingRequest } from "@/lib/security/http-guard";
 import { SsrfBlockedError } from "@/lib/security/ssrf";
@@ -10,6 +11,9 @@ export async function PATCH(
 ): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("修改邮箱账号");
+  if (demoBlocked) return demoBlocked;
 
   const { id } = await context.params;
   try {
@@ -38,6 +42,9 @@ export async function DELETE(
 ): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("删除邮箱账号");
+  if (demoBlocked) return demoBlocked;
 
   const { id } = await context.params;
   const res = deleteAccount(id);

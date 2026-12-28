@@ -1,6 +1,7 @@
 import { eq } from "drizzle-orm";
 import { getDbContext } from "@/db";
 import { appSettings } from "@/db/schema";
+import { isDemoMode } from "@/lib/demo-mode";
 import { logger, redactString } from "@/lib/logger";
 import { listAccounts } from "./account-service";
 import { formatSafeImapError, syncAccount, type SyncAccountOptions } from "./imap-sync";
@@ -241,7 +242,7 @@ export function setSyncIntervalMinutes(
 
   const isTestEnv = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
 
-  if (minutes === 0) {
+  if (minutes === 0 || isDemoMode()) {
     clearTimer(state);
     state.running = false;
     state.nextRunAt = null;
@@ -262,6 +263,10 @@ export async function runScheduledSendTick(options: {
   limit?: number;
   sendOptions?: SendMailOptions;
 } = {}): Promise<ScheduledSendTickReport> {
+  if (isDemoMode()) {
+    return { processed: 0, sent: 0, failed: 0 };
+  }
+
   const state = getSchedulerState();
   if (state.inFlightScheduledSendTick) {
     return state.inFlightScheduledSendTick;
@@ -309,6 +314,14 @@ export async function runScheduledSyncTick(options: {
   sendOptions?: SendMailOptions;
 } = {}): Promise<SyncTickReport> {
   const state = getSchedulerState();
+  if (isDemoMode()) {
+    return {
+      skipped: true,
+      results: [],
+      consecutiveFailures: state.consecutiveFailures,
+      backoffMs: state.backoffMs,
+    };
+  }
   if (state.inFlightTick) {
     return state.inFlightTick;
   }
@@ -410,6 +423,14 @@ export async function runScheduledSyncTick(options: {
 
 export function startSyncScheduler(options: { forceStartInTest?: boolean } = {}): SyncSchedulerStatus {
   const state = getSchedulerState();
+  if (isDemoMode()) {
+    clearTimer(state);
+    clearScheduledSendTimer(state);
+    state.running = false;
+    state.scheduledSendRunning = false;
+    state.nextRunAt = null;
+    return getSyncSchedulerStatus();
+  }
   const isTestEnv = process.env.NODE_ENV === "test" || Boolean(process.env.VITEST);
 
   if (!isTestEnv || options.forceStartInTest) {

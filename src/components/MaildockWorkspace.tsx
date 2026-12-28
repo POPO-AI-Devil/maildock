@@ -3,18 +3,21 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
+  DEFAULT_MESSAGES_PAGE_SIZE,
   batchMessagesApi,
   cancelScheduledSendApi,
   createCustomFolderApi,
   deleteCustomFolderApi,
   deleteMessageApi,
   fetchAccounts,
+  fetchDemoStatusApi,
   fetchMessageDetailApi,
   fetchMessagesApi,
   fetchPresets,
   fetchScheduledSendsApi,
   fetchThreadDetailApi,
   logoutApi,
+  mergePaginatedMessages,
   moveMessageFolderApi,
   parseOAuthCallbackSearch,
   patchMessageApi,
@@ -31,6 +34,7 @@ import {
   type FolderCounts,
 } from "@/lib/client/api";
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
+import { createPaginationRequestCoordinator } from "@/lib/client/pagination-coordinator";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import { useMaildockTheme } from "@/lib/client/theme";
 import {
@@ -51,6 +55,8 @@ import {
   FileTextIcon,
   FolderIcon,
   InboxIcon,
+  InfoCircleIcon,
+  JunkIcon,
   KeyboardIcon,
   LockIcon,
   LogOutIcon,
@@ -72,7 +78,15 @@ import { SettingsModal, type SettingsTab } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StorageMeterCard } from "./StorageMeterCard";
 
-type ViewFolder = "inbox" | "starred" | "snoozed" | "sent" | "drafts" | "archive" | "trash";
+type ViewFolder =
+  | "inbox"
+  | "starred"
+  | "snoozed"
+  | "sent"
+  | "drafts"
+  | "archive"
+  | "junk"
+  | "trash";
 
 const FOLDER_ITEMS: Array<{
   id: ViewFolder;
@@ -85,6 +99,7 @@ const FOLDER_ITEMS: Array<{
   { id: "sent", labelKey: "workspace.folder.sent", icon: SendIcon },
   { id: "drafts", labelKey: "workspace.folder.drafts", icon: FileTextIcon },
   { id: "archive", labelKey: "workspace.folder.archive", icon: ArchiveIcon },
+  { id: "junk", labelKey: "workspace.folder.junk", icon: JunkIcon },
   { id: "trash", labelKey: "workspace.folder.trash", icon: TrashIcon },
 ];
 
@@ -116,6 +131,11 @@ export function MaildockWorkspace({
   const [accounts, setAccounts] = useState<ClientAccount[]>([]);
   const [messages, setMessages] = useState<ClientMessageSummary[]>([]);
   const [totalMessages, setTotalMessages] = useState(0);
+  const [offset, setOffset] = useState(0);
+  const [hasMore, setHasMore] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoBannerCollapsed, setDemoBannerCollapsed] = useState(false);
   const [customFolders, setCustomFolders] = useState<CustomFolderSummary[]>([]);
   const [pendingScheduled, setPendingScheduled] = useState<ScheduledSendRecord[]>([]);
   const [folderCounts, setFolderCounts] = useState<FolderCounts>({
@@ -124,6 +144,7 @@ export function MaildockWorkspace({
     drafts: 0,
     sent: 0,
     archive: 0,
+    junk: 0,
     trash: 0,
     snoozed: 0,
   });
@@ -164,6 +185,7 @@ export function MaildockWorkspace({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
   const oauthHandledRef = useRef(false);
+  const paginationCoordinatorRef = useRef(createPaginationRequestCoordinator());
 
   const showToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -244,37 +266,91 @@ export function MaildockWorkspace({
     }
   }, []);
 
+  const buildMessageQueryParams = useCallback(
+    (nextOffset: number) => ({
+      q: debouncedQuery || undefined,
+      accountId: activeAccountId || undefined,
+      folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
+      customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
+      unreadOnly: quickFilter === "unread",
+      hasAttachments: quickFilter === "attachments",
+      groupBy: groupMode,
+      limit: DEFAULT_MESSAGES_PAGE_SIZE,
+      offset: nextOffset,
+    }),
+    [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter]
+  );
+
   const loadMessages = useCallback(async () => {
+    const req = paginationCoordinatorRef.current.beginRefresh();
+    setLoadingMore(false);
     try {
-      const data = await fetchMessagesApi({
-        q: debouncedQuery || undefined,
-        accountId: activeAccountId || undefined,
-        folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
-        customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
-        unreadOnly: quickFilter === "unread",
-        hasAttachments: quickFilter === "attachments",
-        groupBy: groupMode,
-      });
+      const data = await fetchMessagesApi(buildMessageQueryParams(0), { signal: req.signal });
+      if (!req.isCurrent()) return;
+      const nextOffset = data.messages.length;
       setMessages(data.messages);
       setTotalMessages(data.total);
+      setOffset(nextOffset);
+      setHasMore(data.messages.length > 0 && nextOffset < data.total);
       setFolderCounts(data.folderCounts);
       setCustomFolders(data.customFolders ?? []);
       setCheckedIds(new Set());
     } catch (err) {
-      showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
+      if (req.isCurrent() && !(err instanceof DOMException && err.name === "AbortError")) {
+        showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
+      }
     } finally {
-      setListLoading(false);
+      const stillCurrent = req.isCurrent();
+      req.finish();
+      if (stillCurrent) {
+        setListLoading(false);
+        setLoadingMore(false);
+      }
     }
-  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
+  }, [buildMessageQueryParams, showToast, tr]);
+
+  const handleLoadMore = useCallback(async () => {
+    if (listLoading || !hasMore) return;
+    const req = paginationCoordinatorRef.current.beginLoadMore();
+    if (!req) return;
+    setLoadingMore(true);
+    try {
+      const data = await fetchMessagesApi(buildMessageQueryParams(offset), { signal: req.signal });
+      if (!req.isCurrent()) return;
+      const nextOffset = offset + data.messages.length;
+      setMessages((prev) => mergePaginatedMessages(prev, data.messages));
+      setTotalMessages(data.total);
+      setOffset(nextOffset);
+      setHasMore(data.messages.length > 0 && nextOffset < data.total);
+      setFolderCounts(data.folderCounts);
+      setCustomFolders(data.customFolders ?? []);
+    } catch (err) {
+      if (req.isCurrent() && !(err instanceof DOMException && err.name === "AbortError")) {
+        showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
+      }
+    } finally {
+      const stillCurrent = req.isCurrent();
+      req.finish();
+      if (stillCurrent || !paginationCoordinatorRef.current.isLoadingMore()) {
+        setLoadingMore(false);
+      }
+    }
+  }, [buildMessageQueryParams, hasMore, listLoading, offset, showToast, tr]);
 
   useEffect(() => {
     let active = true;
-    Promise.all([fetchPresets(), fetchAccounts(), fetchScheduledSendsApi("pending")])
-      .then(([presetList, accList, schedList]) => {
+    Promise.all([
+      fetchPresets(),
+      fetchAccounts(),
+      fetchScheduledSendsApi("pending"),
+      fetchDemoStatusApi().catch(() => ({ demoMode: false })),
+    ])
+      .then(([presetList, accList, schedList, demoStatus]) => {
         if (!active) return;
         setPresets(presetList);
         setAccounts(accList);
         setPendingScheduled(schedList);
+        setDemoMode(Boolean(demoStatus.demoMode));
       })
       .catch((err) => {
         if (active)
@@ -306,34 +382,48 @@ export function MaildockWorkspace({
 
   useEffect(() => {
     let active = true;
-    fetchMessagesApi({
-      q: debouncedQuery || undefined,
-      accountId: activeAccountId || undefined,
-      folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
-      customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
-      unreadOnly: quickFilter === "unread",
-      hasAttachments: quickFilter === "attachments",
-      groupBy: groupMode,
-    })
+    const coordinator = paginationCoordinatorRef.current;
+    const req = coordinator.beginRefresh();
+    fetchMessagesApi(buildMessageQueryParams(0), { signal: req.signal })
       .then((data) => {
-        if (!active) return;
+        if (!active || !req.isCurrent()) return;
+        const nextOffset = data.messages.length;
         setMessages(data.messages);
         setTotalMessages(data.total);
+        setOffset(nextOffset);
+        setHasMore(data.messages.length > 0 && nextOffset < data.total);
+        setLoadingMore(false);
         setFolderCounts(data.folderCounts);
         setCustomFolders(data.customFolders ?? []);
         setCheckedIds(new Set());
       })
       .catch((err) => {
-        if (active)
+        if (
+          active &&
+          req.isCurrent() &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
+          setLoadingMore(false);
           showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
+        }
       })
       .finally(() => {
-        if (active) setListLoading(false);
+        const stillCurrent = req.isCurrent();
+        req.finish();
+        if (active && stillCurrent) {
+          setListLoading(false);
+          setLoadingMore(false);
+        }
       });
     return () => {
       active = false;
+      if (req.isCurrent()) {
+        coordinator.cancelAll();
+      } else {
+        req.finish();
+      }
     };
-  }, [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter, showToast, tr]);
+  }, [buildMessageQueryParams, showToast, tr]);
 
   const openMessage = useCallback(
     async (msg: ClientMessageSummary, allowRemote = false) => {
@@ -1015,6 +1105,8 @@ export function MaildockWorkspace({
         return folderCounts.sent;
       case "archive":
         return folderCounts.archive;
+      case "junk":
+        return folderCounts.junk ?? 0;
       case "trash":
         return folderCounts.trash;
     }
@@ -1042,6 +1134,22 @@ export function MaildockWorkspace({
           <span className="hidden rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)] sm:inline-block">
             {initialAuthMode === "online" ? "ONLINE" : "LOCAL"}
           </span>
+          {demoMode && demoBannerCollapsed && (
+            <button
+              type="button"
+              onClick={() => setDemoBannerCollapsed(false)}
+              aria-label={tr("workspace.demoBannerExpand")}
+              title={tr("workspace.demoBannerExpand")}
+              style={{
+                borderColor: "var(--md-warn-border)",
+                backgroundColor: "var(--md-warn-bg)",
+                color: "var(--md-warn-text)",
+              }}
+              className="md-hit-target inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-semibold transition hover:opacity-90 md:min-h-[28px] md:min-w-0 md:px-2"
+            >
+              {tr("workspace.demoBannerBadge")}
+            </button>
+          )}
         </div>
 
         {/* Global Cross-Account FTS5 Search */}
@@ -1155,6 +1263,33 @@ export function MaildockWorkspace({
           )}
         </div>
       </header>
+
+      {/* Collapsible Demo Sandbox Banner (WCAG >= 4.5:1 across all 8 themes) */}
+      {demoMode && !demoBannerCollapsed && (
+        <div
+          role="status"
+          style={{
+            borderColor: "var(--md-warn-border)",
+            backgroundColor: "var(--md-warn-bg)",
+            color: "var(--md-warn-text)",
+          }}
+          className="z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-1.5 text-[0.75rem] font-medium"
+        >
+          <div className="flex min-w-0 items-center gap-2">
+            <InfoCircleIcon className="h-3.5 w-3.5 shrink-0" />
+            <span className="truncate">{tr("workspace.demoBannerText")}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setDemoBannerCollapsed(true)}
+            aria-label={tr("workspace.demoBannerCollapse")}
+            title={tr("workspace.demoBannerCollapse")}
+            className="inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg transition hover:opacity-80 md:min-h-[28px] md:min-w-[28px]"
+          >
+            <CloseIcon className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Main 3-Pane Workbench (Desktop >= 1024px) / 2-Pane + Drawer (Tablet 768~1023px) / 1-Pane Switcher (Mobile < 768px) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
@@ -1521,6 +1656,8 @@ export function MaildockWorkspace({
           accountsCount={accounts.length}
           hasAccountFilter={Boolean(activeAccountId)}
           loadingOlder={loadingOlder}
+          hasMore={hasMore}
+          loadingMore={loadingMore}
           mobileVisible={mobilePane === "list"}
           onClearAccountFilter={() => setActiveAccountId(null)}
           onOpenWizard={() => {
@@ -1535,6 +1672,7 @@ export function MaildockWorkspace({
             setSelectedId(null);
           }}
           onLoadOlder={() => void handleLoadOlder()}
+          onLoadMore={() => void handleLoadMore()}
           onSelectMessage={(msg) => void openMessage(msg)}
           onToggleCheck={(id) =>
             setCheckedIds((prev) => {
@@ -1689,6 +1827,7 @@ export function MaildockWorkspace({
         accounts={accounts}
         initialEditAccount={editingAccount}
         isDark={isDark}
+        demoMode={demoMode}
         onSaved={async () => {
           await Promise.all([loadAccountsAndPresets(), loadMessages()]);
         }}

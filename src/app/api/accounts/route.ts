@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ZodError } from "zod";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import {
   createAccount,
   listAccounts,
@@ -21,6 +22,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("创建邮箱账号");
+  if (demoBlocked) return demoBlocked;
 
   try {
     const body = await req.json();
