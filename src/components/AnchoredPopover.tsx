@@ -10,6 +10,8 @@ export interface AnchoredPopoverProps {
   role: "menu" | "dialog";
   ariaLabel: string;
   widthClassName?: string;
+  zIndexClassName?: string;
+  anchorPoint?: { x: number; y: number } | null;
   children: ReactNode;
 }
 
@@ -29,6 +31,8 @@ export function AnchoredPopover({
   role,
   ariaLabel,
   widthClassName = "w-60",
+  zIndexClassName,
+  anchorPoint = null,
   children,
 }: AnchoredPopoverProps) {
   const popoverRef = useRef<HTMLDivElement>(null);
@@ -39,30 +43,42 @@ export function AnchoredPopover({
     const updatePosition = () => {
       const trigger = triggerRef.current;
       const panel = popoverRef.current;
-      if (!trigger || !panel) return;
+      if (!panel || (!trigger && !anchorPoint)) return;
 
-      const rect = trigger.getBoundingClientRect();
+      const rect = trigger?.getBoundingClientRect();
       const margin = 12;
-      const gap = 6;
+      const gap = anchorPoint ? 2 : 6;
       const viewportW = window.innerWidth;
       const viewportH = window.innerHeight;
       const panelW = Math.min(panel.offsetWidth || 256, viewportW - margin * 2);
 
-      const clampedRightEdge = Math.max(rect.right, panelW + margin);
-      const right = Math.max(margin, Math.round(viewportW - clampedRightEdge));
+      if (anchorPoint) {
+        const left = Math.max(
+          margin,
+          Math.min(Math.round(anchorPoint.x), viewportW - panelW - margin)
+        );
+        panel.style.left = `${left}px`;
+        panel.style.right = "";
+      } else if (rect) {
+        const clampedRightEdge = Math.max(rect.right, panelW + margin);
+        const right = Math.max(margin, Math.round(viewportW - clampedRightEdge));
+        panel.style.right = `${right}px`;
+        panel.style.left = "";
+      }
 
-      const availableBelow = viewportH - (rect.bottom + gap) - margin;
-      const availableAbove = rect.top - gap - margin;
+      const anchorTop = anchorPoint ? anchorPoint.y : (rect?.top ?? margin);
+      const anchorBottom = anchorPoint ? anchorPoint.y : (rect?.bottom ?? margin);
+      const availableBelow = viewportH - (anchorBottom + gap) - margin;
+      const availableAbove = anchorTop - gap - margin;
       const maxCap = Math.round(viewportH * 0.72);
 
-      panel.style.right = `${right}px`;
       if (availableBelow >= 180 || availableBelow >= availableAbove) {
-        const top = Math.max(margin, Math.round(rect.bottom + gap));
+        const top = Math.max(margin, Math.round(anchorBottom + gap));
         panel.style.top = `${top}px`;
         panel.style.bottom = "";
         panel.style.maxHeight = `${Math.max(120, Math.min(availableBelow, maxCap))}px`;
       } else {
-        const bottom = Math.max(margin, Math.round(viewportH - rect.top + gap));
+        const bottom = Math.max(margin, Math.round(viewportH - anchorTop + gap));
         panel.style.top = "";
         panel.style.bottom = `${bottom}px`;
         panel.style.maxHeight = `${Math.max(120, Math.min(availableAbove, maxCap))}px`;
@@ -76,7 +92,7 @@ export function AnchoredPopover({
       window.removeEventListener("resize", updatePosition);
       window.removeEventListener("scroll", updatePosition, { capture: true });
     };
-  }, [open, triggerRef]);
+  }, [anchorPoint, open, triggerRef]);
 
   useEffect(() => {
     if (!open) return;
@@ -121,7 +137,7 @@ export function AnchoredPopover({
         boxShadow: "var(--md-shadow-popover)",
         maxWidth: "calc(100vw - 1.5rem)",
       }}
-      className={`fixed z-40 ${widthClassName} overflow-y-auto rounded-[14px] border border-[var(--md-border)] bg-[var(--md-surface)] p-1.5`}
+      className={`${zIndexClassName ? `fixed ${zIndexClassName}` : "fixed z-40"} ${widthClassName} overflow-y-auto rounded-[14px] border border-[var(--md-border)] bg-[var(--md-surface)] p-1.5`}
     >
       {children}
     </div>,

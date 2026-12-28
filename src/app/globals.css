@@ -770,12 +770,41 @@ html[data-theme="everforest-dark"] {
       inset: -4px;
     }
   }
+
+  /* Sidebar row overflow menu: overlays right count slot on desktop pointer hover/focus/selected
+     to preserve ~140px+ label width; stays inline on touch devices to avoid overlap. */
+  .md-sidebar-row-actions {
+    position: absolute;
+    right: 2px;
+    top: 50%;
+    transform: translateY(-50%);
+  }
+
+  .md-sidebar-row:hover .md-sidebar-row-meta,
+  .md-sidebar-row:focus-within .md-sidebar-row-meta,
+  .md-sidebar-row[data-selected="true"] .md-sidebar-row-meta,
+  .md-sidebar-row[data-menu-open="true"] .md-sidebar-row-meta {
+    opacity: 0;
+  }
 }
 
 /* Non-hover-only action visibility on touch / coarse pointer devices */
 @media (hover: none), (pointer: coarse) {
   .md-touch-visible {
     opacity: 1 !important;
+  }
+
+  .md-sidebar-row-actions {
+    position: static;
+    transform: none;
+    opacity: 1 !important;
+  }
+
+  .md-sidebar-row:hover .md-sidebar-row-meta,
+  .md-sidebar-row:focus-within .md-sidebar-row-meta,
+  .md-sidebar-row[data-selected="true"] .md-sidebar-row-meta,
+  .md-sidebar-row[data-menu-open="true"] .md-sidebar-row-meta {
+    opacity: 1;
   }
 }
 

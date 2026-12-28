@@ -9,6 +9,16 @@ import { getDbContext } from "@/db";
 import { accounts, messages } from "@/db/schema";
 import { I18N_DICTIONARY, getTranslator, t } from "@/lib/client/i18n";
 import {
+  DEFAULT_SIDEBAR_SECTIONS,
+  MORE_FOLDER_IDS,
+  PRIMARY_FOLDER_IDS,
+  SIDEBAR_SECTIONS_STORAGE_KEY,
+  computeEffectiveSidebarSections,
+  isMoreMailboxFolder,
+  parseSidebarSections,
+  shouldShowFolderCount,
+} from "@/lib/client/sidebar-sections";
+import {
   DARK_THEMES,
   LIGHT_THEMES,
   THEME_IDS as CLIENT_THEME_IDS,
@@ -494,6 +504,204 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
       "reader.exportEmlFull",
     ] as const;
     for (const key of planBKeys) {
+      expect(I18N_DICTIONARY["zh-CN"][key].trim().length).toBeGreaterThan(0);
+      expect(I18N_DICTIONARY.en[key].trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("enforces Apple HIG collapsible sidebar sections, action-oriented counts, compact iCloud storage meter, and full MobileDrawer parity", () => {
+    // 1. Sidebar disclosure section persistence & effective visibility helpers
+    expect(SIDEBAR_SECTIONS_STORAGE_KEY).toBe("maildock.sidebar.sections");
+    expect(PRIMARY_FOLDER_IDS).toEqual(["inbox", "starred", "snoozed", "sent", "drafts"]);
+    expect(MORE_FOLDER_IDS).toEqual(["archive", "junk", "trash"]);
+    expect(DEFAULT_SIDEBAR_SECTIONS).toEqual({
+      moreMailboxes: false,
+      folders: true,
+      accounts: true,
+    });
+
+    // Action-oriented count discipline: hide noisy historical totals on sent/archive/trash
+    expect(shouldShowFolderCount("inbox")).toBe(true);
+    expect(shouldShowFolderCount("starred")).toBe(true);
+    expect(shouldShowFolderCount("snoozed")).toBe(true);
+    expect(shouldShowFolderCount("drafts")).toBe(true);
+    expect(shouldShowFolderCount("junk")).toBe(true);
+    expect(shouldShowFolderCount("sent")).toBe(false);
+    expect(shouldShowFolderCount("archive")).toBe(false);
+    expect(shouldShowFolderCount("trash")).toBe(false);
+
+    expect(isMoreMailboxFolder("archive")).toBe(true);
+    expect(isMoreMailboxFolder("junk")).toBe(true);
+    expect(isMoreMailboxFolder("trash")).toBe(true);
+    expect(isMoreMailboxFolder("inbox")).toBe(false);
+
+    // Safe parsing of persisted localStorage payloads
+    expect(parseSidebarSections(null)).toEqual(DEFAULT_SIDEBAR_SECTIONS);
+    expect(parseSidebarSections("{invalid json")).toEqual(DEFAULT_SIDEBAR_SECTIONS);
+    expect(parseSidebarSections("[]")).toEqual(DEFAULT_SIDEBAR_SECTIONS);
+    expect(
+      parseSidebarSections(
+        JSON.stringify({ moreMailboxes: true, folders: false, accounts: "bad" })
+      )
+    ).toEqual({
+      moreMailboxes: true,
+      folders: false,
+      accounts: true,
+    });
+
+    // Default fresh view: moreMailboxes collapsed, empty folders collapsed (no wasted row), accounts open
+    expect(
+      computeEffectiveSidebarSections(DEFAULT_SIDEBAR_SECTIONS, {
+        activeFolder: "inbox",
+        activeCustomFolder: null,
+        customFoldersCount: 0,
+        creatingFolder: false,
+      })
+    ).toEqual({
+      moreMailboxes: false,
+      folders: false,
+      accounts: true,
+    });
+
+    // Browsing archive/junk/trash auto-expands More Mailboxes; creatingFolder auto-expands Folders
+    expect(
+      computeEffectiveSidebarSections(
+        { moreMailboxes: false, folders: false, accounts: true },
+        {
+          activeFolder: "archive",
+          activeCustomFolder: null,
+          customFoldersCount: 0,
+          creatingFolder: true,
+        }
+      )
+    ).toEqual({
+      moreMailboxes: true,
+      folders: true,
+      accounts: true,
+    });
+
+    // Existing custom folders obey user collapse unless currently browsing one
+    expect(
+      computeEffectiveSidebarSections(
+        { moreMailboxes: false, folders: false, accounts: true },
+        {
+          activeFolder: "inbox",
+          activeCustomFolder: null,
+          customFoldersCount: 3,
+          creatingFolder: false,
+        }
+      ).folders
+    ).toBe(false);
+    expect(
+      computeEffectiveSidebarSections(
+        { moreMailboxes: false, folders: false, accounts: true },
+        {
+          activeFolder: "inbox",
+          activeCustomFolder: "Invoices",
+          customFoldersCount: 3,
+          creatingFolder: false,
+        }
+      ).folders
+    ).toBe(true);
+
+    // 2. Desktop sidebar structural, A11y, rem typography, and popover checks
+    const workspaceSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MaildockWorkspace.tsx"),
+      "utf8"
+    );
+    const asideMatch = workspaceSrc.match(/<aside[\s\S]*?<\/aside>/);
+    expect(asideMatch).not.toBeNull();
+    const asideSrc = asideMatch![0];
+
+    expect(asideSrc).toContain('aria-label={tr("workspace.sidebarNavAria")}');
+    expect(asideSrc).toContain("lg:w-[212px] xl:w-[224px]");
+    expect(asideSrc).toContain("min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain");
+    expect(asideSrc).toContain("shrink-0");
+    expect(asideSrc).toContain('aria-controls="sidebar-more-mailboxes"');
+    expect(asideSrc).toContain('aria-controls="sidebar-custom-folders"');
+    expect(asideSrc).toContain('aria-controls="sidebar-accounts"');
+    expect(asideSrc).toContain('aria-current={active ? "page" : undefined}');
+    expect(asideSrc).toContain("aria-pressed={selected}");
+    expect(asideSrc).toContain("var(--md-star)");
+    expect(asideSrc).toContain("<MoreHorizontalIcon");
+    expect(asideSrc).toContain("onContextMenu=");
+    expect(asideSrc).toContain("<AnchoredPopover");
+    expect(asideSrc).toContain("AlertTriangleIcon");
+    expect(asideSrc).toContain("md-touch-visible");
+    // No duplicate static security card, no glass-on-glass, no hardcoded px font sizes in sidebar
+    expect(asideSrc).not.toContain("LockIcon");
+    expect(asideSrc).not.toContain("workspace.securityOnline");
+    expect(asideSrc).not.toContain("workspace.securityLocal");
+    expect(asideSrc).not.toContain("md-glass-panel");
+    expect(asideSrc).not.toContain("backdrop-blur");
+    expect(asideSrc).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/);
+    // Scheduled send cancellation requires confirmation
+    expect(workspaceSrc).toContain("workspace.cancelScheduledConfirmPrefix");
+    expect(workspaceSrc).toContain("window.confirm(");
+
+    // 3. StorageMeterCard Apple iCloud compact bar checks
+    const storageCardSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/StorageMeterCard.tsx"),
+      "utf8"
+    );
+    expect(storageCardSrc).toContain('variant = "compact"');
+    expect(storageCardSrc).toContain("0.5px solid var(--md-separator)");
+    expect(storageCardSrc).toContain("h-[3px]");
+    expect(storageCardSrc).toContain("min-h-[44px]");
+    expect(storageCardSrc).toContain('tr("storage.compactTitle")');
+    expect(storageCardSrc).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/);
+
+    // 4. MobileDrawer 100% parity & zero-duplication checks
+    const drawerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MobileDrawer.tsx"),
+      "utf8"
+    );
+    expect(drawerSrc).not.toContain('"ONLINE"');
+    expect(drawerSrc).not.toContain('"LOCAL"');
+    expect(drawerSrc).not.toContain('tr("workspace.settings")');
+    expect(drawerSrc).not.toContain("LockIcon");
+    expect(drawerSrc).not.toContain("workspace.securityOnline");
+    expect(drawerSrc).not.toContain("LogOutIcon");
+    expect(drawerSrc).not.toContain("md-glass-panel");
+    expect(drawerSrc).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/);
+    expect(drawerSrc).toContain('aria-controls="drawer-more-mailboxes"');
+    expect(drawerSrc).toContain('aria-controls="drawer-custom-folders"');
+    expect(drawerSrc).toContain('aria-controls="drawer-accounts"');
+    expect(drawerSrc).toContain('aria-controls="drawer-scheduled-list"');
+    expect(drawerSrc).toContain('aria-current={active ? "page" : undefined}');
+    expect(drawerSrc).toContain("aria-pressed={selected}");
+    expect(drawerSrc).toContain("<MoreHorizontalIcon");
+    expect(drawerSrc).toContain("onContextMenu=");
+    expect(drawerSrc).toContain("<StorageMeterCard");
+    expect(drawerSrc).toContain('zIndexClassName="z-[60]"');
+    expect(drawerSrc).toContain("if (activeRowPopover !== null) return;");
+
+    // 5. AnchoredPopover supports custom zIndexClassName and anchorPoint for context menus
+    const popoverSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/AnchoredPopover.tsx"),
+      "utf8"
+    );
+    expect(popoverSrc).toContain("zIndexClassName?: string");
+    expect(popoverSrc).toContain("anchorPoint?: { x: number; y: number } | null");
+
+    // 6. All newly added sidebar i18n keys are non-empty in both zh-CN and en
+    const sidebarKeys = [
+      "workspace.sidebarNavAria",
+      "workspace.moreMailboxes",
+      "workspace.foldersShort",
+      "workspace.addAccount",
+      "workspace.accountActionsAria",
+      "workspace.folderActionsAria",
+      "workspace.syncAccountNow",
+      "workspace.accountSettingsAndEdit",
+      "workspace.deleteFolder",
+      "workspace.accountShortcutHintPrefix",
+      "workspace.accountShortcutHintSuffix",
+      "workspace.cancelScheduledConfirmPrefix",
+      "workspace.cancelScheduledConfirmSuffix",
+      "storage.compactTitle",
+    ] as const;
+    for (const key of sidebarKeys) {
       expect(I18N_DICTIONARY["zh-CN"][key].trim().length).toBeGreaterThan(0);
       expect(I18N_DICTIONARY.en[key].trim().length).toBeGreaterThan(0);
     }
