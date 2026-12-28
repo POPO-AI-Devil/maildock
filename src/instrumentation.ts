@@ -9,11 +9,12 @@ export async function register(): Promise<void> {
     return;
   }
 
-  const [{ logger }, { enforceStartupSecurityConfigOrExit }, { startSyncScheduler }] =
+  const [{ logger }, { enforceStartupSecurityConfigOrExit }, { startSyncScheduler }, { isDemoMode }] =
     await Promise.all([
       import("@/lib/logger"),
       import("@/lib/security/runtime-config"),
       import("@/lib/mail/sync-scheduler"),
+      import("@/lib/demo-mode"),
     ]);
 
   const config = enforceStartupSecurityConfigOrExit();
@@ -25,7 +26,7 @@ export async function register(): Promise<void> {
     });
   }
 
-  if (process.env.MAILDOCK_DISABLE_SCHEDULER !== "1") {
+  if (process.env.MAILDOCK_DISABLE_SCHEDULER !== "1" && !isDemoMode()) {
     startSyncScheduler();
   }
 }

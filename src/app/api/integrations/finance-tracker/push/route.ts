@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
 import { getDbContext } from "@/db";
 import { messages } from "@/db/schema";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import {
   pushBillToFinanceTracker,
   resolveFinanceTrackerUrl,
@@ -55,6 +56,9 @@ const pushBillSchema = z
 export async function POST(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("推送外部账单服务");
+  if (demoBlocked) return demoBlocked;
 
   let rawBody: unknown;
   try {

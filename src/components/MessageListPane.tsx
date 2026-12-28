@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef } from "react";
 import type { ClientMessageSummary } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
@@ -63,12 +64,15 @@ export function MessageListPane({
   accountsCount,
   hasAccountFilter,
   loadingOlder = false,
+  hasMore = false,
+  loadingMore = false,
   mobileVisible = true,
   onClearAccountFilter,
   onOpenWizard,
   onChangeQuickFilter,
   onChangeGroupMode,
   onLoadOlder,
+  onLoadMore,
   onSelectMessage,
   onToggleCheck,
   onToggleCheckAll,
@@ -87,12 +91,15 @@ export function MessageListPane({
   accountsCount: number;
   hasAccountFilter: boolean;
   loadingOlder?: boolean;
+  hasMore?: boolean;
+  loadingMore?: boolean;
   mobileVisible?: boolean;
   onClearAccountFilter: () => void;
   onOpenWizard: () => void;
   onChangeQuickFilter: (f: ListQuickFilter) => void;
   onChangeGroupMode: (m: ListGroupMode) => void;
   onLoadOlder?: () => void;
+  onLoadMore?: () => void;
   onSelectMessage: (msg: ClientMessageSummary) => void;
   onToggleCheck: (id: string) => void;
   onToggleCheckAll: () => void;
@@ -102,6 +109,30 @@ export function MessageListPane({
   const { locale } = useMaildockPreferences();
   const tr = getTranslator(locale);
   const allChecked = messages.length > 0 && messages.every((m) => checkedIds.has(m.id));
+  const listScrollRef = useRef<HTMLDivElement>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!hasMore || loadingMore || loading || !onLoadMore) return;
+    const sentinel = loadMoreSentinelRef.current;
+    if (!sentinel || typeof IntersectionObserver === "undefined") return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          onLoadMore();
+        }
+      },
+      {
+        root: listScrollRef.current,
+        rootMargin: "160px 0px",
+        threshold: 0.01,
+      }
+    );
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [hasMore, loading, loadingMore, onLoadMore]);
 
   return (
     <section
@@ -182,6 +213,7 @@ export function MessageListPane({
               type="button"
               disabled={loadingOlder}
               onClick={onLoadOlder}
+              title={tr("list.loadOlderTitle")}
               className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] disabled:opacity-50 md:min-h-[28px] md:px-2"
             >
               {loadingOlder && <LoaderIcon className="h-3 w-3" />}
@@ -256,7 +288,10 @@ export function MessageListPane({
       </div>
 
       {/* Scrollable Message Rows */}
-      <div className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto overflow-x-hidden pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0">
+      <div
+        ref={listScrollRef}
+        className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto overflow-x-hidden pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0"
+      >
         {loading && messages.length === 0 ? (
           <div className="p-6 text-center text-[12px] text-[var(--md-text-3)]">
             {tr("list.loading")}
@@ -433,6 +468,37 @@ export function MessageListPane({
               </div>
             );
           })
+        )}
+
+        {/* Pagination Footer: IntersectionObserver sentinel + explicit Load More button */}
+        {messages.length > 0 && (
+          <div className="px-3.5 py-3">
+            {hasMore ? (
+              <div className="space-y-1.5">
+                <div ref={loadMoreSentinelRef} aria-hidden="true" className="h-1 w-full" />
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={() => onLoadMore?.()}
+                  className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-60"
+                >
+                  {loadingMore && <LoaderIcon className="h-3.5 w-3.5" />}
+                  <span className="tabular-nums">
+                    {loadingMore
+                      ? tr("list.loadingMore")
+                      : `${tr("list.loadMore")}（${tr("list.shownPrefix")} ${messages.length} / ${Math.max(total, messages.length)}）`}
+                  </span>
+                </button>
+              </div>
+            ) : (
+              total > 0 && (
+                <div className="py-1 text-center tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
+                  {tr("list.allShownPrefix")} {messages.length} / {Math.max(total, messages.length)}{" "}
+                  {tr("list.allShownSuffix")}
+                </div>
+              )
+            )}
+          </div>
         )}
       </div>
     </section>

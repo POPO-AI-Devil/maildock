@@ -24,6 +24,7 @@ export type DrawerFolderId =
   | "sent"
   | "drafts"
   | "archive"
+  | "junk"
   | "trash";
 
 export function MobileDrawer({

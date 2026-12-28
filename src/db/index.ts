@@ -2,6 +2,8 @@ import fs from "node:fs";
 import Database from "better-sqlite3";
 import { drizzle, type BetterSQLite3Database } from "drizzle-orm/better-sqlite3";
 import * as schema from "./schema";
+import { isDemoMode } from "@/lib/demo-mode";
+import { seedDemoDatabase } from "@/lib/demo-seed";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 
 export interface DbContext {
@@ -322,6 +324,9 @@ export function getDbContext(): DbContext {
   const db = drizzle(sqlite, { schema });
 
   cachedContext = { sqlite, db, dbPath: paths.dbPath };
+  if (isDemoMode()) {
+    seedDemoDatabase(cachedContext);
+  }
   return cachedContext;
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   ACCOUNT_BADGE_PALETTE,
   type AccountBadgeColorKey,
@@ -11,9 +11,11 @@ import {
 import {
   createAccountApi,
   deleteAccountApi,
+  fetchOAuthStatusApi,
   testAccountApi,
   updateAccountApi,
   type ClientAccount,
+  type ClientOAuthProviderStatus,
 } from "@/lib/client/api";
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
@@ -25,6 +27,7 @@ import {
   CloseIcon,
   EyeIcon,
   EyeOffIcon,
+  InfoCircleIcon,
   LoaderIcon,
   PlusIcon,
   RefreshIcon,
@@ -39,6 +42,7 @@ interface AccountWizardModalProps {
   accounts: ClientAccount[];
   initialEditAccount?: ClientAccount | null;
   isDark: boolean;
+  demoMode?: boolean;
   onSaved: () => Promise<void>;
 }
 
@@ -54,6 +58,7 @@ function AccountWizardContent({
   accounts,
   initialEditAccount,
   isDark,
+  demoMode = false,
   onSaved,
 }: AccountWizardModalProps) {
   const { locale } = useMaildockPreferences();
@@ -101,8 +106,30 @@ function AccountWizardContent({
   const [busy, setBusy] = useState<"save" | "verify" | "test" | "delete" | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [oauthProviders, setOauthProviders] = useState<ClientOAuthProviderStatus[] | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    fetchOAuthStatusApi()
+      .then((res) => {
+        if (active) setOauthProviders(res.providers);
+      })
+      .catch(() => {
+        if (active) setOauthProviders([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const activePreset = presets.find((p) => p.id === provider) ?? presets[0];
+  const isOAuthProvider = provider === "gmail" || provider === "outlook";
+  const activeOAuthStatus = isOAuthProvider
+    ? oauthProviders?.find((p) => p.provider === provider) ?? null
+    : null;
+  const oauthStartUrl = isOAuthProvider
+    ? `/api/oauth/${provider}/start${editingId ? `?accountId=${encodeURIComponent(editingId)}` : ""}`
+    : null;
 
   const applyPreset = (id: MailProviderId) => {
     const p = presets.find((item) => item.id === id);
@@ -386,6 +413,97 @@ function AccountWizardContent({
           <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
             {/* Left Form */}
             <div className="space-y-3.5 lg:col-span-7">
+              {/* Direct OAuth2 One-Click Card for Gmail & Outlook */}
+              {isOAuthProvider && (
+                <div className="rounded-[14px] border border-[var(--md-border)] bg-[var(--md-surface)] p-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      {activeOAuthStatus?.configured ? (
+                        <ShieldCheckIcon
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: "var(--md-ok-icon)" }}
+                        />
+                      ) : (
+                        <InfoCircleIcon
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: "var(--md-warn-text)" }}
+                        />
+                      )}
+                      <span className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                        {provider === "gmail"
+                          ? tr("wizard.oauthTitleGoogle")
+                          : tr("wizard.oauthTitleMicrosoft")}
+                      </span>
+                    </div>
+                    <span
+                      style={
+                        activeOAuthStatus?.configured
+                          ? {
+                              borderColor: "var(--md-ok-border)",
+                              backgroundColor: "var(--md-ok-bg)",
+                              color: "var(--md-ok-text)",
+                            }
+                          : {
+                              borderColor: "var(--md-warn-border)",
+                              backgroundColor: "var(--md-warn-bg)",
+                              color: "var(--md-warn-text)",
+                            }
+                      }
+                      className="rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium"
+                    >
+                      {activeOAuthStatus?.configured
+                        ? tr("wizard.oauthConfiguredBadge")
+                        : tr("wizard.oauthUnconfiguredBadge")}
+                    </span>
+                  </div>
+
+                  {activeOAuthStatus?.configured ? (
+                    <div className="mt-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-[0.75rem] leading-relaxed text-[var(--md-text-2)]">
+                        {tr("wizard.oauthDescConfigured")}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (demoMode) {
+                            setError(tr("wizard.oauthDemoBlocked"));
+                            return;
+                          }
+                          if (oauthStartUrl) {
+                            window.location.assign(oauthStartUrl);
+                          }
+                        }}
+                        className="inline-flex min-h-[44px] shrink-0 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 py-1.5 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[34px]"
+                      >
+                        <span>
+                          {provider === "gmail"
+                            ? tr("wizard.oauthBtnGoogle")
+                            : tr("wizard.oauthBtnMicrosoft")}
+                        </span>
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="mt-2 space-y-1.5 text-[0.75rem] leading-relaxed text-[var(--md-text-2)]">
+                      <p>{tr("wizard.oauthUnconfiguredDesc")}</p>
+                      {provider === "outlook" && (
+                        <p
+                          style={{ color: "var(--md-warn-text)" }}
+                          className="text-[0.75rem] font-medium"
+                        >
+                          {tr("wizard.oauthOutlookNotice")}
+                        </p>
+                      )}
+                      {activeOAuthStatus && (
+                        <div className="font-mono text-[0.6875rem] text-[var(--md-text-3)]">
+                          {tr("wizard.oauthEnvVarsHint")}
+                          {activeOAuthStatus.envVars.clientId} / {activeOAuthStatus.envVars.clientSecret}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                 <label className="block space-y-1">
                   <span className="text-[12px] font-medium text-[var(--md-text-2)]">

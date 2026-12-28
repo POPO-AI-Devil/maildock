@@ -532,3 +532,13 @@ export function MapPinIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function JunkIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M7.1 2.75H12.9L17.25 7.1V12.9L12.9 17.25H7.1L2.75 12.9V7.1L7.1 2.75Z" />
+      <path d="M10 6.4V10.6" />
+      <circle cx="10" cy="13.55" r="0.65" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}

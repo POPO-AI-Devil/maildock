@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import {
   authenticateRequestSession,
   guardReadRequest,
@@ -21,6 +22,9 @@ export async function GET(
 ): Promise<NextResponse> {
   const denied = guardReadRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("OAuth2 外部授权");
+  if (demoBlocked) return demoBlocked;
 
   const cfg = loadRuntimeConfigSafe();
   if (!cfg.ok) return cfg.response;
