@@ -73,6 +73,7 @@ export interface TestNotificationResult {
 }
 
 const GLOBAL_COOLDOWN_KEY = "__maildockNotificationCooldowns";
+const GLOBAL_INFLIGHT_KEY = "__maildockNotificationInFlight";
 
 function getCooldownMap(): Map<string, number> {
   const g = globalThis as unknown as Record<string, Map<string, number> | undefined>;
@@ -82,8 +83,17 @@ function getCooldownMap(): Map<string, number> {
   return g[GLOBAL_COOLDOWN_KEY]!;
 }
 
+function getInFlightChannelSet(): Set<string> {
+  const g = globalThis as unknown as Record<string, Set<string> | undefined>;
+  if (!g[GLOBAL_INFLIGHT_KEY]) {
+    g[GLOBAL_INFLIGHT_KEY] = new Set();
+  }
+  return g[GLOBAL_INFLIGHT_KEY]!;
+}
+
 export function resetNotificationCooldownsForTest(): void {
   getCooldownMap().clear();
+  getInFlightChannelSet().clear();
 }
 
 function formatSenderLabel(item: NotificationMailItem): string {
@@ -455,6 +465,7 @@ export async function dispatchNewMailNotifications(
   }
 
   const cooldownMap = getCooldownMap();
+  const inFlightSet = getInFlightChannelSet();
   let sent = 0;
   let failed = 0;
   let skippedCooldown = 0;
@@ -478,12 +489,27 @@ export async function dispatchNewMailNotifications(
           ? channel.filters.cooldownSeconds
           : DEFAULT_CHANNEL_COOLDOWN_SECONDS;
       const cooldownMs = cooldownSec * 1000;
-      const lastSentAt = cooldownMap.get(channel.id) ?? 0;
+      const prevCooldownAt = cooldownMap.get(channel.id);
 
-      if (!options.bypassCooldown && cooldownMs > 0 && nowMs - lastSentAt < cooldownMs) {
+      // Atomically prevent concurrent duplicate pushes on the same channel before any await
+      if (inFlightSet.has(channel.id)) {
         skippedCooldown += 1;
         return;
       }
+
+      if (
+        !options.bypassCooldown &&
+        cooldownMs > 0 &&
+        prevCooldownAt !== undefined &&
+        nowMs - prevCooldownAt < cooldownMs
+      ) {
+        skippedCooldown += 1;
+        return;
+      }
+
+      // Reserve in-flight lock and cooldown slot up front; roll back cooldown on failure
+      inFlightSet.add(channel.id);
+      cooldownMap.set(channel.id, nowMs);
 
       const reqSpec = buildNotificationRequest(channel.provider, channel.config, matched, {
         nowMs,
@@ -501,6 +527,7 @@ export async function dispatchNewMailNotifications(
           {
             lookupFn: options.lookupFn,
             fetchFn: options.fetchFn,
+            httpsRequestFn: options.httpsRequestFn,
             timeoutMs: options.timeoutMs,
           }
         );
@@ -509,7 +536,6 @@ export async function dispatchNewMailNotifications(
           throw new Error(`通知服务端返回 HTTP ${res.status}`);
         }
 
-        cooldownMap.set(channel.id, nowMs);
         sent += 1;
         if (!options.channels) {
           recordNotificationChannelStatus(channel.id, {
@@ -519,6 +545,12 @@ export async function dispatchNewMailNotifications(
           });
         }
       } catch (err) {
+        // Roll back reserved cooldown timestamp so failed pushes do not lock out retries
+        if (prevCooldownAt === undefined) {
+          cooldownMap.delete(channel.id);
+        } else {
+          cooldownMap.set(channel.id, prevCooldownAt);
+        }
         failed += 1;
         const safeErr = sanitizeNotificationError(err);
         logger.warn("Notification dispatch failed", {
@@ -532,6 +564,8 @@ export async function dispatchNewMailNotifications(
             lastError: safeErr,
           });
         }
+      } finally {
+        inFlightSet.delete(channel.id);
       }
     })
   );
@@ -595,6 +629,7 @@ export async function sendTestNotificationForChannel(
       {
         lookupFn: options.lookupFn,
         fetchFn: options.fetchFn,
+        httpsRequestFn: options.httpsRequestFn,
         timeoutMs: options.timeoutMs,
       }
     );

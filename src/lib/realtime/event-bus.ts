@@ -215,6 +215,7 @@ export function createRealtimeSseStream(
 
       // Flush initial comment frame immediately so proxies/browsers establish the stream
       safeEnqueue(": connected\n\n");
+      if (cleanedUp) return;
 
       heartbeatTimer = setInterval(() => {
         safeEnqueue(SSE_KEEPALIVE_COMMENT);

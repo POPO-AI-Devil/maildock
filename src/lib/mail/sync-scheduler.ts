@@ -90,6 +90,7 @@ interface SchedulerInternalState {
   accountFailures: Map<string, number>;
   idleAccountStates: Map<string, ImapIdleAccountWakeState>;
   inFlightIdleAccounts: Set<string>;
+  lastNotifiedRowId: Map<string, number>;
 }
 
 const GLOBAL_KEY = "__maildockSyncSchedulerState";
@@ -115,6 +116,7 @@ function getSchedulerState(): SchedulerInternalState {
       accountFailures: new Map(),
       idleAccountStates: new Map(),
       inFlightIdleAccounts: new Set(),
+      lastNotifiedRowId: new Map(),
     };
   }
   return g[GLOBAL_KEY]!;
@@ -224,16 +226,21 @@ function scheduleNextTimer(state: SchedulerInternalState, interval: SyncInterval
   state.timer = timer;
 }
 
-export function parseImapIdleSettingJson(valueJson: string): boolean {
+export function parseImapIdleSettingJson(
+  valueJson: string,
+  options: { allowGenericEnabled?: boolean } = {}
+): boolean {
+  const allowGenericEnabled = options.allowGenericEnabled !== false;
   try {
     const parsed = JSON.parse(valueJson) as unknown;
     if (typeof parsed === "boolean") return parsed;
     if (parsed === "true" || parsed === 1) return true;
     if (parsed && typeof parsed === "object") {
       const obj = parsed as Record<string, unknown>;
-      if (typeof obj.enabled === "boolean") return obj.enabled;
+      // Explicit IDLE keys always take priority over any generic `enabled` flag
       if (typeof obj.imapIdleEnabled === "boolean") return obj.imapIdleEnabled;
       if (typeof obj.imap_idle_enabled === "boolean") return obj.imap_idle_enabled;
+      if (allowGenericEnabled && typeof obj.enabled === "boolean") return obj.enabled;
     }
   } catch {
     // Fallback to false
@@ -249,16 +256,16 @@ export function getImapIdleEnabled(): boolean {
     .where(eq(appSettings.key, IMAP_IDLE_SETTING_KEY))
     .get();
   if (row) {
-    return parseImapIdleSettingJson(row.valueJson);
+    return parseImapIdleSettingJson(row.valueJson, { allowGenericEnabled: true });
   }
-  // Fallback to preferences JSON if Stage 2 stores it under app_settings.preferences
+  // Fallback to shared preferences JSON (never match unrelated generic `enabled` key)
   const prefRow = ctx.db
     .select()
     .from(appSettings)
     .where(eq(appSettings.key, "preferences"))
     .get();
   if (prefRow) {
-    return parseImapIdleSettingJson(prefRow.valueJson);
+    return parseImapIdleSettingJson(prefRow.valueJson, { allowGenericEnabled: false });
   }
   return false;
 }
@@ -276,7 +283,11 @@ export function computeImapIdleAccountBackoffMs(consecutiveFailures: number): nu
 }
 
 export function getImapIdleAccountStates(): ImapIdleAccountWakeState[] {
-  return Array.from(getSchedulerState().idleAccountStates.values()).map((s) => ({ ...s }));
+  const state = getSchedulerState();
+  return Array.from(state.idleAccountStates.values()).map((s) => ({
+    ...s,
+    inFlight: state.inFlightIdleAccounts.has(s.accountId),
+  }));
 }
 
 function clearImapIdleTimer(state: SchedulerInternalState): void {
@@ -339,6 +350,7 @@ export function setImapIdleEnabled(
 }
 
 interface NewlyInsertedMessageRow {
+  rowid: number;
   id: string;
   account_id: string;
   folder_role: string;
@@ -365,13 +377,29 @@ function queryNewlyInsertedMessages(
   const ctx = getDbContext();
   return ctx.sqlite
     .prepare(
-      `SELECT id, account_id, folder_role, from_name, from_address, subject, date_ms, is_read, is_starred
+      `SELECT rowid, id, account_id, folder_role, from_name, from_address, subject, date_ms, is_read, is_starred
        FROM messages
        WHERE account_id = ? AND rowid > ?
        ORDER BY date_ms DESC
        LIMIT 50`
     )
     .all(accountId, afterRowId) as NewlyInsertedMessageRow[];
+}
+
+function advanceAccountNotifiedWatermark(
+  state: SchedulerInternalState,
+  accountId: string,
+  rows: NewlyInsertedMessageRow[]
+): void {
+  let maxRowId = state.lastNotifiedRowId.get(accountId) ?? 0;
+  for (const row of rows) {
+    if (typeof row.rowid === "number" && row.rowid > maxRowId) {
+      maxRowId = row.rowid;
+    }
+  }
+  if (maxRowId > 0) {
+    state.lastNotifiedRowId.set(accountId, maxRowId);
+  }
 }
 
 function extractReportedSyncedCount(value: unknown): number {
@@ -448,6 +476,10 @@ export async function wakeAccountWithBackoff(
 
   const state = getSchedulerState();
   const nowMs = options.nowMs ?? Date.now();
+  // Never overlap an active scheduled sync tick to avoid duplicate SSE/notifications
+  if (state.inFlightTick !== null) {
+    return { ok: false, skipped: true, reason: "sync_tick_in_flight", backoffMs: 0 };
+  }
   const existing = state.idleAccountStates.get(accountId);
   if (existing && existing.nextWakeAt > nowMs) {
     return {
@@ -472,7 +504,9 @@ export async function wakeAccountWithBackoff(
 
   try {
     const syncRes = await syncFn(accountId, options.syncOptions);
-    const newRows = queryNewlyInsertedMessages(accountId, prevRowId);
+    const effectiveAfterRowId = Math.max(prevRowId, state.lastNotifiedRowId.get(accountId) ?? 0);
+    const newRows = queryNewlyInsertedMessages(accountId, effectiveAfterRowId);
+    advanceAccountNotifiedWatermark(state, accountId, newRows);
     const delta = Math.max(extractReportedSyncedCount(syncRes), newRows.length);
 
     state.idleAccountStates.set(accountId, {
@@ -751,7 +785,9 @@ export async function runScheduledSyncTick(options: {
         results.push({ accountId: acc.id, email: acc.email, ok: true });
 
         const prevRowId = beforeRowIds.get(acc.id) ?? 0;
-        const newRows = queryNewlyInsertedMessages(acc.id, prevRowId);
+        const effectiveAfterRowId = Math.max(prevRowId, state.lastNotifiedRowId.get(acc.id) ?? 0);
+        const newRows = queryNewlyInsertedMessages(acc.id, effectiveAfterRowId);
+        advanceAccountNotifiedWatermark(state, acc.id, newRows);
         const reportedDelta = extractReportedSyncedCount(outcome.value);
         const delta = Math.max(reportedDelta, newRows.length);
 
@@ -916,4 +952,5 @@ export function resetSyncSchedulerForTest(): void {
   state.accountFailures.clear();
   state.idleAccountStates.clear();
   state.inFlightIdleAccounts.clear();
+  state.lastNotifiedRowId.clear();
 }

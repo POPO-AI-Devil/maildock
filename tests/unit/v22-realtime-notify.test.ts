@@ -1,4 +1,7 @@
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
+import type http from "node:http";
+import type https from "node:https";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,13 +16,14 @@ import {
   POST as createChannelRoute,
 } from "@/app/api/notifications/channels/route";
 import { getDbContext } from "@/db";
-import { messages, notificationChannels } from "@/db/schema";
+import { appSettings, messages, notificationChannels } from "@/db/schema";
 import { DEMO_MODE_CODE } from "@/lib/demo-mode";
 import { createAccount } from "@/lib/mail/account-service";
 import {
   getImapIdleEnabled,
   getSyncSchedulerStatus,
   isImapIdleAllowedInRuntime,
+  parseImapIdleSettingJson,
   runScheduledSendTick,
   runScheduledSyncTick,
   setImapIdleEnabled,
@@ -27,8 +31,10 @@ import {
 } from "@/lib/mail/sync-scheduler";
 import {
   createNotificationChannel,
+  getNotificationChannelPublic,
   getNotificationChannelWithSecret,
   listNotificationChannels,
+  recordNotificationChannelStatus,
   resetNotificationTestRateLimiterForTest,
 } from "@/lib/notifications/channel-service";
 import {
@@ -259,6 +265,8 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
         "https://[::ffff:127.0.0.1]/hook",
         "https://[::ffff:0:169.254.169.254]/hook",
         "https://[64:ff9b::169.254.169.254]/hook",
+        "https://[64:ff9b:1:7f00:1::1.1.1.1]/hook",
+        "https://[64:ff9b:1::1.1.1.1]/hook",
         "https://localhost/hook",
         "https://metadata.google.internal/computeMetadata/v1/",
         "https://internal.service.local/hook",
@@ -277,6 +285,8 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
       expect(isBlockedNotificationIp("::ffff:169.254.169.254")).toBe(true);
       expect(isBlockedNotificationIp("::ffff:0:10.0.0.1")).toBe(true);
       expect(isBlockedNotificationIp("64:ff9b::127.0.0.1")).toBe(true);
+      expect(isBlockedNotificationIp("64:ff9b:1:7f00:1::1.1.1.1")).toBe(true);
+      expect(isBlockedNotificationIp("64:ff9b:1::1.1.1.1")).toBe(true);
       expect(isBlockedNotificationIp("1.1.1.1")).toBe(false);
       expect(isBlockedNotificationIp("2606:4700:4700::1111")).toBe(false);
     });
@@ -366,15 +376,121 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
       expect(fetchResult.ok).toBe(true);
       expect(okCancelSpy).toHaveBeenCalledTimes(1);
 
-      // Error redaction strips Telegram tokens and full URLs
+      // Error redaction strips Telegram tokens (including 5-digit bot IDs) and full URLs
       const redacted = sanitizeNotificationError(
         new Error(
-          "connect ECONNREFUSED https://api.telegram.org/bot123456789:AAHSecretBotTokenXYZ123456789/sendMessage Bearer super-secret-token"
+          "connect ECONNREFUSED https://api.telegram.org/bot123456789:AAHSecretBotTokenXYZ123456789/sendMessage token 12345:AAHFiveDigitBotSecretTokenXYZ Bearer super-secret-token"
         )
       );
       expect(redacted).not.toContain("AAHSecretBotTokenXYZ123456789");
+      expect(redacted).not.toContain("AAHFiveDigitBotSecretTokenXYZ");
       expect(redacted).not.toContain("super-secret-token");
       expect(redacted).toContain("https://api.telegram.org/****");
+    });
+
+    it("pins validated DNS IPs into node:https lookup (prevents DNS Rebinding TOCTOU), preserves TLS SNI/Host, and destroys 3xx/200 streams", async () => {
+      let capturedOptions: https.RequestOptions | null = null;
+      const destroySpy = vi.fn();
+
+      const fakeHttpsRequest = ((
+        opts: https.RequestOptions,
+        cb?: (res: http.IncomingMessage) => void
+      ) => {
+        capturedOptions = opts;
+        const fakeReq = new EventEmitter() as unknown as http.ClientRequest;
+        fakeReq.write = vi.fn().mockReturnValue(true);
+        fakeReq.end = vi.fn(() => {
+          const fakeRes = new EventEmitter() as unknown as http.IncomingMessage;
+          fakeRes.statusCode = 200;
+          fakeRes.statusMessage = "OK";
+          fakeRes.destroy = destroySpy as unknown as typeof fakeRes.destroy;
+          cb?.(fakeRes);
+          return fakeReq;
+        });
+        return fakeReq;
+      }) as unknown as typeof https.request;
+
+      const lookupSpy = vi.fn().mockResolvedValue([{ address: "93.184.216.34", family: 4 }]);
+
+      const result = await safeNotificationFetch(
+        "https://hooks.example.com:8443/notify",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ event: "mail.received" }),
+        },
+        {
+          lookupFn: lookupSpy,
+          httpsRequestFn: fakeHttpsRequest,
+        }
+      );
+
+      expect(result).toEqual({ ok: true, status: 200, statusText: "OK" });
+      expect(lookupSpy).toHaveBeenCalledTimes(1);
+      expect(destroySpy).toHaveBeenCalledTimes(1);
+      expect(capturedOptions).not.toBeNull();
+      expect(capturedOptions!.hostname).toBe("hooks.example.com");
+      expect(capturedOptions!.servername).toBe("hooks.example.com");
+      expect(capturedOptions!.port).toBe(8443);
+      expect(capturedOptions!.rejectUnauthorized).toBe(true);
+      expect(capturedOptions!.agent).toBe(false);
+      expect(capturedOptions!.signal).toBeInstanceOf(AbortSignal);
+      expect((capturedOptions!.headers as Record<string, string>).Host).toBe(
+        "hooks.example.com:8443"
+      );
+
+      // Verify custom pinned lookup returns ONLY the pre-validated IP and rejects mismatched hosts
+      const pinnedLookup = capturedOptions!.lookup!;
+      const resolvedPinned = await new Promise<{ address: string; family: number | undefined }>(
+        (resolve, reject) => {
+          pinnedLookup("hooks.example.com", {}, (err, address, family) => {
+            if (err) reject(err);
+            else resolve({ address: String(address), family });
+          });
+        }
+      );
+      expect(resolvedPinned).toEqual({ address: "93.184.216.34", family: 4 });
+      expect(lookupSpy).toHaveBeenCalledTimes(1); // No second DNS query!
+
+      await expect(
+        new Promise((resolve, reject) => {
+          pinnedLookup("rebound-evil.example", {}, (err, address) => {
+            if (err) reject(err);
+            else resolve(address);
+          });
+        })
+      ).rejects.toThrow(NotificationSsrfError);
+
+      // Verify 3xx redirect on node:https transport is rejected and stream destroyed
+      const redirectDestroySpy = vi.fn();
+      const redirectHttpsRequest = ((
+        _opts: https.RequestOptions,
+        cb?: (res: http.IncomingMessage) => void
+      ) => {
+        const fakeReq = new EventEmitter() as unknown as http.ClientRequest;
+        fakeReq.write = vi.fn().mockReturnValue(true);
+        fakeReq.end = vi.fn(() => {
+          const fakeRes = new EventEmitter() as unknown as http.IncomingMessage;
+          fakeRes.statusCode = 307;
+          fakeRes.statusMessage = "Temporary Redirect";
+          fakeRes.destroy = redirectDestroySpy as unknown as typeof fakeRes.destroy;
+          cb?.(fakeRes);
+          return fakeReq;
+        });
+        return fakeReq;
+      }) as unknown as typeof https.request;
+
+      await expect(
+        safeNotificationFetch(
+          "https://hooks.example.com/notify",
+          { method: "POST", body: "{}" },
+          {
+            lookupFn: async () => [{ address: "93.184.216.34", family: 4 }],
+            httpsRequestFn: redirectHttpsRequest,
+          }
+        )
+      ).rejects.toThrow(NotificationSsrfError);
+      expect(redirectDestroySpy).toHaveBeenCalledTimes(1);
     });
   });
 
@@ -628,6 +744,117 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
       expect(r3.sent).toBe(1);
       expect(sentPayloads).toHaveLength(2);
     });
+
+    it("prevents concurrent duplicate dispatches via in-flight lock and rolls back cooldown on failure", async () => {
+      const ch = createNotificationChannel({
+        name: "Race Guard Bark",
+        provider: "bark",
+        config: { serverUrl: "https://api.day.app", deviceKey: "raceKey123" },
+        filters: { accountIds: ["acc-1"], cooldownSeconds: 60 },
+      });
+
+      const mockLookup = async () => [{ address: "93.184.216.34", family: 4 }];
+      let markFetchEntered: () => void = () => undefined;
+      const firstFetchEntered = new Promise<void>((resolve) => {
+        markFetchEntered = resolve;
+      });
+      let releaseFirstFetch: () => void = () => undefined;
+      const gatePromise = new Promise<void>((resolve) => {
+        releaseFirstFetch = resolve;
+      });
+      let fetchCalls = 0;
+
+      const delayedSuccessFetch = async (): Promise<Response> => {
+        fetchCalls += 1;
+        markFetchEntered();
+        await gatePromise;
+        return {
+          ok: true,
+          status: 200,
+          statusText: "OK",
+          type: "basic",
+          body: { cancel: vi.fn().mockResolvedValue(undefined) },
+        } as unknown as Response;
+      };
+
+      // Launch two concurrent dispatches at the exact same timestamp before the first resolves
+      const p1 = dispatchNewMailNotifications([sampleItems[0]!], {
+        nowMs: 1_700_000_000_000,
+        fetchFn: delayedSuccessFetch,
+        lookupFn: mockLookup,
+      });
+      const p2 = dispatchNewMailNotifications([sampleItems[0]!], {
+        nowMs: 1_700_000_000_000,
+        fetchFn: delayedSuccessFetch,
+        lookupFn: mockLookup,
+      });
+
+      await firstFetchEntered;
+      releaseFirstFetch();
+
+      const [res1, res2] = await Promise.all([p1, p2]);
+      expect(fetchCalls).toBe(1);
+      expect(res1.sent + res2.sent).toBe(1);
+      expect(res1.skippedCooldown + res2.skippedCooldown).toBe(1);
+
+      // Failure rollback: create a fresh channel, fail first push -> lastNotifiedAt stays null & cooldown rolls back
+      const failCh = createNotificationChannel({
+        name: "Rollback Bark",
+        provider: "bark",
+        config: { serverUrl: "https://api.day.app", deviceKey: "rollbackKey123" },
+        filters: { accountIds: ["acc-1"], cooldownSeconds: 120 },
+      });
+      expect(failCh.lastNotifiedAt).toBeNull();
+
+      let attempt = 0;
+      const failThenSucceedFetch = async (): Promise<Response> => {
+        attempt += 1;
+        return {
+          ok: attempt > 1,
+          status: attempt > 1 ? 200 : 503,
+          statusText: attempt > 1 ? "OK" : "Service Unavailable",
+          type: "basic",
+          body: { cancel: vi.fn().mockResolvedValue(undefined) },
+        } as unknown as Response;
+      };
+
+      // Disable the first channel so we isolate failCh
+      getDbContext()
+        .db.update(notificationChannels)
+        .set({ enabled: false })
+        .where(eq(notificationChannels.id, ch.id))
+        .run();
+
+      const failReport = await dispatchNewMailNotifications([sampleItems[0]!], {
+        nowMs: 1_700_000_000_000,
+        fetchFn: failThenSucceedFetch,
+        lookupFn: mockLookup,
+      });
+      expect(failReport.failed).toBe(1);
+      const afterFailDto = getNotificationChannelPublic(failCh.id);
+      expect(afterFailDto?.lastStatus).toBe("error");
+      expect(afterFailDto?.lastNotifiedAt).toBeNull();
+
+      // Immediate retry within 120s succeeds because failed push rolled back cooldown
+      const retryReport = await dispatchNewMailNotifications([sampleItems[0]!], {
+        nowMs: 1_700_000_001_000,
+        fetchFn: failThenSucceedFetch,
+        lookupFn: mockLookup,
+      });
+      expect(retryReport.sent).toBe(1);
+      const afterOkDto = getNotificationChannelPublic(failCh.id);
+      expect(afterOkDto?.lastStatus).toBe("ok");
+      expect(afterOkDto?.lastNotifiedAt).toBe(1_700_000_001_000);
+
+      // Subsequent error preserves the previous successful lastNotifiedAt instead of overwriting
+      recordNotificationChannelStatus(failCh.id, {
+        lastStatus: "error",
+        lastError: "temporary network glitch",
+      });
+      const afterSecondErr = getNotificationChannelPublic(failCh.id);
+      expect(afterSecondErr?.lastStatus).toBe("error");
+      expect(afterSecondErr?.lastNotifiedAt).toBe(1_700_000_001_000);
+    });
   });
 
   describe("5. API CRUD Routes, Rate Limiting & Demo Mode 403 Protection", () => {
@@ -704,7 +931,17 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
       expect(testDirect.ok).toBe(true);
       expect(testDirect.channel?.lastStatus).toBe("ok");
 
-      // Rate-limit on POST /api/notifications/channels/[id]/test (max 5/min -> 6th returns 429)
+      // Rate-limit on POST /api/notifications/channels/[id]/test:
+      // Fake channel IDs return 404 without creating per-channel buckets; real channel caps at 5/min
+      const fakeIdRes = await testChannelRoute(
+        makeAuthedLocalRequest(
+          "http://127.0.0.1:3000/api/notifications/channels/non-existent-id/test",
+          { method: "POST" }
+        ),
+        { params: Promise.resolve({ id: "non-existent-id" }) }
+      );
+      expect(fakeIdRes.status).toBe(404);
+
       for (let i = 0; i < 5; i++) {
         await testChannelRoute(
           makeAuthedLocalRequest(`http://127.0.0.1:3000/api/notifications/channels/${id}/test`, {
@@ -721,6 +958,46 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
       );
       expect(rateLimitedRes.status).toBe(429);
       expect(rateLimitedRes.headers.get("retry-after")).toBeTruthy();
+
+      // Global rate limit (max 15/min across all channels & calls) blocks further calls across other channels
+      const ch2 = createNotificationChannel({
+        name: "Ops Webhook 2",
+        provider: "webhook",
+        config: { url: "https://hooks.example.com/hook-2" },
+      });
+      const ch3 = createNotificationChannel({
+        name: "Ops Webhook 3",
+        provider: "webhook",
+        config: { url: "https://hooks.example.com/hook-3" },
+      });
+      for (let i = 0; i < 5; i++) {
+        await testChannelRoute(
+          makeAuthedLocalRequest(
+            `http://127.0.0.1:3000/api/notifications/channels/${ch2.id}/test`,
+            { method: "POST" }
+          ),
+          { params: Promise.resolve({ id: ch2.id }) }
+        );
+      }
+      for (let i = 0; i < 4; i++) {
+        await testChannelRoute(
+          makeAuthedLocalRequest(
+            `http://127.0.0.1:3000/api/notifications/channels/${ch3.id}/test`,
+            { method: "POST" }
+          ),
+          { params: Promise.resolve({ id: ch3.id }) }
+        );
+      }
+      // 1 (fakeId) + 5 (id) + 1 (id 429 counted against global) + 5 (ch2) + 3 (ch3) = 15 -> next must hit global 429
+      const globalLimitedRes = await testChannelRoute(
+        makeAuthedLocalRequest(
+          `http://127.0.0.1:3000/api/notifications/channels/${ch3.id}/test`,
+          { method: "POST" }
+        ),
+        { params: Promise.resolve({ id: ch3.id }) }
+      );
+      expect(globalLimitedRes.status).toBe(429);
+      expect(globalLimitedRes.headers.get("retry-after")).toBeTruthy();
 
       // Delete channel
       const delRes = await deleteChannelRoute(
@@ -816,7 +1093,6 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
         secret: "pass-123",
       });
 
-      const receivedEvents: RealtimeEventPayload[] = [];
       const ac = new AbortController();
       const streamRes = createRealtimeSseStream({ signal: ac.signal, heartbeatIntervalMs: 60_000 });
       expect(streamRes.ok).toBe(true);
@@ -950,13 +1226,53 @@ describe("Maildock v2.2.0 Realtime SSE & Multi-Channel Notification Hub", () => 
       expect(sendChunk).toContain('"delta":1');
 
       ac.abort();
-      expect(receivedEvents).toHaveLength(0);
+
+      // Shared preferences JSON must NOT enable IMAP IDLE from an unrelated generic `enabled: true`
+      ctx.db
+        .insert(appSettings)
+        .values({
+          key: "preferences",
+          valueJson: JSON.stringify({ enabled: true, imapIdleEnabled: false }),
+          updatedAt: Date.now(),
+        })
+        .run();
+      expect(getImapIdleEnabled()).toBe(false);
+      expect(
+        parseImapIdleSettingJson(JSON.stringify({ enabled: true, imapIdleEnabled: false }), {
+          allowGenericEnabled: true,
+        })
+      ).toBe(false);
+      expect(
+        parseImapIdleSettingJson(JSON.stringify({ enabled: true }), {
+          allowGenericEnabled: false,
+        })
+      ).toBe(false);
 
       // IMAP IDLE setting persists, yet stays inactive in test runtime (never opens long-lived connection)
       expect(isImapIdleAllowedInRuntime()).toBe(false);
       setImapIdleEnabled(true);
       expect(getImapIdleEnabled()).toBe(true);
       expect(getSyncSchedulerStatus().imapIdleActive).toBe(false);
+
+      // Overlapping scheduled sync tick blocks concurrent IDLE wake immediately
+      let releaseSyncTick: () => void = () => undefined;
+      const slowSyncPromise = runScheduledSyncTick({
+        processScheduledSends: false,
+        syncAccountFn: async () => {
+          await new Promise<void>((resolve) => {
+            releaseSyncTick = resolve;
+          });
+          return { syncedMessages: 0 };
+        },
+      });
+      await Promise.resolve();
+      const overlappedWake = await wakeAccountWithBackoff(account.id, {
+        syncAccountFn: async () => ({ syncedMessages: 1 }),
+      });
+      expect(overlappedWake.skipped).toBe(true);
+      expect(overlappedWake.reason).toBe("sync_tick_in_flight");
+      releaseSyncTick();
+      await slowSyncPromise;
 
       // Without injected mock sync fn, wakeAccountWithBackoff refuses external connection in test runtime
       const blockedWake = await wakeAccountWithBackoff(account.id);

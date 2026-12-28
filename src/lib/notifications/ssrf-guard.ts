@@ -1,5 +1,7 @@
 import dns from "node:dns/promises";
+import https from "node:https";
 import net from "node:net";
+import type { LookupFunction } from "node:net";
 import { redactString } from "@/lib/logger";
 
 export const NOTIFICATION_FETCH_TIMEOUT_MS = 10_000;
@@ -23,9 +25,12 @@ export type NotificationFetchFn = (
   init?: RequestInit
 ) => Promise<Response>;
 
+export type NotificationHttpsRequestFn = typeof https.request;
+
 export interface SafeNotificationFetchOptions {
   lookupFn?: NotificationDnsLookupFn;
   fetchFn?: NotificationFetchFn;
+  httpsRequestFn?: NotificationHttpsRequestFn;
   timeoutMs?: number;
 }
 
@@ -151,8 +156,15 @@ function extractEmbeddedIpv4FromIpv6(groups: number[]): [number, number, number,
     ];
   }
 
-  // NAT64 well-known (64:ff9b::/96) & local-use (64:ff9b:1::/48)
-  if (g0 === 0x0064 && (g1 === 0xff9b || g1 === 0xff9c)) {
+  // NAT64 well-known prefix (64:ff9b::/96, RFC 6052)
+  if (
+    g0 === 0x0064 &&
+    g1 === 0xff9b &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    groups[4] === 0 &&
+    groups[5] === 0
+  ) {
     return [
       (groups[6]! >> 8) & 0xff,
       groups[6]! & 0xff,
@@ -201,6 +213,7 @@ function isBlockedIpv6Groups(groups: number[]): boolean {
   const g0 = groups[0]!;
   const g1 = groups[1]!;
 
+  if (g0 === 0x0064 && g1 === 0xff9b && groups[2] === 0x0001) return true; // 64:ff9b:1::/48 RFC 8215 local-use NAT64
   if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA (includes AWS fd00:ec2::254)
   if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
   if ((g0 & 0xffc0) === 0xfec0) return true; // fec0::/10 deprecated site-local
@@ -402,21 +415,72 @@ export function sanitizeNotificationError(err: unknown): string {
       return "[REDACTED_URL]";
     }
   });
-  // Mask Telegram bot token fragments even outside URLs
+  // Mask Telegram bot token fragments even outside URLs (covers 5+ digit bot IDs)
   cleaned = cleaned.replace(/\bbot\d+:[A-Za-z0-9_-]{8,}\b/gi, "bot[REDACTED]");
-  cleaned = cleaned.replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TOKEN]");
+  cleaned = cleaned.replace(/\b\d{5,}:[A-Za-z0-9_-]{20,}\b/g, "[REDACTED_TOKEN]");
 
   const normalized = cleaned.replace(/\s+/g, " ").trim();
   if (!normalized) return "通知发送失败";
   return normalized.slice(0, 240);
 }
 
+function normalizeRequestHeaders(
+  rawHeaders: RequestInit["headers"] | undefined,
+  hostHeader: string,
+  bodyBuffer: Buffer | null
+): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (rawHeaders) {
+    if (rawHeaders instanceof Headers) {
+      rawHeaders.forEach((value, key) => {
+        out[key] = value;
+      });
+    } else if (Array.isArray(rawHeaders)) {
+      for (const [key, value] of rawHeaders) {
+        out[key] = value;
+      }
+    } else {
+      for (const [key, value] of Object.entries(rawHeaders)) {
+        if (value !== undefined) {
+          out[key] = String(value);
+        }
+      }
+    }
+  }
+
+  // Always enforce Host header matching the validated target origin
+  const hasHost = Object.keys(out).some((k) => k.toLowerCase() === "host");
+  if (!hasHost) {
+    out.Host = hostHeader;
+  }
+
+  if (bodyBuffer !== null) {
+    const hasContentLength = Object.keys(out).some((k) => k.toLowerCase() === "content-length");
+    if (!hasContentLength) {
+      out["Content-Length"] = String(bodyBuffer.byteLength);
+    }
+  }
+
+  return out;
+}
+
+function serializeRequestBody(body: RequestInit["body"] | undefined): Buffer | null {
+  if (body === undefined || body === null) return null;
+  if (typeof body === "string") return Buffer.from(body, "utf8");
+  if (Buffer.isBuffer(body)) return body;
+  if (body instanceof Uint8Array) return Buffer.from(body.buffer, body.byteOffset, body.byteLength);
+  if (body instanceof ArrayBuffer) return Buffer.from(body);
+  throw new Error("不支持的通知请求体类型。");
+}
+
 /**
- * Executes an outbound notification HTTP request with:
+ * Executes an outbound notification HTTPS request with:
  * - Strict HTTPS-only + DNS-verified public IP SSRF validation (ignoring private mail host allowlists)
- * - Manual redirects (3xx immediately rejected)
+ * - DNS pinning via node:https custom lookup (eliminates DNS Rebinding TOCTOU)
+ * - TLS SNI servername + Host header + rejectUnauthorized: true
+ * - No automatic redirects (3xx immediately rejected and stream destroyed)
  * - Hard 10s timeout via AbortSignal.timeout(10_000)
- * - Immediate response body cancellation to prevent memory exhaustion
+ * - Immediate response stream destruction / cancellation to prevent memory exhaustion
  * - Redacted errors on failure
  */
 export async function safeNotificationFetch(
@@ -424,47 +488,154 @@ export async function safeNotificationFetch(
   init: Omit<RequestInit, "redirect" | "signal"> = {},
   options: SafeNotificationFetchOptions = {}
 ): Promise<SafeNotificationFetchResult> {
-  const { url } = await resolveAndValidateNotificationUrl(rawUrl, options.lookupFn);
+  const { url, addresses } = await resolveAndValidateNotificationUrl(rawUrl, options.lookupFn);
 
   const timeoutMs = Math.min(
     Math.max(100, options.timeoutMs ?? NOTIFICATION_FETCH_TIMEOUT_MS),
     NOTIFICATION_FETCH_TIMEOUT_MS
   );
-  const fetchImpl = options.fetchFn ?? fetch;
 
-  let res: Response;
-  try {
-    res = await fetchImpl(url.toString(), {
-      ...init,
-      redirect: "manual",
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-  } catch (err) {
-    if (err instanceof NotificationSsrfError) {
-      throw err;
-    }
-    const name = err instanceof Error ? err.name : "";
-    if (name === "TimeoutError" || name === "AbortError") {
-      throw new Error("通知推送请求超时（超过 10 秒）。");
-    }
-    throw new Error(sanitizeNotificationError(err));
-  }
-
-  try {
-    if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
-      throw new NotificationSsrfError("安全策略已拦截通知目标的重定向响应（3xx）。");
-    }
-
-    return {
-      ok: res.ok,
-      status: res.status,
-      statusText: res.statusText || "",
-    };
-  } finally {
+  // Test hook: if caller explicitly injects fetchFn, keep strict manual redirect + timeout + cancel
+  if (options.fetchFn) {
+    let res: Response;
     try {
-      await res.body?.cancel();
-    } catch {
-      // Ignore stream cancel errors
+      res = await options.fetchFn(url.toString(), {
+        ...init,
+        redirect: "manual",
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } catch (err) {
+      if (err instanceof NotificationSsrfError) {
+        throw err;
+      }
+      const name = err instanceof Error ? err.name : "";
+      if (name === "TimeoutError" || name === "AbortError") {
+        throw new Error("通知推送请求超时（超过 10 秒）。");
+      }
+      throw new Error(sanitizeNotificationError(err));
+    }
+
+    try {
+      if (res.type === "opaqueredirect" || (res.status >= 300 && res.status < 400)) {
+        throw new NotificationSsrfError("安全策略已拦截通知目标的重定向响应（3xx）。");
+      }
+
+      return {
+        ok: res.ok,
+        status: res.status,
+        statusText: res.statusText || "",
+      };
+    } finally {
+      try {
+        await res.body?.cancel();
+      } catch {
+        // Ignore stream cancel errors
+      }
     }
   }
+
+  // Production transport: node:https with pinned lookup to prevent DNS Rebinding TOCTOU
+  const expectedHost = url.hostname
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "")
+    .replace(/\.+$/, "");
+  const primary = addresses[0]!;
+  const pinnedLookup: LookupFunction = (requestedHost, opts, cb) => {
+    const normalizedRequested = requestedHost
+      .trim()
+      .toLowerCase()
+      .replace(/^\[|\]$/g, "")
+      .replace(/\.+$/, "");
+    if (normalizedRequested !== expectedHost) {
+      cb(new NotificationSsrfError("意外的通知目标域名解析请求，已被 SSRF 防护拦截。"), "", 4);
+      return;
+    }
+    if (opts && opts.all) {
+      cb(null, addresses);
+      return;
+    }
+    if (opts && (opts.family === 4 || opts.family === 6)) {
+      const matched = addresses.find((a) => a.family === opts.family);
+      if (matched) {
+        cb(null, matched.address, matched.family);
+        return;
+      }
+    }
+    cb(null, primary.address, primary.family);
+  };
+
+  const bodyBuffer = serializeRequestBody(init.body);
+  const headers = normalizeRequestHeaders(init.headers, url.host, bodyBuffer);
+  const requestImpl = options.httpsRequestFn ?? https.request;
+  const signal = AbortSignal.timeout(timeoutMs);
+
+  return new Promise<SafeNotificationFetchResult>((resolve, reject) => {
+    let settled = false;
+    const finishResolve = (result: SafeNotificationFetchResult) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    const finishReject = (err: Error) => {
+      if (settled) return;
+      settled = true;
+      reject(err);
+    };
+
+    const req = requestImpl(
+      {
+        protocol: "https:",
+        hostname: expectedHost,
+        port: url.port ? Number(url.port) : 443,
+        path: `${url.pathname}${url.search}`,
+        method: (init.method ?? "GET").toUpperCase(),
+        headers,
+        lookup: pinnedLookup,
+        servername: net.isIP(expectedHost) ? undefined : expectedHost,
+        rejectUnauthorized: true,
+        agent: false,
+        signal,
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const statusText = res.statusMessage ?? "";
+
+        // Immediately destroy the response stream so large bodies never consume memory
+        res.on("error", () => {
+          // Ignore post-destroy stream errors
+        });
+        res.destroy();
+
+        if (status >= 300 && status < 400) {
+          finishReject(new NotificationSsrfError("安全策略已拦截通知目标的重定向响应（3xx）。"));
+          return;
+        }
+
+        finishResolve({
+          ok: status >= 200 && status < 300,
+          status,
+          statusText,
+        });
+      }
+    );
+
+    req.on("error", (err) => {
+      if (err instanceof NotificationSsrfError) {
+        finishReject(err);
+        return;
+      }
+      const code = (err as NodeJS.ErrnoException).code;
+      if (err.name === "AbortError" || err.name === "TimeoutError" || code === "ABORT_ERR") {
+        finishReject(new Error("通知推送请求超时（超过 10 秒）。"));
+        return;
+      }
+      finishReject(new Error(sanitizeNotificationError(err)));
+    });
+
+    if (bodyBuffer !== null && bodyBuffer.byteLength > 0) {
+      req.write(bodyBuffer);
+    }
+    req.end();
+  });
 }

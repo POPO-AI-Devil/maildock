@@ -17,6 +17,7 @@ export const MAX_NOTIFICATION_CHANNELS = 30;
 export const DEFAULT_CHANNEL_COOLDOWN_SECONDS = 30;
 export const TEST_NOTIFY_RATE_LIMIT_WINDOW_MS = 60_000;
 export const TEST_NOTIFY_RATE_LIMIT_MAX_REQUESTS = 5;
+export const TEST_NOTIFY_GLOBAL_RATE_LIMIT_MAX_REQUESTS = 15;
 
 const SAFE_PATH_SEGMENT_RE = /^[A-Za-z0-9._~-]{1,256}$/;
 const TELEGRAM_BOT_TOKEN_RE = /^\d{5,20}:[A-Za-z0-9_-]{20,128}$/;
@@ -587,7 +588,10 @@ export function recordNotificationChannelStatus(
     .set({
       lastStatus: status.lastStatus,
       lastError: safeErr,
-      lastNotifiedAt: status.lastNotifiedAt ?? existing.lastNotifiedAt ?? now,
+      lastNotifiedAt:
+        status.lastStatus === "ok"
+          ? (status.lastNotifiedAt ?? now)
+          : existing.lastNotifiedAt,
       updatedAt: now,
     })
     .where(eq(notificationChannels.id, id))
@@ -619,6 +623,8 @@ export function consumeNotificationTestRateLimit(
   const existing = (store.get(key) ?? []).filter((ts) => ts > cutoff);
 
   if (existing.length >= maxRequests) {
+    // Refresh LRU order while preserving active rate-limit window
+    store.delete(key);
     store.set(key, existing);
     const oldest = existing[0]!;
     const retryMs = Math.max(1000, oldest + windowMs - nowMs);
@@ -626,13 +632,26 @@ export function consumeNotificationTestRateLimit(
   }
 
   if (store.size >= MAX_TEST_LIMITER_KEYS && !store.has(key)) {
-    const oldestKey = store.keys().next().value;
-    if (oldestKey !== undefined) {
+    // Prune expired entries first before falling back to LRU eviction
+    for (const [k, timestamps] of store.entries()) {
+      const fresh = timestamps.filter((ts) => ts > cutoff);
+      if (fresh.length === 0) {
+        store.delete(k);
+      } else {
+        store.set(k, fresh);
+      }
+      if (store.size < MAX_TEST_LIMITER_KEYS) break;
+    }
+
+    while (store.size >= MAX_TEST_LIMITER_KEYS) {
+      const oldestKey = store.keys().next().value;
+      if (oldestKey === undefined) break;
       store.delete(oldestKey);
     }
   }
 
   existing.push(nowMs);
+  store.delete(key);
   store.set(key, existing);
   return { allowed: true };
 }
