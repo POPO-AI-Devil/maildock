@@ -5,6 +5,18 @@ import { guardReadRequest } from "@/lib/security/http-guard";
 const STRICT_ISO_DATE_RE =
   /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,6}))?)?(?:Z|[+-]\d{2}:?\d{2})?)?$/i;
 
+const ALLOWED_QUERY_FOLDERS = new Set([
+  "inbox",
+  "sent",
+  "drafts",
+  "archive",
+  "trash",
+  "junk",
+  "starred",
+  "snoozed",
+  "all",
+]);
+
 function parseStrictNonNegInt(raw: string | null, defaultValue: number): number | null {
   if (raw === null || raw === "") return defaultValue;
   if (!/^\d+$/.test(raw)) return null;
@@ -75,9 +87,13 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "账号标识参数长度超出限制" }, { status: 400 });
   }
 
-  const folder = url.searchParams.get("folder")?.trim() || undefined;
-  if (folder && folder.length > 64) {
+  const rawFolder = url.searchParams.get("folder")?.trim() || undefined;
+  if (rawFolder && rawFolder.length > 64) {
     return NextResponse.json({ error: "文件夹参数长度超出限制" }, { status: 400 });
+  }
+  const folder = rawFolder ? rawFolder.toLowerCase() : undefined;
+  if (folder && !ALLOWED_QUERY_FOLDERS.has(folder)) {
+    return NextResponse.json({ error: "不支持的文件夹参数" }, { status: 400 });
   }
 
   const from = url.searchParams.get("from")?.trim() || undefined;

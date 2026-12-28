@@ -7,15 +7,17 @@ import { eq } from "drizzle-orm";
 import { getDbContext } from "@/db";
 import { accounts, attachments, messages, type AccountRow } from "@/db/schema";
 import { upsertMessageFts } from "@/db/search";
-import { logger } from "@/lib/logger";
+import { logger, redactString } from "@/lib/logger";
 import { validateBatchAttachments, sanitizeFilename } from "@/lib/security/attachments";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
 import { getValidOAuthAccessToken, OAuthError } from "@/lib/security/oauth";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
 import { upsertContactsFromAddresses } from "./contact-service";
+import { appendSentMessageToImap, formatSafeImapError } from "./imap-sync";
 import { getDownloadableAttachment } from "./message-service";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
+import { providerAutoSavesSent } from "./providers";
 import { evictAttachmentsLruIfNeeded } from "./storage-service";
 import { resolveThreadIdForInsert } from "./threading";
 
@@ -47,6 +49,7 @@ export interface SendMailInput {
 export interface SendMailOptions {
   allowLoopbackMock?: boolean;
   tlsExtraCa?: string;
+  appendSentToImap?: typeof appendSentMessageToImap;
 }
 
 export interface SendMailResult {
@@ -318,20 +321,32 @@ export async function sendMailViaAccount(
   }));
 
   const safeDisplayName = account.displayName.replace(/[\r\n\0\\"]/g, "").trim();
+  const localMessageId = crypto.randomUUID();
+  const cleanSubject = input.subject.trim() || "(无主题)";
+  const emailDomain = (account.email.split("@")[1] || "maildock.local")
+    .replace(/[^a-z0-9.-]/gi, "")
+    .toLowerCase();
+  const generatedMessageId = `<${localMessageId}@${emailDomain || "maildock.local"}>`;
+  const fromHeader = safeDisplayName ? `"${safeDisplayName}" <${account.email}>` : account.email;
+
+  const baseMailPayload = {
+    from: fromHeader,
+    to: toEntries.map((t) => t.address),
+    cc: ccEntries.length > 0 ? ccEntries.map((c) => c.address) : undefined,
+    subject: cleanSubject,
+    text: input.textBody,
+    html: input.htmlBody,
+    inReplyTo: input.inReplyTo,
+    references: input.references,
+    messageId: generatedMessageId,
+    attachments: normalizedAttachments,
+  };
 
   let info: { messageId?: string };
   try {
     info = await transporter.sendMail({
-      from: safeDisplayName ? `"${safeDisplayName}" <${account.email}>` : account.email,
-      to: toEntries.map((t) => t.address),
-      cc: ccEntries.length > 0 ? ccEntries.map((c) => c.address) : undefined,
+      ...baseMailPayload,
       bcc: bccEntries.length > 0 ? bccEntries.map((b) => b.address) : undefined,
-      subject: input.subject.trim() || "(无主题)",
-      text: input.textBody,
-      html: input.htmlBody,
-      inReplyTo: input.inReplyTo,
-      references: input.references,
-      attachments: normalizedAttachments,
     });
   } catch (err) {
     if (err instanceof SsrfBlockedError) throw err;
@@ -348,11 +363,44 @@ export async function sendMailViaAccount(
   }
 
   const now = Date.now();
-  const localMessageId = crypto.randomUUID();
-  const smtpMessageId = (info.messageId || `<${localMessageId}@maildock.local>`).trim();
-  const cleanSubject = input.subject.trim() || "(无主题)";
+  const smtpMessageId = (info.messageId || generatedMessageId).trim();
   const snippet = buildSnippet(input.textBody, input.htmlBody ?? null);
   const writtenAttachmentIds: string[] = [];
+
+  let savedRemoteFolder = "Sent";
+  let savedImapUid: number | null = null;
+
+  // Best-effort IMAP APPEND to remote Sent folder only for non-auto-saving providers (e.g. custom/Dovecot/Stalwart)
+  if (!providerAutoSavesSent(account)) {
+    try {
+      const mimeCompiler = nodemailer.createTransport({
+        streamTransport: true,
+        buffer: true,
+        newline: "windows",
+      });
+      const compiled = await mimeCompiler.sendMail({
+        ...baseMailPayload,
+        messageId: smtpMessageId,
+        date: new Date(now),
+      });
+      const rawMime = Buffer.isBuffer(compiled.message)
+        ? compiled.message
+        : Buffer.from(String(compiled.message ?? ""), "utf8");
+      const appendFn = options.appendSentToImap ?? appendSentMessageToImap;
+      const appendRes = await appendFn(account, rawMime, {
+        allowLoopbackMock: options.allowLoopbackMock,
+        tlsExtraCa: options.tlsExtraCa,
+      });
+      savedRemoteFolder = appendRes.remoteFolder;
+      savedImapUid = appendRes.imapUid;
+    } catch (appendErr) {
+      logger.warn("Best-effort IMAP APPEND to Sent failed; keeping local sent record", {
+        accountId: account.id,
+        messageId: localMessageId,
+        reason: redactString(formatSafeImapError(appendErr)),
+      });
+    }
+  }
 
   ctx.sqlite.transaction(() => {
     const threadId = resolveThreadIdForInsert(ctx, {
@@ -370,8 +418,8 @@ export async function sendMailViaAccount(
         id: localMessageId,
         accountId: account.id,
         folderRole: "sent",
-        remoteFolder: "Sent",
-        imapUid: null,
+        remoteFolder: savedRemoteFolder,
+        imapUid: savedImapUid,
         messageId: smtpMessageId,
         inReplyTo: input.inReplyTo ?? null,
         referencesHeader: input.references ?? null,

@@ -27,6 +27,14 @@ import {
   resolveThreadIdForInsert,
 } from "./threading";
 
+export {
+  batchUpdateMessageState,
+  type BatchMessageAction,
+  type BatchUpdateError,
+  type BatchUpdateMessageStateResult,
+  type BatchUpdateOptions,
+} from "./imap-sync";
+
 export const MAX_INLINE_IMAGE_BYTES = Math.floor(1.5 * 1024 * 1024); // 1.5 MiB per inline image
 export const MAX_TOTAL_INLINE_IMAGES_BYTES = 4 * 1024 * 1024; // 4 MiB total inline images per message
 
@@ -110,6 +118,7 @@ export interface FolderCountsDto {
   sent: number;
   archive: number;
   trash: number;
+  junk: number;
   snoozed: number;
 }
 
@@ -542,6 +551,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
         SUM(CASE WHEN folder_role = 'sent' THEN 1 ELSE 0 END) AS sent,
         SUM(CASE WHEN folder_role = 'archive' THEN 1 ELSE 0 END) AS archive,
         SUM(CASE WHEN folder_role = 'trash' THEN 1 ELSE 0 END) AS trash,
+        SUM(CASE WHEN folder_role = 'junk' THEN 1 ELSE 0 END) AS junk,
         SUM(CASE WHEN snoozed_until IS NOT NULL AND snoozed_until > @nowMs AND folder_role NOT IN ('trash', 'junk') THEN 1 ELSE 0 END) AS snoozed
        FROM messages`
     )
@@ -554,6 +564,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
     sent: Number(countStats?.sent ?? 0),
     archive: Number(countStats?.archive ?? 0),
     trash: Number(countStats?.trash ?? 0),
+    junk: Number(countStats?.junk ?? 0),
     snoozed: Number(countStats?.snoozed ?? 0),
   };
 

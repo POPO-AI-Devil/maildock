@@ -106,11 +106,57 @@ export function isGmailAccount(provider: string, imapHost: string, email: string
   return host.includes("gmail.com") || host.includes("googlemail.com") || addr.endsWith("@gmail.com");
 }
 
+export function normalizeMessageId(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  let value = raw.trim();
+  if (!value) return null;
+  while (value.startsWith("<") && value.endsWith(">") && value.length >= 2) {
+    value = value.slice(1, -1).trim();
+  }
+  value = value.replace(/^<+|>+$/g, "").trim().toLowerCase();
+  return value || null;
+}
+
 export function isQqAccount(provider: string, imapHost: string, email: string): boolean {
   if (provider === "qq") return true;
   const host = imapHost.toLowerCase();
   const addr = email.toLowerCase();
   return host.includes("qq.com") || addr.endsWith("@qq.com") || addr.endsWith("@foxmail.com");
+}
+
+export function isOutlookAccount(provider: string, imapHost: string, email: string): boolean {
+  if (provider === "outlook") return true;
+  const host = imapHost.toLowerCase();
+  const addr = email.toLowerCase();
+  return (
+    host.includes("office365.com") ||
+    host.includes("outlook.com") ||
+    host.includes("hotmail.com") ||
+    addr.endsWith("@outlook.com") ||
+    addr.endsWith("@hotmail.com") ||
+    addr.endsWith("@live.com")
+  );
+}
+
+/**
+ * Returns true if the mail provider automatically archives SMTP-submitted mail into the
+ * remote Sent folder (Gmail, NetEase 163/126, QQ, Outlook), so Maildock does not need to
+ * issue an additional IMAP APPEND (and instead reconciles on next sync by Message-ID).
+ */
+export function providerAutoSavesSent(account: {
+  provider: string;
+  imapHost: string;
+  smtpHost?: string;
+  email: string;
+}): boolean {
+  if (account.provider === "custom") return false;
+  const hostHint = `${account.imapHost} ${account.smtpHost ?? ""}`;
+  return (
+    isGmailAccount(account.provider, hostHint, account.email) ||
+    isNeteaseAccount(account.provider, hostHint, account.email) ||
+    isQqAccount(account.provider, hostHint, account.email) ||
+    isOutlookAccount(account.provider, hostHint, account.email)
+  );
 }
 
 const SPECIAL_USE_TO_ROLE: Record<string, FolderRole> = {
@@ -136,6 +182,7 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["[google mail]/drafts", "drafts"],
     ["[gmail]/草稿", "drafts"],
     ["[gmail]/spam", "junk"],
+    ["[gmail]/junk", "junk"],
     ["[google mail]/spam", "junk"],
     ["[gmail]/垃圾邮件", "junk"],
     ["[gmail]/starred", "starred"],
@@ -153,7 +200,12 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["drafts", "drafts"],
     ["草稿箱", "drafts"],
     ["junk", "junk"],
+    ["spam", "junk"],
+    ["bulk mail", "junk"],
     ["垃圾邮件", "junk"],
+    ["垃圾箱", "junk"],
+    ["trash", "trash"],
+    ["回收站", "trash"],
     ["archive", "archive"],
     ["归档", "archive"],
   ],
@@ -169,9 +221,12 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["草稿箱", "drafts"],
     ["drafts", "drafts"],
     ["垃圾邮件", "junk"],
+    ["垃圾箱", "junk"],
     ["病毒邮件", "junk"],
     ["junk", "junk"],
     ["spam", "junk"],
+    ["bulk mail", "junk"],
+    ["回收站", "trash"],
     ["归档", "archive"],
     ["archive", "archive"],
   ],
@@ -185,7 +240,11 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["drafts", "drafts"],
     ["草稿箱", "drafts"],
     ["junk", "junk"],
+    ["spam", "junk"],
+    ["bulk mail", "junk"],
     ["垃圾邮件", "junk"],
+    ["垃圾箱", "junk"],
+    ["回收站", "trash"],
     ["archive", "archive"],
     ["归档", "archive"],
   ],
@@ -194,9 +253,16 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["sent items", "sent"],
     ["deleted", "trash"],
     ["deleted items", "trash"],
+    ["trash", "trash"],
+    ["已删除", "trash"],
+    ["已删除邮件", "trash"],
     ["drafts", "drafts"],
     ["junk", "junk"],
     ["junk email", "junk"],
+    ["junk e-mail", "junk"],
+    ["spam", "junk"],
+    ["bulk mail", "junk"],
+    ["垃圾邮件", "junk"],
     ["archive", "archive"],
   ],
   tencent_exmail: [
@@ -207,7 +273,12 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["drafts", "drafts"],
     ["草稿箱", "drafts"],
     ["junk", "junk"],
+    ["spam", "junk"],
+    ["bulk mail", "junk"],
     ["垃圾邮件", "junk"],
+    ["垃圾箱", "junk"],
+    ["trash", "trash"],
+    ["回收站", "trash"],
   ],
   alibaba_exmail: [
     ["sent", "sent"],
@@ -236,11 +307,27 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["deleted", "trash"],
     ["deleted items", "trash"],
     ["deleted messages", "trash"],
+    ["deleted mail", "trash"],
+    ["[gmail]/trash", "trash"],
+    ["[gmail]/bin", "trash"],
+    ["[google mail]/trash", "trash"],
+    ["[gmail]/已删除邮件", "trash"],
     ["已删除", "trash"],
+    ["已删除邮件", "trash"],
+    ["回收站", "trash"],
     ["废纸篓", "trash"],
     ["junk", "junk"],
+    ["junk mail", "junk"],
+    ["junk email", "junk"],
+    ["junk e-mail", "junk"],
     ["spam", "junk"],
+    ["bulk", "junk"],
+    ["bulk mail", "junk"],
+    ["[gmail]/spam", "junk"],
+    ["[google mail]/spam", "junk"],
+    ["[gmail]/垃圾邮件", "junk"],
     ["垃圾邮件", "junk"],
+    ["垃圾箱", "junk"],
     ["archive", "archive"],
     ["归档", "archive"],
     ["all mail", "all"],

@@ -16,16 +16,27 @@ export interface SsrfValidationOptions {
   purpose?: "imap" | "smtp" | "remote-resource";
 }
 
+const CLOUD_METADATA_HOSTNAMES = new Set([
+  "metadata.google.internal",
+  "metadata.goog",
+  "metadata",
+  "169.254.169.254",
+  "169.254.170.2",
+  "fd00:ec2::254",
+]);
+
 const BLOCKED_HOSTNAMES = new Set([
   "localhost",
   "localhost.localdomain",
   "ip6-localhost",
   "ip6-loopback",
-  "metadata.google.internal",
-  "metadata.goog",
-  "metadata",
-  "169.254.169.254",
+  ...CLOUD_METADATA_HOSTNAMES,
 ]);
+
+const VALID_EXACT_HOSTNAME_RE =
+  /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*$/;
+
+const NUMERIC_OR_OBFUSCATED_IPV4_RE = /^(?:(?:\d+|0x[0-9a-f]+)\.)*(?:\d+|0x[0-9a-f]+)$/i;
 
 const BLOCKED_MAIL_PORTS = new Set([
   21, 22, 23, 53, 67, 68, 69, 80, 111, 135, 137, 138, 139, 161, 389, 443, 445,
@@ -55,6 +66,18 @@ function parseIpv4Bytes(ip: string): [number, number, number, number] | null {
 
 function isLoopbackIpv4Bytes([a]: [number, number, number, number]): boolean {
   return a === 127;
+}
+
+function isCloudMetadataIpv4Bytes([a, b, c, d]: [number, number, number, number]): boolean {
+  if (a === 169 && b === 254) return true; // 169.254.0.0/16 link-local & AWS/GCP/Azure/ECS metadata
+  if (a === 100 && b === 100 && c === 100 && d === 200) return true; // Alibaba Cloud metadata
+  return false;
+}
+
+function isUnroutableSystemIpv4Bytes([a]: [number, number, number, number]): boolean {
+  if (a === 0) return true; // 0.0.0.0/8 unspecified
+  if (a >= 224) return true; // multicast / reserved
+  return false;
 }
 
 function isBlockedIpv4Bytes(bytes: [number, number, number, number], allowLoopback: boolean): boolean {
@@ -131,6 +154,184 @@ function isLoopbackIpv6Groups(groups: number[]): boolean {
   );
 }
 
+function extractEmbeddedIpv4FromIpv6(groups: number[]): [number, number, number, number] | null {
+  const g0 = groups[0]!;
+  const g1 = groups[1]!;
+
+  // IPv4-mapped (::ffff:0:0/96), IPv4-translated SIIT (::ffff:0:0:0/96),
+  // or IPv4-compatible (::/96, excluding :: and ::1)
+  if (
+    groups[0] === 0 &&
+    groups[1] === 0 &&
+    groups[2] === 0 &&
+    groups[3] === 0 &&
+    ((groups[4] === 0 &&
+      (groups[5] === 0xffff ||
+        (groups[5] === 0 && (groups[6] !== 0 || (groups[7] !== 0 && groups[7] !== 1))))) ||
+      (groups[4] === 0xffff && groups[5] === 0))
+  ) {
+    return [
+      (groups[6]! >> 8) & 0xff,
+      groups[6]! & 0xff,
+      (groups[7]! >> 8) & 0xff,
+      groups[7]! & 0xff,
+    ];
+  }
+
+  // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
+  if (g0 === 0x0064 && (g1 === 0xff9b || g1 === 0xff9c)) {
+    return [
+      (groups[6]! >> 8) & 0xff,
+      groups[6]! & 0xff,
+      (groups[7]! >> 8) & 0xff,
+      groups[7]! & 0xff,
+    ];
+  }
+
+  // 6to4 2002::/16
+  if (g0 === 0x2002) {
+    return [
+      (groups[1]! >> 8) & 0xff,
+      groups[1]! & 0xff,
+      (groups[2]! >> 8) & 0xff,
+      groups[2]! & 0xff,
+    ];
+  }
+
+  return null;
+}
+
+function isCloudMetadataIpv6Groups(groups: number[]): boolean {
+  // AWS EC2 IMDSv2 IPv6 endpoint (fd00:ec2::254 and fd00:ec2::/32 metadata range)
+  if (groups[0] === 0xfd00 && groups[1] === 0x0ec2) {
+    return true;
+  }
+  const embeddedV4 = extractEmbeddedIpv4FromIpv6(groups);
+  if (embeddedV4 && isCloudMetadataIpv4Bytes(embeddedV4)) {
+    return true;
+  }
+  return false;
+}
+
+function isUnroutableSystemIpv6Groups(groups: number[]): boolean {
+  if (groups.every((g) => g === 0)) return true; // :: unspecified
+  const g0 = groups[0]!;
+  if ((g0 & 0xff00) === 0xff00) return true; // ff00::/8 multicast
+  const embeddedV4 = extractEmbeddedIpv4FromIpv6(groups);
+  if (embeddedV4 && isUnroutableSystemIpv4Bytes(embeddedV4)) {
+    return true;
+  }
+  return false;
+}
+
+export function isCloudMetadataIp(ip: string): boolean {
+  const cleanIp = ip.trim().replace(/^\[|\]$/g, "");
+  const v4 = parseIpv4Bytes(cleanIp);
+  if (v4) return isCloudMetadataIpv4Bytes(v4);
+  const v6 = parseIpv6Groups(cleanIp);
+  if (v6) return isCloudMetadataIpv6Groups(v6);
+  return false;
+}
+
+function isUnroutableSystemIp(ip: string): boolean {
+  const cleanIp = ip.trim().replace(/^\[|\]$/g, "");
+  const v4 = parseIpv4Bytes(cleanIp);
+  if (v4) return isUnroutableSystemIpv4Bytes(v4);
+  const v6 = parseIpv6Groups(cleanIp);
+  if (v6) return isUnroutableSystemIpv6Groups(v6);
+  return true;
+}
+
+function canonicalizeIpAddress(ip: string): string | null {
+  const cleanIp = ip.trim().replace(/^\[|\]$/g, "");
+  const v4 = parseIpv4Bytes(cleanIp);
+  if (v4) {
+    return `${v4[0]}.${v4[1]}.${v4[2]}.${v4[3]}`;
+  }
+  const v6 = parseIpv6Groups(cleanIp);
+  if (v6) {
+    return v6.map((g) => g.toString(16).padStart(4, "0")).join(":");
+  }
+  return null;
+}
+
+function isMailPurpose(options?: SsrfValidationOptions): boolean {
+  return options?.purpose === "imap" || options?.purpose === "smtp";
+}
+
+/**
+ * Parses MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS (comma-separated exact hostnames or IPv4/IPv6 literals).
+ * Strictly ignores wildcards (*, ?), CIDR masks (/), obfuscated IPs, cloud metadata endpoints,
+ * and malformed entries. Only applies to IMAP/SMTP connections (never HTTP webhooks or remote URLs).
+ */
+export function getAllowedPrivateMailHosts(
+  rawEnv: string | undefined = process.env.MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS
+): { hosts: Set<string>; ips: Set<string> } {
+  const hosts = new Set<string>();
+  const ips = new Set<string>();
+  if (!rawEnv || !rawEnv.trim()) {
+    return { hosts, ips };
+  }
+
+  for (const part of rawEnv.split(",")) {
+    const trimmed = part.trim().toLowerCase();
+    if (!trimmed) continue;
+    // Reject wildcards, CIDRs, URLs, paths, userinfo, or whitespace
+    if (trimmed.includes("*") || trimmed.includes("?") || trimmed.includes("://") || /[\s/?#@\\]/.test(trimmed)) {
+      continue;
+    }
+    const unbracketed =
+      trimmed.startsWith("[") && trimmed.endsWith("]") ? trimmed.slice(1, -1) : trimmed;
+    const normalized = unbracketed.replace(/\.+$/, "");
+    if (!normalized) continue;
+
+    if (CLOUD_METADATA_HOSTNAMES.has(normalized)) {
+      continue;
+    }
+
+    // Reject obfuscated/shortened numeric IPv4 forms
+    if (
+      NUMERIC_OR_OBFUSCATED_IPV4_RE.test(normalized) &&
+      (!net.isIPv4(normalized) || /(^|\.)0[0-9]+/i.test(normalized) || /0x/i.test(normalized))
+    ) {
+      continue;
+    }
+
+    if (net.isIP(normalized)) {
+      if (isCloudMetadataIp(normalized) || isUnroutableSystemIp(normalized)) {
+        continue;
+      }
+      const canonical = canonicalizeIpAddress(normalized);
+      if (canonical) {
+        ips.add(canonical);
+      }
+      continue;
+    }
+
+    if (VALID_EXACT_HOSTNAME_RE.test(normalized)) {
+      hosts.add(normalized);
+    }
+  }
+
+  return { hosts, ips };
+}
+
+function isExplicitlyAllowedPrivateMailIp(ip: string, options?: SsrfValidationOptions): boolean {
+  if (!isMailPurpose(options)) return false;
+  if (isCloudMetadataIp(ip) || isUnroutableSystemIp(ip)) return false;
+  const canonical = canonicalizeIpAddress(ip);
+  if (!canonical) return false;
+  const { ips } = getAllowedPrivateMailHosts();
+  return ips.has(canonical);
+}
+
+function isExplicitlyAllowedPrivateMailHost(host: string, options?: SsrfValidationOptions): boolean {
+  if (!isMailPurpose(options)) return false;
+  if (CLOUD_METADATA_HOSTNAMES.has(host)) return false;
+  const { hosts } = getAllowedPrivateMailHosts();
+  return hosts.has(host);
+}
+
 function isBlockedIpv6Groups(groups: number[], allowLoopback: boolean): boolean {
   const isAllZero = groups.every((g) => g === 0);
   if (isAllZero) return true; // :: unspecified
@@ -139,48 +340,13 @@ function isBlockedIpv6Groups(groups: number[], allowLoopback: boolean): boolean 
     return !allowLoopback;
   }
 
+  const embeddedV4 = extractEmbeddedIpv4FromIpv6(groups);
+  if (embeddedV4) {
+    return isBlockedIpv4Bytes(embeddedV4, allowLoopback);
+  }
+
   const g0 = groups[0]!;
   const g1 = groups[1]!;
-
-  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96)
-  if (
-    groups[0] === 0 &&
-    groups[1] === 0 &&
-    groups[2] === 0 &&
-    groups[3] === 0 &&
-    groups[4] === 0 &&
-    (groups[5] === 0xffff || groups[5] === 0)
-  ) {
-    const v4: [number, number, number, number] = [
-      (groups[6]! >> 8) & 0xff,
-      groups[6]! & 0xff,
-      (groups[7]! >> 8) & 0xff,
-      groups[7]! & 0xff,
-    ];
-    return isBlockedIpv4Bytes(v4, allowLoopback);
-  }
-
-  // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
-  if (g0 === 0x0064 && (g1 === 0xff9b || g1 === 0xff9c)) {
-    const v4: [number, number, number, number] = [
-      (groups[6]! >> 8) & 0xff,
-      groups[6]! & 0xff,
-      (groups[7]! >> 8) & 0xff,
-      groups[7]! & 0xff,
-    ];
-    return isBlockedIpv4Bytes(v4, allowLoopback);
-  }
-
-  // 6to4 2002::/16
-  if (g0 === 0x2002) {
-    const v4: [number, number, number, number] = [
-      (groups[1]! >> 8) & 0xff,
-      groups[1]! & 0xff,
-      (groups[2]! >> 8) & 0xff,
-      groups[2]! & 0xff,
-    ];
-    return isBlockedIpv4Bytes(v4, allowLoopback);
-  }
 
   if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
   if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
@@ -194,8 +360,14 @@ function isBlockedIpv6Groups(groups: number[], allowLoopback: boolean): boolean 
 }
 
 export function isBlockedIpAddress(ip: string, options?: SsrfValidationOptions): boolean {
-  const allowLoopback = isLocalMockAllowed(options);
   const cleanIp = ip.trim().replace(/^\[|\]$/g, "");
+  if (isCloudMetadataIp(cleanIp)) {
+    return true;
+  }
+  if (isExplicitlyAllowedPrivateMailIp(cleanIp, options)) {
+    return false;
+  }
+  const allowLoopback = isLocalMockAllowed(options);
   const v4 = parseIpv4Bytes(cleanIp);
   if (v4) {
     return isBlockedIpv4Bytes(v4, allowLoopback);
@@ -237,8 +409,6 @@ export function validateMailPort(port: number, options?: SsrfValidationOptions):
   }
 }
 
-const NUMERIC_OR_OBFUSCATED_IPV4_RE = /^(?:(?:\d+|0x[0-9a-f]+)\.)*(?:\d+|0x[0-9a-f]+)$/i;
-
 export function assertSafeHostLiteral(rawHost: string, options?: SsrfValidationOptions): string {
   const host = normalizeHostInput(rawHost);
   const allowLoopback = isLocalMockAllowed(options);
@@ -259,8 +429,17 @@ export function assertSafeHostLiteral(rawHost: string, options?: SsrfValidationO
     return host;
   }
 
+  if (CLOUD_METADATA_HOSTNAMES.has(host)) {
+    throw new SsrfBlockedError(`安全策略已拦截云元数据主机名：${host}`);
+  }
+
+  const explicitlyAllowedPrivateHost = isExplicitlyAllowedPrivateMailHost(host, options);
+
   if (BLOCKED_HOSTNAMES.has(host)) {
-    if (!(allowLoopback && (host === "localhost" || host === "ip6-localhost" || host === "ip6-loopback"))) {
+    if (
+      !explicitlyAllowedPrivateHost &&
+      !(allowLoopback && (host === "localhost" || host === "ip6-localhost" || host === "ip6-loopback"))
+    ) {
       throw new SsrfBlockedError(`安全策略已拦截受限主机名：${host}`);
     }
   }
@@ -271,7 +450,7 @@ export function assertSafeHostLiteral(rawHost: string, options?: SsrfValidationO
     host.endsWith(".localhost") ||
     host.endsWith(".home.arpa")
   ) {
-    if (!(allowLoopback && host.endsWith(".localhost"))) {
+    if (!explicitlyAllowedPrivateHost && !(allowLoopback && host.endsWith(".localhost"))) {
       throw new SsrfBlockedError(`安全策略已拦截内网保留域名：${host}`);
     }
   }
@@ -315,7 +494,7 @@ export async function resolveAndPinHost(
   try {
     resolved = await dns.lookup(host, { all: true, verbatim: true });
   } catch {
-    if (allowLoopback && host === "localhost") {
+    if ((allowLoopback || isExplicitlyAllowedPrivateMailHost(host, options)) && host === "localhost") {
       resolved = [{ address: "127.0.0.1", family: 4 }];
     } else {
       throw new SsrfBlockedError(`无法解析邮件服务器域名：${host}`);
@@ -326,13 +505,25 @@ export async function resolveAndPinHost(
     throw new SsrfBlockedError(`域名未返回可用 IP 地址：${host}`);
   }
 
+  const hostExplicitlyAllowed = isExplicitlyAllowedPrivateMailHost(host, options);
+
   const safeAddresses: Array<{ address: string; family: 4 | 6 }> = [];
   for (const record of resolved) {
-    if (isBlockedIpAddress(record.address, options)) {
-      throw new SsrfBlockedError(`域名 ${host} 解析到了受限/内网 IP，已被 SSRF 防护拦截。`);
+    if (isCloudMetadataIp(record.address) || isUnroutableSystemIp(record.address)) {
+      throw new SsrfBlockedError(`域名 ${host} 解析到了云元数据或不可路由地址，已被 SSRF 防护拦截。`);
     }
-    if (allowLoopback && host !== "localhost" && isLoopbackIp(record.address)) {
-      throw new SsrfBlockedError(`外部域名 ${host} 解析到了回环地址，已被 SSRF 防护拦截。`);
+    if (!hostExplicitlyAllowed) {
+      if (isBlockedIpAddress(record.address, options)) {
+        throw new SsrfBlockedError(`域名 ${host} 解析到了受限/内网 IP，已被 SSRF 防护拦截。`);
+      }
+      if (
+        allowLoopback &&
+        host !== "localhost" &&
+        isLoopbackIp(record.address) &&
+        !isExplicitlyAllowedPrivateMailIp(record.address, options)
+      ) {
+        throw new SsrfBlockedError(`外部域名 ${host} 解析到了回环地址，已被 SSRF 防护拦截。`);
+      }
     }
     safeAddresses.push({
       address: record.address,
