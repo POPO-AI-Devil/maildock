@@ -14,9 +14,14 @@ import {
   PRIMARY_FOLDER_IDS,
   SIDEBAR_SECTIONS_STORAGE_KEY,
   computeEffectiveSidebarSections,
+  getSidebarSectionsSnapshot,
   isMoreMailboxFolder,
   parseSidebarSections,
+  readSidebarSections,
+  resetSidebarSectionsFallbackForTest,
   shouldShowFolderCount,
+  subscribeSidebarSections,
+  writeSidebarSections,
 } from "@/lib/client/sidebar-sections";
 import {
   DARK_THEMES,
@@ -628,6 +633,13 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(asideSrc).toContain("<AnchoredPopover");
     expect(asideSrc).toContain("AlertTriangleIcon");
     expect(asideSrc).toContain("md-touch-visible");
+    expect(asideSrc).toContain("md-sidebar-row-action");
+    expect(asideSrc).not.toContain("md-sidebar-row-meta");
+    expect(asideSrc).not.toContain("md-sidebar-row-actions");
+    // Stale popover validation & 1024px (lg) breakpoint cleanup
+    expect(workspaceSrc).toContain('window.matchMedia("(min-width: 1024px)")');
+    expect(workspaceSrc).toContain("customFolders.some((f) => f.name === rawActivePopover.folderName)");
+    expect(workspaceSrc).toContain("accounts.some((a) => a.id === rawActivePopover.accountId)");
     // No duplicate static security card, no glass-on-glass, no hardcoded px font sizes in sidebar
     expect(asideSrc).not.toContain("LockIcon");
     expect(asideSrc).not.toContain("workspace.securityOnline");
@@ -639,6 +651,22 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(workspaceSrc).toContain("workspace.cancelScheduledConfirmPrefix");
     expect(workspaceSrc).toContain("window.confirm(");
 
+    // 2b. globals.css keeps touch visibility & sidebar row flex expansion inside @layer components
+    const globalsCss = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/globals.css"),
+      "utf8"
+    );
+    const layerComponentsStart = globalsCss.indexOf("@layer components {");
+    const touchMediaIndex = globalsCss.indexOf("@media (hover: none), (pointer: coarse)");
+    const reducedTransIndex = globalsCss.indexOf("@media (prefers-reduced-transparency: reduce)");
+    expect(layerComponentsStart).toBeGreaterThan(-1);
+    expect(touchMediaIndex).toBeGreaterThan(layerComponentsStart);
+    expect(touchMediaIndex).toBeLessThan(reducedTransIndex);
+    const betweenTouchAndReduced = globalsCss.slice(touchMediaIndex, reducedTransIndex);
+    // Ensure @media (hover: none) is closed inside @layer components (its own "}" + "@layer components" closing "}")
+    expect(betweenTouchAndReduced).toContain(".md-sidebar-row-action");
+    expect(globalsCss).not.toContain(".md-sidebar-row-actions");
+
     // 3. StorageMeterCard Apple iCloud compact bar checks
     const storageCardSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/StorageMeterCard.tsx"),
@@ -649,6 +677,7 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(storageCardSrc).toContain("h-[3px]");
     expect(storageCardSrc).toContain("min-h-[44px]");
     expect(storageCardSrc).toContain('tr("storage.compactTitle")');
+    expect(storageCardSrc).toContain('"var(--md-danger-text)"');
     expect(storageCardSrc).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/);
 
     // 4. MobileDrawer 100% parity & zero-duplication checks
@@ -675,6 +704,7 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(drawerSrc).toContain("<StorageMeterCard");
     expect(drawerSrc).toContain('zIndexClassName="z-[60]"');
     expect(drawerSrc).toContain("if (activeRowPopover !== null) return;");
+    expect(drawerSrc).toContain("customFolders.some((f) => f.name === activeRowPopover.folderName)");
 
     // 5. AnchoredPopover supports custom zIndexClassName and anchorPoint for context menus
     const popoverSrc = fs.readFileSync(
@@ -704,6 +734,93 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     for (const key of sidebarKeys) {
       expect(I18N_DICTIONARY["zh-CN"][key].trim().length).toBeGreaterThan(0);
       expect(I18N_DICTIONARY.en[key].trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("falls back cleanly to in-memory sidebar section state when localStorage throws", () => {
+    const originalWindow = globalThis.window;
+    const target = new EventTarget();
+
+    const makeMockWindow = (storage: { getItem: () => string | null; setItem: () => void }) =>
+      ({
+        localStorage: storage,
+        addEventListener: target.addEventListener.bind(target),
+        removeEventListener: target.removeEventListener.bind(target),
+        dispatchEvent: target.dispatchEvent.bind(target),
+      }) as unknown as Window & typeof globalThis;
+
+    try {
+      // Scenario A: both getItem and setItem throw (strict privacy / disabled storage)
+      resetSidebarSectionsFallbackForTest();
+      globalThis.window = makeMockWindow({
+        getItem: () => {
+          throw new Error("SecurityError: storage disabled");
+        },
+        setItem: () => {
+          throw new Error("SecurityError: storage disabled");
+        },
+      });
+
+      let notifications = 0;
+      const unsubscribe = subscribeSidebarSections(() => {
+        notifications += 1;
+      });
+
+      expect(readSidebarSections()).toEqual(DEFAULT_SIDEBAR_SECTIONS);
+      expect(getSidebarSectionsSnapshot()).toEqual(DEFAULT_SIDEBAR_SECTIONS);
+
+      // Expand More Mailboxes — must update memory fallback and notify subscribers
+      writeSidebarSections({ moreMailboxes: true, folders: true, accounts: true });
+      expect(notifications).toBe(1);
+      expect(readSidebarSections()).toEqual({
+        moreMailboxes: true,
+        folders: true,
+        accounts: true,
+      });
+      const snap1 = getSidebarSectionsSnapshot();
+      const snap2 = getSidebarSectionsSnapshot();
+      expect(snap1).toEqual({ moreMailboxes: true, folders: true, accounts: true });
+      expect(snap1).toBe(snap2); // Referential stability for useSyncExternalStore
+
+      // Toggle Accounts off and More Mailboxes back off
+      writeSidebarSections({ moreMailboxes: false, folders: true, accounts: false });
+      expect(notifications).toBe(2);
+      expect(getSidebarSectionsSnapshot()).toEqual({
+        moreMailboxes: false,
+        folders: true,
+        accounts: false,
+      });
+      unsubscribe();
+
+      // Scenario B: getItem returns null while setItem throws QuotaExceededError
+      resetSidebarSectionsFallbackForTest();
+      globalThis.window = makeMockWindow({
+        getItem: () => null,
+        setItem: () => {
+          throw new Error("QuotaExceededError");
+        },
+      });
+
+      let quotaNotifications = 0;
+      const unsubQuota = subscribeSidebarSections(() => {
+        quotaNotifications += 1;
+      });
+      writeSidebarSections({ moreMailboxes: true, folders: false, accounts: true });
+      expect(quotaNotifications).toBe(1);
+      expect(readSidebarSections()).toEqual({
+        moreMailboxes: true,
+        folders: false,
+        accounts: true,
+      });
+      expect(getSidebarSectionsSnapshot()).toEqual({
+        moreMailboxes: true,
+        folders: false,
+        accounts: true,
+      });
+      unsubQuota();
+    } finally {
+      resetSidebarSectionsFallbackForTest();
+      globalThis.window = originalWindow;
     }
   });
 });

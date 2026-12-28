@@ -162,7 +162,10 @@ export function MobileDrawer({
       : null;
 
   const popoverFolderName =
-    activeRowPopover?.kind === "sidebar-folder" ? activeRowPopover.folderName : null;
+    activeRowPopover?.kind === "sidebar-folder" &&
+    customFolders.some((f) => f.name === activeRowPopover.folderName)
+      ? activeRowPopover.folderName
+      : null;
 
   const renderFolderButton = (
     item: { id: DrawerFolderId; labelKey: I18nKey; icon: typeof InboxIcon },

@@ -236,15 +236,21 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
         }
       }
 
-      // 4b. Star icon non-text graphical contrast (WCAG 2.1 SC 1.4.11 >= 3.0:1)
+      // 4b. Star icon & compact storage bar non-text graphical contrast (WCAG 2.1 SC 1.4.11 >= 3.0:1)
       const starColor = css["--md-star"]!;
-      for (const bgKey of ["bg", "list", "surface", "hover", "selected"] as const) {
+      for (const bgKey of ["bg", "list", "surface", "hover", "selected", "surface2"] as const) {
         const starRatio = measureContrast(starColor, t[bgKey]);
         if (starRatio < 3.0) {
           failures.push(
             `[${id}] --md-star (${starColor}) on ${bgKey} (${t[bgKey]}) = ${starRatio.toFixed(2)}:1 (< 3.0:1)`
           );
         }
+      }
+      const criticalBarRatio = measureContrast(css["--md-danger-text"]!, t.surface2);
+      if (criticalBarRatio < 3.0) {
+        failures.push(
+          `[${id}] --md-danger-text (${css["--md-danger-text"]}) on surface2 (${t.surface2}) = ${criticalBarRatio.toFixed(2)}:1 (< 3.0:1)`
+        );
       }
 
       // 5. White text on destructive solid fill (--md-danger-fill)

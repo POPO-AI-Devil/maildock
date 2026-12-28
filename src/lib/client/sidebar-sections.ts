@@ -41,6 +41,11 @@ export const DEFAULT_SIDEBAR_SECTIONS: SidebarSectionsState = {
   accounts: true,
 };
 
+let inMemorySections: SidebarSectionsState | null = null;
+let storageWriteFailed = false;
+let cachedRaw: string | null | undefined = undefined;
+let cachedSnapshot: SidebarSectionsState = DEFAULT_SIDEBAR_SECTIONS;
+
 export function isMoreMailboxFolder(id: SidebarFolderId): boolean {
   return id === "archive" || id === "junk" || id === "trash";
 }
@@ -81,28 +86,42 @@ export function parseSidebarSections(raw: string | null | undefined): SidebarSec
 
 export function readSidebarSections(): SidebarSectionsState {
   if (typeof window === "undefined") {
-    return { ...DEFAULT_SIDEBAR_SECTIONS };
+    return inMemorySections ? { ...inMemorySections } : { ...DEFAULT_SIDEBAR_SECTIONS };
+  }
+  if (storageWriteFailed && inMemorySections) {
+    return { ...inMemorySections };
   }
   try {
-    return parseSidebarSections(window.localStorage.getItem(SIDEBAR_SECTIONS_STORAGE_KEY));
+    const raw = window.localStorage.getItem(SIDEBAR_SECTIONS_STORAGE_KEY);
+    if (raw === null && inMemorySections) {
+      return { ...inMemorySections };
+    }
+    return parseSidebarSections(raw);
   } catch {
-    return { ...DEFAULT_SIDEBAR_SECTIONS };
+    return inMemorySections ? { ...inMemorySections } : { ...DEFAULT_SIDEBAR_SECTIONS };
   }
 }
 
 export function writeSidebarSections(state: SidebarSectionsState): void {
+  const normalized: SidebarSectionsState = {
+    moreMailboxes: Boolean(state.moreMailboxes),
+    folders: Boolean(state.folders),
+    accounts: Boolean(state.accounts),
+  };
+  inMemorySections = normalized;
+  cachedSnapshot = normalized;
+
   if (typeof window === "undefined") return;
+
+  const serialized = JSON.stringify(normalized);
   try {
-    window.localStorage.setItem(
-      SIDEBAR_SECTIONS_STORAGE_KEY,
-      JSON.stringify({
-        moreMailboxes: Boolean(state.moreMailboxes),
-        folders: Boolean(state.folders),
-        accounts: Boolean(state.accounts),
-      })
-    );
+    window.localStorage.setItem(SIDEBAR_SECTIONS_STORAGE_KEY, serialized);
+    storageWriteFailed = false;
+    cachedRaw = serialized;
   } catch {
-    // Ignore storage quota or private-mode write errors
+    // Keep working seamlessly in private mode / restricted storage via in-memory fallback
+    storageWriteFailed = true;
+    cachedRaw = undefined;
   }
   window.dispatchEvent(new Event(SIDEBAR_SECTIONS_CHANGE_EVENT));
 }
@@ -128,13 +147,13 @@ export function computeEffectiveSidebarSections(
   };
 }
 
-let cachedRaw: string | null = null;
-let cachedSnapshot: SidebarSectionsState = DEFAULT_SIDEBAR_SECTIONS;
-
-function subscribeSidebarSections(callback: () => void): () => void {
+export function subscribeSidebarSections(callback: () => void): () => void {
   if (typeof window === "undefined") return () => undefined;
   const onStorage = (e: StorageEvent) => {
     if (!e.key || e.key === SIDEBAR_SECTIONS_STORAGE_KEY) {
+      storageWriteFailed = false;
+      inMemorySections = null;
+      cachedRaw = undefined;
       callback();
     }
   };
@@ -146,13 +165,21 @@ function subscribeSidebarSections(callback: () => void): () => void {
   };
 }
 
-function getSidebarSectionsSnapshot(): SidebarSectionsState {
-  if (typeof window === "undefined") return DEFAULT_SIDEBAR_SECTIONS;
+export function getSidebarSectionsSnapshot(): SidebarSectionsState {
+  if (typeof window === "undefined") {
+    return inMemorySections ?? DEFAULT_SIDEBAR_SECTIONS;
+  }
+  if (storageWriteFailed && inMemorySections) {
+    return inMemorySections;
+  }
   let raw: string | null = null;
   try {
     raw = window.localStorage.getItem(SIDEBAR_SECTIONS_STORAGE_KEY);
   } catch {
-    return DEFAULT_SIDEBAR_SECTIONS;
+    return inMemorySections ?? DEFAULT_SIDEBAR_SECTIONS;
+  }
+  if (raw === null && inMemorySections) {
+    return inMemorySections;
   }
   if (raw === cachedRaw) {
     return cachedSnapshot;
@@ -164,6 +191,14 @@ function getSidebarSectionsSnapshot(): SidebarSectionsState {
 
 function getServerSidebarSectionsSnapshot(): SidebarSectionsState {
   return DEFAULT_SIDEBAR_SECTIONS;
+}
+
+/** Internal test helper to clear module-level memory fallback between unit tests. */
+export function resetSidebarSectionsFallbackForTest(): void {
+  inMemorySections = null;
+  storageWriteFailed = false;
+  cachedRaw = undefined;
+  cachedSnapshot = DEFAULT_SIDEBAR_SECTIONS;
 }
 
 export function useSidebarSections() {

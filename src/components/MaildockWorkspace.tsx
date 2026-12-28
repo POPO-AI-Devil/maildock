@@ -204,7 +204,23 @@ export function MaildockWorkspace({
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("appearance");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<"list" | "reader">("list");
-  const [activePopover, setActivePopover] = useState<WorkspacePopover>(null);
+  const [rawActivePopover, setActivePopover] = useState<WorkspacePopover>(null);
+  const activePopover: WorkspacePopover = useMemo(() => {
+    if (rawActivePopover === null || typeof rawActivePopover !== "object") {
+      return rawActivePopover;
+    }
+    if (rawActivePopover.kind === "sidebar-account") {
+      return accounts.some((a) => a.id === rawActivePopover.accountId)
+        ? rawActivePopover
+        : null;
+    }
+    if (rawActivePopover.kind === "sidebar-folder") {
+      return customFolders.some((f) => f.name === rawActivePopover.folderName)
+        ? rawActivePopover
+        : null;
+    }
+    return rawActivePopover;
+  }, [accounts, customFolders, rawActivePopover]);
   const {
     sections: sidebarSections,
     setSectionExpanded: setSidebarSectionExpanded,
@@ -257,6 +273,26 @@ export function MaildockWorkspace({
     window.addEventListener("maildock-unauthorized", onUnauthorized);
     return () => window.removeEventListener("maildock-unauthorized", onUnauthorized);
   }, [router]);
+
+  // Dismiss portaled sidebar/drawer popovers and slide-out drawer when crossing the 1024px (lg) breakpoint
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(min-width: 1024px)");
+    const onBreakpointChange = (e: MediaQueryListEvent) => {
+      setActivePopover((prev) => {
+        if (prev && typeof prev === "object") {
+          if (e.matches && prev.surface === "drawer") return null;
+          if (!e.matches && prev.surface === "desktop") return null;
+        }
+        return prev;
+      });
+      if (e.matches) {
+        setDrawerOpen(false);
+      }
+    };
+    mql.addEventListener("change", onBreakpointChange);
+    return () => mql.removeEventListener("change", onBreakpointChange);
+  }, []);
 
   // Search debounce
   useEffect(() => {
@@ -1797,7 +1833,7 @@ export function MaildockWorkspace({
                                 point: { x: e.clientX, y: e.clientY },
                               });
                             }}
-                            className={`md-sidebar-row group relative flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
+                            className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
                               active
                                 ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
                                 : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
@@ -1814,7 +1850,7 @@ export function MaildockWorkspace({
                                 paddingTop: "var(--md-nav-py)",
                                 paddingBottom: "var(--md-nav-py)",
                               }}
-                              className="flex min-h-[28px] min-w-0 flex-1 items-center justify-between gap-1.5 px-2.5 text-left"
+                              className="flex min-h-[28px] min-w-0 flex-1 items-center justify-between gap-1.5 pl-2.5 pr-2 text-left"
                             >
                               <span className="flex min-w-0 items-center gap-2">
                                 <FolderIcon
@@ -1825,7 +1861,7 @@ export function MaildockWorkspace({
                                 <span className="truncate">{folder.name}</span>
                               </span>
                               {folder.count > 0 && (
-                                <span className="md-sidebar-row-meta shrink-0 tabular-nums text-[0.6875rem] text-[var(--md-text-3)] transition-opacity">
+                                <span className="shrink-0 tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                                   {folder.count}
                                 </span>
                               )}
@@ -1851,11 +1887,7 @@ export function MaildockWorkspace({
                                       }
                                 );
                               }}
-                              className={`md-sidebar-row-actions md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] ${
-                                active || folderMenuOpen
-                                  ? "opacity-100"
-                                  : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                              }`}
+                              className="md-sidebar-row-action md-touch-visible inline-flex min-h-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                             >
                               <MoreHorizontalIcon className="h-3.5 w-3.5" />
                             </button>
@@ -1950,7 +1982,7 @@ export function MaildockWorkspace({
                                 point: { x: e.clientX, y: e.clientY },
                               });
                             }}
-                            className={`md-sidebar-row group relative flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
+                            className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
                               selected
                                 ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
                                 : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
@@ -1967,7 +1999,7 @@ export function MaildockWorkspace({
                                 paddingTop: "var(--md-nav-py)",
                                 paddingBottom: "var(--md-nav-py)",
                               }}
-                              className="flex min-h-[28px] min-w-0 flex-1 items-center justify-between gap-1.5 px-2.5 text-left"
+                              className="flex min-h-[28px] min-w-0 flex-1 items-center justify-between gap-1.5 pl-2.5 pr-2 text-left"
                               title={accountTitle}
                             >
                               <span className="flex min-w-0 items-center gap-2">
@@ -1975,7 +2007,7 @@ export function MaildockWorkspace({
                                 <span className="truncate">{acc.displayName || acc.email}</span>
                               </span>
                               {(hasError || acc.unreadCount > 0) && (
-                                <span className="md-sidebar-row-meta flex shrink-0 items-center gap-1 transition-opacity">
+                                <span className="flex shrink-0 items-center gap-1">
                                   {hasError && (
                                     <span
                                       title={acc.lastError || tr("workspace.syncError")}
@@ -2015,11 +2047,7 @@ export function MaildockWorkspace({
                                       }
                                 );
                               }}
-                              className={`md-sidebar-row-actions md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] ${
-                                selected || accountRowMenuOpen
-                                  ? "opacity-100"
-                                  : "opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                              }`}
+                              className="md-sidebar-row-action md-touch-visible inline-flex min-h-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                             >
                               <MoreHorizontalIcon className="h-3.5 w-3.5" />
                             </button>

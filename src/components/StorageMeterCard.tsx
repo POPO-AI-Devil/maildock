@@ -47,7 +47,7 @@ export function StorageMeterCard({
 
   const barColor =
     alertLevel === "critical"
-      ? "var(--md-danger-fill)"
+      ? "var(--md-danger-text)"
       : alertLevel === "warning"
         ? "var(--md-star)"
         : "var(--md-accent)";
