@@ -28,6 +28,8 @@ cd maildock
 cp .env.example .env
 npm install
 npm run dev
+# Or launch the read-only demo sandbox without binding real mailboxes:
+# MAILDOCK_DEMO=1 npm run dev
 ```
 
 Open `http://127.0.0.1:3000`. Note that local mode strictly rejects non-loopback `Host` headers and external proxy headers by design.

@@ -14,10 +14,14 @@ const PUBLIC_API_PATHS = new Set([
 ]);
 
 const PUBLIC_STATIC_SHELL_PATHS = new Set([
-  "/icon.svg",
+  "/icon.png",
+  "/apple-icon.png",
   "/favicon.ico",
   "/manifest.webmanifest",
   "/sw.js",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/brand-logo.png",
 ]);
 
 export function proxy(request: NextRequest): NextResponse {

@@ -1,63 +1,56 @@
 "use client";
 
+import Image from "next/image";
+
 type BrandLogoSize = "sm" | "md" | "lg";
 
-const SIZE_CLASSES: Record<BrandLogoSize, { box: string; icon: string }> = {
-  sm: { box: "h-7 w-7 rounded-[8px]", icon: "h-4 w-4" },
-  md: { box: "h-8 w-8 rounded-[9px]", icon: "h-[18px] w-[18px]" },
-  lg: { box: "h-10 w-10 rounded-[11px]", icon: "h-[22px] w-[22px]" },
+const SIZE_PRESETS: Record<BrandLogoSize, { box: string; px: number }> = {
+  sm: { box: "h-7 w-7", px: 28 },
+  md: { box: "h-8 w-8", px: 32 },
+  lg: { box: "h-10 w-10", px: 40 },
 };
 
+export const BRAND_LOGO_SRC = "/icons/brand-logo.png";
+
 /**
- * Fixed Apple-style squircle brand mark for Maildock.
+ * Fixed Apple-style squircle brand mark for Maildock (Liquid Sapphire Mobius M).
  * Intentionally independent from theme `--md-primary` tokens so brand identity
- * stays visually consistent across all light and dark themes.
+ * stays visually consistent across all light and dark themes, with a subtle 1px
+ * hairline border so the pearlescent porcelain tile stays crisp on both white
+ * and dark surfaces.
  */
 export function BrandLogo({
   size = "sm",
   className = "",
 }: {
-  size?: BrandLogoSize;
+  size?: BrandLogoSize | number;
   className?: string;
 }) {
-  const dims = SIZE_CLASSES[size];
+  const isCustomNumber = typeof size === "number" && Number.isFinite(size) && size > 0;
+  const px = isCustomNumber ? Math.round(size) : SIZE_PRESETS[typeof size === "string" ? size : "sm"].px;
+  const sizeClass = isCustomNumber ? "" : SIZE_PRESETS[typeof size === "string" ? size : "sm"].box;
 
   return (
     <span
       aria-hidden="true"
       data-brand-logo="true"
       style={{
-        background: "linear-gradient(145deg, #2563eb 0%, #1d4ed8 100%)",
+        ...(isCustomNumber ? { width: `${px}px`, height: `${px}px` } : {}),
         boxShadow:
-          "inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 0 0 1px rgba(255, 255, 255, 0.14), 0 1px 2px rgba(15, 23, 42, 0.16)",
+          "0 1px 2px rgba(15, 23, 42, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.65)",
       }}
-      className={`inline-flex shrink-0 items-center justify-center text-white select-none ${dims.box} ${className}`}
+      className={`inline-flex shrink-0 items-center justify-center overflow-hidden rounded-[22%] border border-black/10 bg-[#f4f8ff] select-none dark:border-white/15 ${sizeClass} ${className}`}
     >
-      <svg
-        viewBox="0 0 20 20"
-        fill="none"
-        className={dims.icon}
-        aria-hidden="true"
-      >
-        <rect
-          x="2.75"
-          y="4.5"
-          width="14.5"
-          height="11"
-          rx="2.6"
-          fill="rgba(255, 255, 255, 0.14)"
-          stroke="#ffffff"
-          strokeWidth="1.75"
-          strokeLinejoin="round"
-        />
-        <path
-          d="M3.65 6.15L10 10.9L16.35 6.15"
-          stroke="#ffffff"
-          strokeWidth="1.75"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        />
-      </svg>
+      <Image
+        src={BRAND_LOGO_SRC}
+        alt=""
+        width={px}
+        height={px}
+        unoptimized
+        priority
+        draggable={false}
+        className="h-full w-full object-cover"
+      />
     </span>
   );
 }

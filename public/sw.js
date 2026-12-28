@@ -1,14 +1,25 @@
 /* Maildock Safe PWA Service Worker
  * Security Red Line:
- *   - ONLY caches static unauthenticated shell icons (/icon.svg, /manifest.webmanifest).
+ *   - ONLY caches static unauthenticated shell assets (brand/PWA PNG icons and /manifest.webmanifest).
  *   - NEVER caches /api/* requests, HTML pages/documents, or any credentialed/cookie requests.
  *   - All non-allowlisted requests go strictly network-only without touching CacheStorage.
  */
 
-const CACHE_NAME = "maildock-shell-v1";
-const ALLOWED_SHELL_ASSETS = new Set(["/icon.svg", "/manifest.webmanifest"]);
+const CACHE_NAME = "maildock-shell-v2";
+const ALLOWED_SHELL_ASSETS = new Set([
+  "/icon.png",
+  "/apple-icon.png",
+  "/icons/icon-192.png",
+  "/icons/icon-512.png",
+  "/icons/brand-logo.png",
+  "/manifest.webmanifest",
+]);
 const ALLOWED_SHELL_CONTENT_TYPES = {
-  "/icon.svg": ["image/svg+xml"],
+  "/icon.png": ["image/png"],
+  "/apple-icon.png": ["image/png"],
+  "/icons/icon-192.png": ["image/png"],
+  "/icons/icon-512.png": ["image/png"],
+  "/icons/brand-logo.png": ["image/png"],
   "/manifest.webmanifest": ["application/manifest+json", "application/json"],
 };
 

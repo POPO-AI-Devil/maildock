@@ -1,4 +1,7 @@
-# Maildock
+<h1 align="left">
+  <img src="docs/assets/maildock-icon.png" alt="Maildock 专属品牌图标" width="44" height="44" align="absmiddle" />
+  &nbsp;Maildock
+</h1>
 
 **轻量、安全、可自托管的单用户多邮箱桌面级 Web 客户端。**
 
@@ -83,8 +86,8 @@ Maildock 的定位非常聚焦：**运行在你现有邮箱账号之上的「单
 # 本地开发沙箱试玩
 MAILDOCK_DEMO=1 npm run dev
 
-# 或直接运行 GHCR 预构建多架构镜像（linux/amd64 & linux/arm64）
-docker run --rm -p 127.0.0.1:3000:3000 -e MAILDOCK_DEMO=1 ghcr.io/popo-ai-devil/maildock:latest
+# 或一行命令直接运行 GHCR 预构建多架构镜像（linux/amd64 & linux/arm64）
+docker run -d -p 127.0.0.1:3000:3000 -e MAILDOCK_DEMO=1 ghcr.io/popo-ai-devil/maildock:latest
 ```
 
 浏览器访问 `http://127.0.0.1:3000` 即可试玩。
@@ -107,7 +110,7 @@ npm run dev
 
 ### 方式三：Docker Compose 本地单机部署（GHCR 预构建镜像免编译）
 
-适用于个人电脑或本机工作站，采用非 root 只读容器运行，服务仅暴露于宿主机回环地址 `http://127.0.0.1:3000`，数据卷（`maildock_data`）与密钥卷（`maildock_keys`）物理隔离。`docker-compose.yml` 默认直接拉取 GHCR 多架构预构建镜像 **`ghcr.io/popo-ai-devil/maildock:latest`**（支持 `linux/amd64` 与 `linux/arm64`），免现场编译：
+适用于个人电脑或本机工作站，采用非 root 只读容器运行，服务仅暴露于宿主机回环地址 `http://127.0.0.1:3000`，数据卷（`maildock_data`）与密钥卷（`maildock_keys`）物理隔离。`docker-compose.yml` 已配置 `pull_policy: missing` 并默认使用 GHCR 多架构预构建镜像 **`ghcr.io/popo-ai-devil/maildock:latest`**（支持 `linux/amd64` 与 `linux/arm64`，亦可通过 `MAILDOCK_IMAGE` 锁定 `:v2.2.0`），无需在小内存主机上现场编译：
 
 ```bash
 docker compose pull
@@ -145,7 +148,7 @@ npm run init:online -- --domain 203.0.113.10 --username admin
 > 若服务器未预装 Node.js，也可在本地运行 `npm run hash-password` 生成 `scrypt:16384:8:1:...` 哈希后，复制 `.env.online.example` 为 `.env.online` 并手动填写 `CADDYFILE_PATH`（域名用 `./deploy/Caddyfile`，裸 IP 用 `./deploy/Caddyfile.ip`）、`MAILDOCK_DOMAIN`、`CADDY_ACME_EMAIL`、`MAILDOCK_AUTH_USERNAME` 与 `MAILDOCK_AUTH_PASSWORD_HASH`。
 
 #### 3. 拉取预构建镜像并启动在线版服务
-`docker-compose.online.yml` 默认直接拉取 **`ghcr.io/popo-ai-devil/maildock:latest`** 多架构预构建镜像（含 SBOM 与 Build Provenance 证明）：
+`docker-compose.online.yml` 已配置 `pull_policy: missing` 并默认拉取 **`ghcr.io/popo-ai-devil/maildock:latest`**（亦可通过 `MAILDOCK_IMAGE` 锁定 `:v2.2.0`）多架构预构建镜像（含 SBOM 与 Build Provenance 证明），不再强制要求小内存 VPS 本地执行 `docker compose build`：
 
 ```bash
 docker compose --env-file .env.online -f docker-compose.online.yml pull

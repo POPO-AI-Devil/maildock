@@ -527,15 +527,24 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
     const matcherRegex = new RegExp(`^${matcherPattern}$`);
 
     // Ensure static shell paths and lookalike variants are ALL routed through proxy() instead of excluded by matcher
-    const guardedPaths = [
-      "/icon.svg",
+    const publicAssets = [
+      "/icon.png",
+      "/apple-icon.png",
       "/favicon.ico",
       "/manifest.webmanifest",
       "/sw.js",
-      "/icon.svg/",
-      "/icon.svg/foo",
-      "/icon.svgbar",
-      "/iconXsvg",
+      "/icons/icon-192.png",
+      "/icons/icon-512.png",
+      "/icons/brand-logo.png",
+    ];
+    const variantPaths = [
+      "/icon.png/",
+      "/icon.png/foo",
+      "/icon.pngbar",
+      "/iconXpng",
+      "/icons/brand-logo.png/",
+      "/icons/brand-logo.png/foo",
+      "/icons/other.png",
       "/manifest.webmanifestX",
       "/manifest.webmanifest/",
       "/manifest.webmanifest/foo",
@@ -543,17 +552,21 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
       "/sw.js/",
       "/sw.js/foo",
       "/swXjs",
-      "/api/icon.svg",
-      "/api/v1/icon.svg",
+    ];
+    const apiAssetPaths = [
+      "/api/icon.png",
+      "/api/v1/icon.png",
+      "/api/icons/brand-logo.png",
       "/api/manifest.webmanifest",
       "/api/sw.js",
     ];
+    const guardedPaths = [...publicAssets, ...variantPaths, ...apiAssetPaths];
     for (const p of guardedPaths) {
       expect(matcherRegex.test(p)).toBe(true);
     }
 
     // Exact GET and HEAD for static shell paths pass Host check without login
-    for (const assetPath of ["/icon.svg", "/favicon.ico", "/manifest.webmanifest", "/sw.js"]) {
+    for (const assetPath of publicAssets) {
       expect(proxy(makeOnlineRequest(assetPath, { method: "GET" })).status).toBe(200);
       expect(proxy(makeOnlineRequest(assetPath, { method: "HEAD" })).status).toBe(200);
 
@@ -578,19 +591,7 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
     }
 
     // Lookalike / trailing-slash / subpath variants must NOT bypass online auth gate
-    for (const variantPath of [
-      "/icon.svg/",
-      "/icon.svg/foo",
-      "/icon.svgbar",
-      "/iconXsvg",
-      "/manifest.webmanifestX",
-      "/manifest.webmanifest/",
-      "/manifest.webmanifest/foo",
-      "/sw.jsX",
-      "/sw.js/",
-      "/sw.js/foo",
-      "/swXjs",
-    ]) {
+    for (const variantPath of variantPaths) {
       const validHostRes = proxy(makeOnlineRequest(variantPath, { method: "GET" }));
       expect(validHostRes.status).toBe(307);
       expect(validHostRes.headers.get("location")).toBe(`${PUBLIC_ORIGIN}/login`);
@@ -605,12 +606,7 @@ describe("Online Mode Auth Gate, Session Store, Rate Limiting & Sandboxed Body I
     }
 
     // API paths ending in static shell names must return 401 when unauthenticated and 403 on forged Host
-    for (const apiAssetPath of [
-      "/api/icon.svg",
-      "/api/v1/icon.svg",
-      "/api/manifest.webmanifest",
-      "/api/sw.js",
-    ]) {
+    for (const apiAssetPath of apiAssetPaths) {
       expect(proxy(makeOnlineRequest(apiAssetPath, { method: "GET" })).status).toBe(401);
       expect(
         proxy(
