@@ -216,21 +216,21 @@ function selectorMatchesExact(
 
 /**
  * Resolves CSS custom properties for a given (themeId, glassStyle, backdropId) combination
- * mirroring the actual top-level CSS cascade in src/app/globals.css.
+ * mirroring the actual @layer base -> @layer components CSS cascade in src/app/globals.css,
+ * optionally applying an active accessibility media query (@media (prefers-contrast: more) or
+ * @media (prefers-reduced-transparency: reduce)).
  */
 function resolveCssVarsForState(
   blocks: CssBlock[],
   themeId: ThemeId,
   glassStyle: GlassStyle,
-  backdropId: AmbientBackdropId
+  backdropId: AmbientBackdropId,
+  activeA11yMedia?: "prefers-contrast: more" | "prefers-reduced-transparency: reduce"
 ): Record<string, string> {
   const scheme = THEMES[themeId].scheme;
   const result: Record<string, string> = {};
 
-  for (const block of blocks) {
-    if (block.context.length !== 0) continue;
-    const sel = block.selector;
-
+  const selectorMatchesState = (sel: string): boolean => {
     const matchesRoot = selectorMatchesExact(sel, (s) => s === ":root");
     const matchesBaseScheme = selectorMatchesExact(
       sel,
@@ -243,6 +243,10 @@ function resolveCssVarsForState(
       (s) =>
         s === `html[data-theme="${themeId}"]` ||
         (themeId === "graphite-dark" && s === "html.dark:not([data-theme])")
+    );
+    const matchesThemeAnyGlass = selectorMatchesExact(
+      sel,
+      (s) => s === `html[data-theme="${themeId}"][data-glass]`
     );
     const matchesThemeGlass = selectorMatchesExact(
       sel,
@@ -267,16 +271,48 @@ function resolveCssVarsForState(
           (scheme === "dark" && s === `html.dark[data-backdrop="${backdropId}"]`)
       );
 
-    if (
+    return (
       matchesRoot ||
       matchesBaseScheme ||
       matchesBaseTheme ||
+      matchesThemeAnyGlass ||
       matchesThemeGlass ||
       matchesGlassOnly ||
       matchesSchemeGlass ||
       matchesBackdrop
-    ) {
-      Object.assign(result, block.decls);
+    );
+  };
+
+  // Pass 1: @layer base (lowest cascade layer)
+  for (const block of blocks) {
+    if (block.context.length === 1 && block.context[0] === "@layer base") {
+      if (selectorMatchesState(block.selector)) {
+        Object.assign(result, block.decls);
+      }
+    }
+  }
+
+  // Pass 2: @layer components (wins over @layer base; includes active a11y media queries)
+  if (activeA11yMedia) {
+    for (const block of blocks) {
+      if (
+        block.context.length === 2 &&
+        block.context[0] === "@layer components" &&
+        block.context[1] === `@media (${activeA11yMedia})`
+      ) {
+        if (selectorMatchesState(block.selector)) {
+          Object.assign(result, block.decls);
+        }
+      }
+    }
+  }
+
+  // Pass 3: Unlayered rules (CSS Cascade Layers spec: unlayered beats ALL layers!)
+  for (const block of blocks) {
+    if (block.context.length === 0 && !block.selector.startsWith("@")) {
+      if (selectorMatchesState(block.selector)) {
+        Object.assign(result, block.decls);
+      }
     }
   }
 
@@ -727,7 +763,29 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
     expect(globalsCss).toContain(":focus-visible");
     expect(globalsCss).toContain("inset: -12px");
 
-    // All 3 accessibility media queries must live inside @layer components (strict Tailwind v4 discipline)
+    // Strict Tailwind v4 Cascade Layer invariant:
+    // 1. @layer base appears strictly before @layer components
+    expect(globalsCss.indexOf("@layer base {")).toBeGreaterThan(-1);
+    expect(globalsCss.indexOf("@layer components {")).toBeGreaterThan(
+      globalsCss.indexOf("@layer base {")
+    );
+
+    // 2. ZERO unlayered blocks (no unlayered custom property or normal rule can shadow @layer components a11y overrides)
+    const unlayeredRuleBlocks = cssBlocks.filter(
+      (b) => b.context.length === 0 && !b.selector.startsWith("@layer")
+    );
+    expect(unlayeredRuleBlocks).toEqual([]);
+
+    // 3. Base theme/glass/backdrop --md-* tokens live in @layer base
+    const baseTokenBlocks = cssBlocks.filter(
+      (b) =>
+        b.context.length === 1 &&
+        b.context[0] === "@layer base" &&
+        Object.keys(b.decls).some((k) => k.startsWith("--md-"))
+    );
+    expect(baseTokenBlocks.length).toBeGreaterThanOrEqual(15);
+
+    // 4. All 3 accessibility media queries live inside @layer components (strictly winning over @layer base)
     const a11yContexts = cssBlocks
       .filter((b) =>
         b.context.some(
@@ -743,14 +801,43 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
       expect(ctx[0]).toBe("@layer components");
     }
 
-    // Dark crystal high-contrast border selector must match specificity (0,2,1) so 0.50 border wins
-    const darkCrystalContrastBlock = cssBlocks.find(
-      (b) =>
-        b.context.includes("@media (prefers-contrast: more)") &&
-        b.selector.includes('html[data-scheme="dark"][data-glass="crystal"]') &&
-        b.decls["--md-glass-border"] === "rgba(241, 245, 249, 0.5)"
-    );
-    expect(darkCrystalContrastBlock).toBeDefined();
+    // 5. Real cascade simulation: prefers-contrast: more & prefers-reduced-transparency: reduce beat @layer base tokens
+    for (const themeId of THEME_IDS) {
+      const isDark = THEMES[themeId].scheme === "dark";
+      const expectedBorder = isDark ? "rgba(241, 245, 249, 0.5)" : "rgba(24, 24, 27, 0.5)";
+
+      for (const glassMode of ["liquid", "crystal", "mica"] as const) {
+        const highContrast = resolveCssVarsForState(
+          cssBlocks,
+          themeId,
+          glassMode,
+          "prism",
+          "prefers-contrast: more"
+        );
+        expect(Number(highContrast["--md-alpha-bar"])).toBeGreaterThanOrEqual(0.92);
+        expect(Number(highContrast["--md-alpha-side"])).toBeGreaterThanOrEqual(0.94);
+        expect(Number(highContrast["--md-alpha-list"])).toBeGreaterThanOrEqual(0.95);
+        expect(Number(highContrast["--md-alpha-reader"])).toBeGreaterThanOrEqual(0.97);
+        expect(highContrast["--md-glass-border"]).toBe(expectedBorder);
+
+        const reducedTrans = resolveCssVarsForState(
+          cssBlocks,
+          themeId,
+          glassMode,
+          "nebula",
+          "prefers-reduced-transparency: reduce"
+        );
+        expect(reducedTrans["--md-text"]).toBe(THEMES[themeId].tokens.text);
+        expect(reducedTrans["--md-text-2"]).toBe(THEMES[themeId].tokens.text2);
+        expect(reducedTrans["--md-text-3"]).toBe(THEMES[themeId].tokens.text3);
+        expect(reducedTrans["--md-accent"]).toBe(THEMES[themeId].tokens.accent);
+        expect(reducedTrans["--md-selected-bar"]).toBe(THEMES[themeId].tokens.selectedBar);
+        expect(reducedTrans["--md-glass-input"]).toBe("var(--md-surface)");
+        expect(reducedTrans["--md-glass-selected"]).toBe("var(--md-selected)");
+        expect(reducedTrans["--md-glass-hover"]).toBe("var(--md-hover)");
+        expect(reducedTrans["--md-reader-footer-bg"]).toBe("var(--md-list)");
+      }
+    }
   });
 
   it("enforces zero double-glass stacking across all modals, popovers, dropdowns, and UndoSendToast", () => {
