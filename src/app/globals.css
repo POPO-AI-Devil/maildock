@@ -770,12 +770,42 @@ html[data-theme="everforest-dark"] {
       inset: -4px;
     }
   }
-}
 
-/* Non-hover-only action visibility on touch / coarse pointer devices */
-@media (hover: none), (pointer: coarse) {
-  .md-touch-visible {
-    opacity: 1 !important;
+  /* Sidebar row overflow menu: pure flex 0px -> 28px expansion on desktop pointer hover/focus/selected/open
+     so names keep ~140px+ width at rest and ··· never overlaps truncated labels or sync-error icons.
+     Touch / coarse pointer keeps the 28px slot permanently visible inside @layer components. */
+  .md-sidebar-row-action {
+    width: 0;
+    min-width: 0;
+    overflow: hidden;
+    opacity: 0;
+    margin-right: 0;
+  }
+
+  .md-sidebar-row:hover .md-sidebar-row-action,
+  .md-sidebar-row:focus-within .md-sidebar-row-action,
+  .md-sidebar-row[data-selected="true"] .md-sidebar-row-action,
+  .md-sidebar-row[data-menu-open="true"] .md-sidebar-row-action {
+    width: 28px;
+    min-width: 28px;
+    overflow: visible;
+    opacity: 1;
+    margin-right: 2px;
+  }
+
+  /* Non-hover-only action visibility on touch / coarse pointer devices */
+  @media (hover: none), (pointer: coarse) {
+    .md-touch-visible {
+      opacity: 1 !important;
+    }
+
+    .md-sidebar-row-action {
+      width: 28px;
+      min-width: 28px;
+      overflow: visible;
+      opacity: 1 !important;
+      margin-right: 2px;
+    }
   }
 }
 

@@ -36,6 +36,14 @@ import {
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
 import { createPaginationRequestCoordinator } from "@/lib/client/pagination-coordinator";
 import { useMaildockPreferences } from "@/lib/client/preferences";
+import {
+  MORE_FOLDER_IDS,
+  PRIMARY_FOLDER_IDS,
+  computeEffectiveSidebarSections,
+  shouldShowFolderCount,
+  useSidebarSections,
+  type SidebarFolderId,
+} from "@/lib/client/sidebar-sections";
 import { useMaildockTheme } from "@/lib/client/theme";
 import {
   buildComposeBodyWithSignature,
@@ -49,7 +57,9 @@ import { AnchoredPopover } from "./AnchoredPopover";
 import { BrandLogo } from "./BrandLogo";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
 import {
+  AlertTriangleIcon,
   ArchiveIcon,
+  ChevronDownIcon,
   ClockIcon,
   CloseIcon,
   ComposeIcon,
@@ -59,10 +69,10 @@ import {
   InfoCircleIcon,
   JunkIcon,
   KeyboardIcon,
-  LockIcon,
   LogOutIcon,
   MailIcon,
   MenuIcon,
+  MoreHorizontalIcon,
   PlusIcon,
   RefreshIcon,
   SearchIcon,
@@ -76,20 +86,30 @@ import {
 import { MessageListPane, type ListGroupMode, type ListQuickFilter } from "./MessageListPane";
 import { MessageReaderPane } from "./MessageReaderPane";
 import { MobileBottomBar } from "./MobileBottomBar";
-import { MobileDrawer } from "./MobileDrawer";
+import { MobileDrawer, type DrawerRowPopover } from "./MobileDrawer";
 import { SettingsModal, type SettingsTab } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StorageMeterCard } from "./StorageMeterCard";
 
-type ViewFolder =
-  | "inbox"
-  | "starred"
-  | "snoozed"
-  | "sent"
-  | "drafts"
-  | "archive"
-  | "junk"
-  | "trash";
+type ViewFolder = SidebarFolderId;
+
+type SidebarRowPopover =
+  | {
+      kind: "sidebar-account";
+      accountId: string;
+      surface: "desktop" | "drawer";
+      point?: { x: number; y: number } | null;
+    }
+  | {
+      kind: "sidebar-folder";
+      folderName: string;
+      surface: "desktop" | "drawer";
+      point?: { x: number; y: number } | null;
+    };
+
+type WorkspacePopover =
+  | "account" | "list-filter" | "reader-more" | null
+  | SidebarRowPopover;
 
 const FOLDER_ITEMS: Array<{
   id: ViewFolder;
@@ -184,19 +204,56 @@ export function MaildockWorkspace({
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsTab>("appearance");
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [mobilePane, setMobilePane] = useState<"list" | "reader">("list");
-  const [activePopover, setActivePopover] = useState<
-    "account" | "list-filter" | "reader-more" | null
-  >(null);
+  const [rawActivePopover, setActivePopover] = useState<WorkspacePopover>(null);
+  const activePopover: WorkspacePopover = useMemo(() => {
+    if (rawActivePopover === null || typeof rawActivePopover !== "object") {
+      return rawActivePopover;
+    }
+    if (rawActivePopover.kind === "sidebar-account") {
+      return accounts.some((a) => a.id === rawActivePopover.accountId)
+        ? rawActivePopover
+        : null;
+    }
+    if (rawActivePopover.kind === "sidebar-folder") {
+      return customFolders.some((f) => f.name === rawActivePopover.folderName)
+        ? rawActivePopover
+        : null;
+    }
+    return rawActivePopover;
+  }, [accounts, customFolders, rawActivePopover]);
+  const {
+    sections: sidebarSections,
+    setSectionExpanded: setSidebarSectionExpanded,
+    toggleSection: toggleSidebarSection,
+  } = useSidebarSections();
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
   const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
+  const sidebarAccountTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const sidebarFolderTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const activeDesktopRowTriggerRef = useRef<HTMLElement | null>(null);
   const oauthHandledRef = useRef(false);
   const paginationCoordinatorRef = useRef(createPaginationRequestCoordinator());
   const accountMenuOpen = activePopover === "account";
   const closeAccountMenu = useCallback(() => {
     setActivePopover((prev) => (prev === "account" ? null : prev));
   }, []);
+  const closeDesktopRowPopover = useCallback(() => {
+    setActivePopover((prev) =>
+      prev && typeof prev === "object" && prev.surface === "desktop" ? null : prev
+    );
+  }, []);
+  const effectiveSidebarSections = useMemo(
+    () =>
+      computeEffectiveSidebarSections(sidebarSections, {
+        activeFolder,
+        activeCustomFolder,
+        customFoldersCount: customFolders.length,
+        creatingFolder,
+      }),
+    [activeCustomFolder, activeFolder, creatingFolder, customFolders.length, sidebarSections]
+  );
 
   const showToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -216,6 +273,26 @@ export function MaildockWorkspace({
     window.addEventListener("maildock-unauthorized", onUnauthorized);
     return () => window.removeEventListener("maildock-unauthorized", onUnauthorized);
   }, [router]);
+
+  // Dismiss portaled sidebar/drawer popovers and slide-out drawer when crossing the 1024px (lg) breakpoint
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mql = window.matchMedia("(min-width: 1024px)");
+    const onBreakpointChange = (e: MediaQueryListEvent) => {
+      setActivePopover((prev) => {
+        if (prev && typeof prev === "object") {
+          if (e.matches && prev.surface === "drawer") return null;
+          if (!e.matches && prev.surface === "desktop") return null;
+        }
+        return prev;
+      });
+      if (e.matches) {
+        setDrawerOpen(false);
+      }
+    };
+    mql.addEventListener("change", onBreakpointChange);
+    return () => mql.removeEventListener("change", onBreakpointChange);
+  }, []);
 
   // Search debounce
   useEffect(() => {
@@ -725,6 +802,49 @@ export function MaildockWorkspace({
     }
   };
 
+  const handleCancelScheduledSend = async (item: ScheduledSendRecord) => {
+    const subject = item.payload.subject || tr("workspace.untitledSubject");
+    if (
+      !window.confirm(
+        `${tr("workspace.cancelScheduledConfirmPrefix")}${subject}${tr(
+          "workspace.cancelScheduledConfirmSuffix"
+        )}`
+      )
+    ) {
+      return;
+    }
+    try {
+      await cancelScheduledSendApi(item.id);
+      showToast(tr("workspace.scheduledCanceled"));
+      void loadPendingScheduled();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
+    }
+  };
+
+  const handleToggleFoldersSection = () => {
+    if (customFolders.length === 0) {
+      if (creatingFolder) {
+        setCreatingFolder(false);
+      } else {
+        setSidebarSectionExpanded("folders", true);
+        setCreatingFolder(true);
+      }
+      return;
+    }
+    toggleSidebarSection("folders");
+  };
+
+  const handleStartCreateFolder = () => {
+    setActivePopover(null);
+    if (creatingFolder) {
+      setCreatingFolder(false);
+    } else {
+      setSidebarSectionExpanded("folders", true);
+      setCreatingFolder(true);
+    }
+  };
+
   const openComposeNew = useCallback(() => {
     setActivePopover(null);
     setComposeInitial({
@@ -1114,6 +1234,26 @@ export function MaildockWorkspace({
   const userDisplayName = initialUsername?.trim() || "admin";
   const userInitial = Array.from(userDisplayName)[0]?.toUpperCase() ?? "";
 
+  const desktopAccountPopover =
+    activePopover !== null &&
+    typeof activePopover === "object" &&
+    activePopover.surface === "desktop" &&
+    activePopover.kind === "sidebar-account"
+      ? activePopover
+      : null;
+
+  const desktopPopoverAccount = desktopAccountPopover
+    ? (accounts.find((a) => a.id === desktopAccountPopover.accountId) ?? null)
+    : null;
+
+  const desktopFolderPopover =
+    activePopover !== null &&
+    typeof activePopover === "object" &&
+    activePopover.surface === "desktop" &&
+    activePopover.kind === "sidebar-folder"
+      ? activePopover
+      : null;
+
   const syncSummaryLabel = useMemo(() => {
     if (syncing) return tr("workspace.syncing");
     const errAcc = accounts.find((a) => a.syncStatus === "error");
@@ -1471,20 +1611,27 @@ export function MaildockWorkspace({
 
       {/* Main 3-Pane Workbench (Desktop >= 1024px) / 2-Pane + Drawer (Tablet 768~1023px) / 1-Pane Switcher (Mobile < 768px) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Navigation Sidebar (~212px, desktop >= 1024px, Regular Liquid Glass) */}
-        <aside className="md-glass-sidebar hidden w-[212px] shrink-0 flex-col justify-between p-2.5 lg:flex">
-          <div className="space-y-4 overflow-y-auto">
-            {/* Views */}
+        {/* Left Navigation Sidebar (212px / xl:224px, desktop >= 1024px, Regular Liquid Glass) */}
+        <aside
+          aria-label={tr("workspace.sidebarNavAria")}
+          className="md-glass-sidebar hidden h-full min-h-0 shrink-0 flex-col overflow-hidden p-2.5 lg:flex lg:w-[212px] xl:w-[224px]"
+        >
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain">
+            {/* Primary 5 System Mailboxes + Collapsible More Mailboxes */}
             <nav className="space-y-0.5">
-              {FOLDER_ITEMS.map((item) => {
+              {FOLDER_ITEMS.filter((item) => PRIMARY_FOLDER_IDS.includes(item.id)).map((item) => {
                 const Icon = item.icon;
                 const active =
                   activeFolder === item.id && !activeCustomFolder && !debouncedQuery.trim();
                 const count = getFolderCount(item.id);
+                const showCount = shouldShowFolderCount(item.id) && count > 0;
+                const isStarred = item.id === "starred";
+                const isInbox = item.id === "inbox";
                 return (
                   <button
                     key={item.id}
                     type="button"
+                    aria-current={active ? "page" : undefined}
                     onClick={() => {
                       setActivePopover(null);
                       setActiveCustomFolder(null);
@@ -1495,26 +1642,32 @@ export function MaildockWorkspace({
                       paddingTop: "var(--md-nav-py)",
                       paddingBottom: "var(--md-nav-py)",
                     }}
-                    className={`flex w-full items-center justify-between rounded-lg px-2.5 text-[12.5px] transition ${
+                    className={`flex min-h-[28px] w-full items-center justify-between rounded-[10px] px-2.5 text-[0.8125rem] transition ${
                       active
                         ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
                         : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                     }`}
                   >
-                    <span className="flex items-center gap-2 truncate">
+                    <span className="flex min-w-0 items-center gap-2">
                       <Icon
+                        filled={isStarred ? active : undefined}
+                        style={isStarred ? { color: "var(--md-star)" } : undefined}
                         className={`h-3.5 w-3.5 shrink-0 ${
-                          active ? "text-[var(--md-selected-bar)]" : ""
+                          !isStarred && active ? "text-[var(--md-selected-bar)]" : ""
                         }`}
                       />
                       <span className="truncate">{tr(item.labelKey)}</span>
                     </span>
-                    {count > 0 && (
+                    {showCount && (
                       <span
-                        className={`tabular-nums text-[11px] ${
-                          active
-                            ? "font-semibold text-[var(--md-selected-bar)]"
-                            : "text-[var(--md-text-3)]"
+                        className={`shrink-0 tabular-nums text-[0.6875rem] ${
+                          isInbox
+                            ? active
+                              ? "font-semibold text-[var(--md-selected-bar)]"
+                              : "font-semibold text-[var(--md-text)]"
+                            : active
+                              ? "font-semibold text-[var(--md-selected-bar)]"
+                              : "text-[var(--md-text-3)]"
                         }`}
                       >
                         {count}
@@ -1523,233 +1676,423 @@ export function MaildockWorkspace({
                   </button>
                 );
               })}
-            </nav>
 
-            {/* Custom Folders */}
-            <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
-              <div className="flex items-center justify-between px-2">
-                <span className="text-[11px] font-semibold text-[var(--md-text-3)]">
-                  {tr("workspace.customFoldersTitle")}
-                </span>
+              {/* Collapsible More Mailboxes (Archive / Junk / Trash) */}
+              <div className="pt-1">
                 <button
                   type="button"
-                  onClick={() => setCreatingFolder((v) => !v)}
+                  aria-expanded={effectiveSidebarSections.moreMailboxes}
+                  aria-controls="sidebar-more-mailboxes"
+                  onClick={() => toggleSidebarSection("moreMailboxes")}
+                  className="flex min-h-[28px] w-full items-center gap-1 rounded-[10px] px-2 text-left text-[0.6875rem] font-semibold text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text-2)]"
+                >
+                  <ChevronDownIcon
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                      effectiveSidebarSections.moreMailboxes ? "rotate-0" : "-rotate-90"
+                    }`}
+                  />
+                  <span className="truncate">{tr("workspace.moreMailboxes")}</span>
+                </button>
+
+                {effectiveSidebarSections.moreMailboxes && (
+                  <div id="sidebar-more-mailboxes" className="mt-0.5 space-y-0.5">
+                    {FOLDER_ITEMS.filter((item) => MORE_FOLDER_IDS.includes(item.id)).map(
+                      (item) => {
+                        const Icon = item.icon;
+                        const active =
+                          activeFolder === item.id &&
+                          !activeCustomFolder &&
+                          !debouncedQuery.trim();
+                        const count = getFolderCount(item.id);
+                        const showCount = shouldShowFolderCount(item.id) && count > 0;
+                        return (
+                          <button
+                            key={item.id}
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            onClick={() => {
+                              setActivePopover(null);
+                              setActiveCustomFolder(null);
+                              setActiveFolder(item.id);
+                            }}
+                            style={{
+                              paddingTop: "var(--md-nav-py)",
+                              paddingBottom: "var(--md-nav-py)",
+                            }}
+                            className={`flex min-h-[28px] w-full items-center justify-between rounded-[10px] px-2.5 text-[0.8125rem] transition ${
+                              active
+                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <Icon
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  active ? "text-[var(--md-selected-bar)]" : ""
+                                }`}
+                              />
+                              <span className="truncate">{tr(item.labelKey)}</span>
+                            </span>
+                            {showCount && (
+                              <span className="shrink-0 tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
+                                {count}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      }
+                    )}
+                  </div>
+                )}
+              </div>
+            </nav>
+
+            {/* Collapsible Custom Folders Group */}
+            <div className="space-y-1 border-t border-[var(--md-border-soft)] pt-2.5">
+              <div className="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  aria-expanded={effectiveSidebarSections.folders}
+                  aria-controls="sidebar-custom-folders"
+                  onClick={handleToggleFoldersSection}
+                  className="flex min-h-[28px] min-w-0 flex-1 items-center gap-1 rounded-[6px] px-2 text-left text-[0.6875rem] font-semibold text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text-2)]"
+                >
+                  <ChevronDownIcon
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                      effectiveSidebarSections.folders ? "rotate-0" : "-rotate-90"
+                    }`}
+                  />
+                  <span className="truncate">{tr("workspace.foldersShort")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStartCreateFolder}
                   title={tr("workspace.newCustomFolder")}
                   aria-label={tr("workspace.newCustomFolder")}
-                  className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center gap-0.5 rounded-md text-[0.6875rem] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
+                  className="inline-flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
                 >
                   <PlusIcon className="h-3.5 w-3.5" />
                 </button>
               </div>
 
-              {creatingFolder && (
-                <div className="flex items-center gap-1 px-1">
-                  <input
-                    type="text"
-                    value={newFolderName}
-                    onChange={(e) => setNewFolderName(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter") {
-                        e.preventDefault();
-                        void handleCreateSidebarFolder();
-                      }
-                    }}
-                    placeholder={tr("workspace.customFolderPlaceholder")}
-                    className="min-w-0 flex-1 rounded-md border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[11.5px] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => void handleCreateSidebarFolder()}
-                    className="rounded-md bg-[var(--md-primary)] px-2 py-1 text-[11px] font-medium text-[var(--md-primary-fg)]"
-                  >
-                    {tr("common.add")}
-                  </button>
-                </div>
-              )}
-
-              {customFolders.length === 0 ? (
-                <div className="px-2 text-[11px] text-[var(--md-text-3)]">
-                  {tr("workspace.noCustomFolders")}
-                </div>
-              ) : (
-                <div className="space-y-0.5">
-                  {customFolders.map((folder) => {
-                    const active = activeCustomFolder === folder.name && !debouncedQuery.trim();
-                    return (
-                      <div
-                        key={folder.name}
-                        className={`group flex items-center justify-between rounded-lg px-2 py-1 text-[12px] transition ${
-                          active
-                            ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                            : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
-                        }`}
+              {effectiveSidebarSections.folders && (
+                <div id="sidebar-custom-folders" className="space-y-1">
+                  {creatingFolder && (
+                    <div className="flex items-center gap-1 px-0.5">
+                      <input
+                        type="text"
+                        value={newFolderName}
+                        onChange={(e) => setNewFolderName(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            void handleCreateSidebarFolder();
+                          } else if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setCreatingFolder(false);
+                          }
+                        }}
+                        placeholder={tr("workspace.customFolderPlaceholder")}
+                        className="min-h-[28px] min-w-0 flex-1 rounded-[6px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[0.75rem] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleCreateSidebarFolder()}
+                        className="min-h-[28px] shrink-0 rounded-[6px] bg-[var(--md-primary)] px-2 text-[0.6875rem] font-medium text-[var(--md-primary-fg)]"
                       >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivePopover(null);
-                            setActiveCustomFolder(folder.name);
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                        >
-                          <FolderIcon
-                            className={`h-3.5 w-3.5 shrink-0 ${
-                              active ? "text-[var(--md-selected-bar)]" : ""
-                            }`}
-                          />
-                          <span className="truncate">{folder.name}</span>
-                        </button>
-                        <div className="flex shrink-0 items-center gap-1">
-                          {folder.count > 0 && (
-                            <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
-                              {folder.count}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void handleDeleteSidebarFolder(folder.name)}
-                            aria-label={tr("common.delete")}
-                            className={`md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)] ${
+                        {tr("common.add")}
+                      </button>
+                    </div>
+                  )}
+
+                  {customFolders.length > 0 && (
+                    <div className="space-y-0.5">
+                      {customFolders.map((folder) => {
+                        const active =
+                          activeCustomFolder === folder.name && !debouncedQuery.trim();
+                        const folderMenuOpen =
+                          activePopover !== null &&
+                          typeof activePopover === "object" &&
+                          activePopover.surface === "desktop" &&
+                          activePopover.kind === "sidebar-folder" &&
+                          activePopover.folderName === folder.name;
+                        return (
+                          <div
+                            key={folder.name}
+                            data-selected={active ? "true" : undefined}
+                            data-menu-open={folderMenuOpen ? "true" : undefined}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              activeDesktopRowTriggerRef.current =
+                                sidebarFolderTriggerRefs.current[folder.name] ?? null;
+                              setActivePopover({
+                                kind: "sidebar-folder",
+                                folderName: folder.name,
+                                surface: "desktop",
+                                point: { x: e.clientX, y: e.clientY },
+                              });
+                            }}
+                            className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
                               active
-                                ? "opacity-100"
-                                : "opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
-                            <TrashIcon className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                            <button
+                              type="button"
+                              aria-current={active ? "page" : undefined}
+                              onClick={() => {
+                                setActivePopover(null);
+                                setActiveCustomFolder(folder.name);
+                              }}
+                              style={{
+                                paddingTop: "var(--md-nav-py)",
+                                paddingBottom: "var(--md-nav-py)",
+                              }}
+                              className="flex min-h-[28px] min-w-0 flex-1 items-center justify-between gap-1.5 pl-2.5 pr-2 text-left"
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <FolderIcon
+                                  className={`h-3.5 w-3.5 shrink-0 ${
+                                    active ? "text-[var(--md-selected-bar)]" : ""
+                                  }`}
+                                />
+                                <span className="truncate">{folder.name}</span>
+                              </span>
+                              {folder.count > 0 && (
+                                <span className="shrink-0 tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
+                                  {folder.count}
+                                </span>
+                              )}
+                            </button>
+
+                            <button
+                              ref={(el) => {
+                                sidebarFolderTriggerRefs.current[folder.name] = el;
+                              }}
+                              type="button"
+                              aria-haspopup="menu"
+                              aria-expanded={folderMenuOpen}
+                              aria-label={tr("workspace.folderActionsAria")}
+                              onClick={(e) => {
+                                activeDesktopRowTriggerRef.current = e.currentTarget;
+                                setActivePopover(
+                                  folderMenuOpen
+                                    ? null
+                                    : {
+                                        kind: "sidebar-folder",
+                                        folderName: folder.name,
+                                        surface: "desktop",
+                                      }
+                                );
+                              }}
+                              className="md-sidebar-row-action md-touch-visible inline-flex min-h-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                            >
+                              <MoreHorizontalIcon className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
-            {/* Accounts Tree */}
-            <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
-              <div className="flex items-center justify-between px-2">
-                <span className="text-[11px] font-semibold text-[var(--md-text-3)]">
-                  {tr("workspace.accountsTitle")}
-                </span>
+            {/* Collapsible Accounts Group */}
+            <div className="space-y-1 border-t border-[var(--md-border-soft)] pt-2.5">
+              <div className="flex items-center justify-between gap-1">
+                <button
+                  type="button"
+                  aria-expanded={effectiveSidebarSections.accounts}
+                  aria-controls="sidebar-accounts"
+                  onClick={() => toggleSidebarSection("accounts")}
+                  className="flex min-h-[28px] min-w-0 flex-1 items-center gap-1 rounded-[6px] px-2 text-left text-[0.6875rem] font-semibold text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text-2)]"
+                >
+                  <ChevronDownIcon
+                    className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
+                      effectiveSidebarSections.accounts ? "rotate-0" : "-rotate-90"
+                    }`}
+                  />
+                  <span className="truncate">{tr("workspace.accountsTitle")}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
+                    setActivePopover(null);
                     setEditingAccount(null);
                     setWizardOpen(true);
                   }}
-                  className="inline-flex items-center gap-0.5 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
+                  title={tr("workspace.addAccount")}
+                  aria-label={tr("workspace.addAccount")}
+                  className="inline-flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
                 >
-                  <PlusIcon className="h-3 w-3" />
-                  <span>{tr("common.add")}</span>
+                  <PlusIcon className="h-3.5 w-3.5" />
                 </button>
               </div>
 
-              {accounts.length === 0 ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditingAccount(null);
-                    setWizardOpen(true);
-                  }}
-                  className="w-full rounded-xl border border-dashed border-[var(--md-border)] p-3 text-left text-[11.5px] text-[var(--md-text-3)] transition hover:border-[var(--md-accent)] hover:text-[var(--md-text-2)]"
-                >
-                  {tr("workspace.noAccountsCard")}
-                </button>
-              ) : (
-                <div className="space-y-0.5">
-                  {accounts.map((acc) => {
-                    const selected = activeAccountId === acc.id;
-                    return (
-                      <div
-                        key={acc.id}
-                        className={`group flex items-center justify-between rounded-lg px-2 py-1.5 text-[12px] transition ${
-                          selected
-                            ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                            : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setActivePopover(null);
-                            setActiveAccountId(selected ? null : acc.id);
-                          }}
-                          className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                          title={acc.lastError || acc.email}
-                        >
-                          <AccountDot colorKey={acc.badgeColor} isDark={isDark} size={8} />
-                          <span className="truncate">{acc.displayName || acc.email}</span>
-                        </button>
-
-                        <div className="flex shrink-0 items-center gap-1">
-                          {acc.unreadCount > 0 && (
-                            <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
-                              {acc.unreadCount}
-                            </span>
-                          )}
-                          <button
-                            type="button"
-                            onClick={() => void handleSyncSingleAccount(acc.id)}
-                            title={tr("workspace.syncThisAccount")}
-                            aria-label={tr("workspace.syncThisAccount")}
-                            className={`md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:text-[var(--md-accent)] ${
-                              selected
-                                ? "opacity-100"
-                                : "opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                            }`}
-                          >
-                            <RefreshIcon className="h-3.5 w-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingAccount(acc);
-                              setWizardOpen(true);
+              {effectiveSidebarSections.accounts && (
+                <div id="sidebar-accounts">
+                  {accounts.length === 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePopover(null);
+                        setEditingAccount(null);
+                        setWizardOpen(true);
+                      }}
+                      className="w-full rounded-[10px] border border-dashed border-[var(--md-border)] p-2.5 text-left text-[0.75rem] text-[var(--md-text-3)] transition hover:border-[var(--md-accent)] hover:text-[var(--md-text-2)]"
+                    >
+                      {tr("workspace.noAccountsCard")}
+                    </button>
+                  ) : (
+                    <div className="space-y-0.5">
+                      {accounts.map((acc, idx) => {
+                        const selected = activeAccountId === acc.id;
+                        const hasError = acc.syncStatus === "error";
+                        const accountRowMenuOpen =
+                          activePopover !== null &&
+                          typeof activePopover === "object" &&
+                          activePopover.surface === "desktop" &&
+                          activePopover.kind === "sidebar-account" &&
+                          activePopover.accountId === acc.id;
+                        const shortcutTip =
+                          idx < 9
+                            ? ` · ${tr("workspace.accountShortcutHintPrefix")}${idx + 1}${tr(
+                                "workspace.accountShortcutHintSuffix"
+                              )}`
+                            : "";
+                        const accountTitle = `${acc.displayName || acc.email}${shortcutTip}${
+                          acc.lastError ? ` · ${acc.lastError}` : ""
+                        }`;
+                        return (
+                          <div
+                            key={acc.id}
+                            data-selected={selected ? "true" : undefined}
+                            data-menu-open={accountRowMenuOpen ? "true" : undefined}
+                            onContextMenu={(e) => {
+                              e.preventDefault();
+                              activeDesktopRowTriggerRef.current =
+                                sidebarAccountTriggerRefs.current[acc.id] ?? null;
+                              setActivePopover({
+                                kind: "sidebar-account",
+                                accountId: acc.id,
+                                surface: "desktop",
+                                point: { x: e.clientX, y: e.clientY },
+                              });
                             }}
-                            title={tr("workspace.accountSettings")}
-                            aria-label={tr("workspace.accountSettings")}
-                            className={`md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:text-[var(--md-text)] ${
+                            className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
                               selected
-                                ? "opacity-100"
-                                : "opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
-                            <SettingsIcon className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
+                            <button
+                              type="button"
+                              aria-pressed={selected}
+                              onClick={() => {
+                                setActivePopover(null);
+                                setActiveAccountId(selected ? null : acc.id);
+                              }}
+                              style={{
+                                paddingTop: "var(--md-nav-py)",
+                                paddingBottom: "var(--md-nav-py)",
+                              }}
+                              className="flex min-h-[28px] min-w-0 flex-1 items-center justify-between gap-1.5 pl-2.5 pr-2 text-left"
+                              title={accountTitle}
+                            >
+                              <span className="flex min-w-0 items-center gap-2">
+                                <AccountDot colorKey={acc.badgeColor} isDark={isDark} size={8} />
+                                <span className="truncate">{acc.displayName || acc.email}</span>
+                              </span>
+                              {(hasError || acc.unreadCount > 0) && (
+                                <span className="flex shrink-0 items-center gap-1">
+                                  {hasError && (
+                                    <span
+                                      title={acc.lastError || tr("workspace.syncError")}
+                                      aria-label={tr("workspace.syncError")}
+                                      style={{ color: "var(--md-danger-text)" }}
+                                      className="inline-flex items-center"
+                                    >
+                                      <AlertTriangleIcon className="h-3.5 w-3.5 shrink-0" />
+                                    </span>
+                                  )}
+                                  {acc.unreadCount > 0 && (
+                                    <span className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
+                                      {acc.unreadCount}
+                                    </span>
+                                  )}
+                                </span>
+                              )}
+                            </button>
+
+                            <button
+                              ref={(el) => {
+                                sidebarAccountTriggerRefs.current[acc.id] = el;
+                              }}
+                              type="button"
+                              aria-haspopup="menu"
+                              aria-expanded={accountRowMenuOpen}
+                              aria-label={tr("workspace.accountActionsAria")}
+                              onClick={(e) => {
+                                activeDesktopRowTriggerRef.current = e.currentTarget;
+                                setActivePopover(
+                                  accountRowMenuOpen
+                                    ? null
+                                    : {
+                                        kind: "sidebar-account",
+                                        accountId: acc.id,
+                                        surface: "desktop",
+                                      }
+                                );
+                              }}
+                              className="md-sidebar-row-action md-touch-visible inline-flex min-h-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                            >
+                              <MoreHorizontalIcon className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
 
             {/* Pending Scheduled Sends Indicator */}
             {pendingScheduled.length > 0 && (
-              <div className="space-y-1.5 border-t border-[var(--md-border)] pt-3">
+              <div className="space-y-1 border-t border-[var(--md-border-soft)] pt-2.5">
                 <button
                   type="button"
+                  aria-expanded={showScheduledList}
+                  aria-controls="sidebar-scheduled-list"
                   onClick={() => setShowScheduledList((v) => !v)}
-                  className="flex w-full items-center justify-between rounded-lg bg-[var(--md-surface)] px-2.5 py-1.5 text-[11.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                  className="flex min-h-[28px] w-full items-center justify-between gap-1.5 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
                 >
-                  <span className="flex items-center gap-1.5 truncate">
+                  <span className="flex min-w-0 items-center gap-1.5">
                     <ClockIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
                     <span className="truncate">
                       {tr("workspace.scheduledBannerPrefix")}
                       {pendingScheduled.length} {tr("workspace.scheduledBannerSuffix")}
                     </span>
                   </span>
+                  <ChevronDownIcon
+                    className={`h-3 w-3 shrink-0 text-[var(--md-text-3)] transition-transform duration-150 ${
+                      showScheduledList ? "rotate-0" : "-rotate-90"
+                    }`}
+                  />
                 </button>
 
                 {showScheduledList && (
-                  <div className="space-y-1 px-1">
+                  <div id="sidebar-scheduled-list" className="space-y-1 px-0.5">
                     {pendingScheduled.map((item) => (
                       <div
                         key={item.id}
-                        className="flex items-center justify-between gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[11px]"
+                        className="flex items-center justify-between gap-1.5 rounded-[10px] bg-[var(--md-hover)]/60 px-2 py-1.5"
                       >
                         <div className="min-w-0">
-                          <div className="truncate font-medium text-[var(--md-text)]">
+                          <div className="truncate text-[0.75rem] font-medium text-[var(--md-text)]">
                             {item.payload.subject || tr("workspace.untitledSubject")}
                           </div>
                           <div className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
@@ -1767,14 +2110,9 @@ export function MaildockWorkspace({
                         </div>
                         <button
                           type="button"
-                          onClick={() => {
-                            void cancelScheduledSendApi(item.id).then(() => {
-                              showToast(tr("workspace.scheduledCanceled"));
-                              void loadPendingScheduled();
-                            });
-                          }}
+                          onClick={() => void handleCancelScheduledSend(item)}
                           aria-label={tr("common.cancel")}
-                          className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] hover:text-[var(--md-danger-text)]"
+                          className="inline-flex min-h-[28px] min-w-[28px] shrink-0 items-center justify-center rounded-[6px] text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)]"
                         >
                           <CloseIcon className="h-3.5 w-3.5" />
                         </button>
@@ -1786,9 +2124,10 @@ export function MaildockWorkspace({
             )}
           </div>
 
-          {/* Sidebar Bottom: Storage Meter + Security Footer (Settings unified in top-right menu & , shortcut) */}
-          <div className="mt-2 space-y-2 border-t border-[var(--md-border-soft)] pt-2.5">
+          {/* Sidebar Bottom: Apple iCloud-style Compact Storage Meter (no static security card) */}
+          <div className="mt-2 shrink-0">
             <StorageMeterCard
+              variant="compact"
               refreshToken={storageRefreshToken}
               onOpenStorageSettings={() => {
                 setActivePopover(null);
@@ -1796,19 +2135,77 @@ export function MaildockWorkspace({
                 setSettingsOpen(true);
               }}
             />
-
-            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[0.6875rem] text-[var(--md-text-3)]">
-              <LockIcon
-                className="h-3.5 w-3.5 shrink-0"
-                style={{ color: "var(--md-ok-icon)" }}
-              />
-              <span className="leading-tight">
-                {initialAuthMode === "online"
-                  ? tr("workspace.securityOnline")
-                  : tr("workspace.securityLocal")}
-              </span>
-            </div>
           </div>
+
+          {/* Desktop Sidebar Portaled Row Menus (solid surface, zero clipping, single-popover coordinated) */}
+          <AnchoredPopover
+            open={desktopPopoverAccount !== null}
+            triggerRef={activeDesktopRowTriggerRef}
+            anchorPoint={desktopAccountPopover?.point ?? null}
+            onClose={closeDesktopRowPopover}
+            role="menu"
+            ariaLabel={tr("workspace.accountActionsAria")}
+            widthClassName="w-48"
+          >
+            {desktopPopoverAccount && (
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetId = desktopPopoverAccount.id;
+                    setActivePopover(null);
+                    void handleSyncSingleAccount(targetId);
+                  }}
+                  className="flex min-h-[32px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                >
+                  <RefreshIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                  <span>{tr("workspace.syncAccountNow")}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const targetAcc = desktopPopoverAccount;
+                    setActivePopover(null);
+                    setEditingAccount(targetAcc);
+                    setWizardOpen(true);
+                  }}
+                  className="flex min-h-[32px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                >
+                  <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                  <span>{tr("workspace.accountSettingsAndEdit")}</span>
+                </button>
+              </div>
+            )}
+          </AnchoredPopover>
+
+          <AnchoredPopover
+            open={desktopFolderPopover !== null}
+            triggerRef={activeDesktopRowTriggerRef}
+            anchorPoint={desktopFolderPopover?.point ?? null}
+            onClose={closeDesktopRowPopover}
+            role="menu"
+            ariaLabel={tr("workspace.folderActionsAria")}
+            widthClassName="w-44"
+          >
+            {desktopFolderPopover && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const folderName = desktopFolderPopover.folderName;
+                  setActivePopover(null);
+                  void handleDeleteSidebarFolder(folderName);
+                }}
+                style={{ color: "var(--md-danger-text)" }}
+                className="flex min-h-[32px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] font-medium transition hover:bg-[var(--md-danger-bg)]"
+              >
+                <TrashIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>{tr("workspace.deleteFolder")}</span>
+              </button>
+            )}
+          </AnchoredPopover>
         </aside>
 
         {/* Middle Message List Pane */}
@@ -1948,27 +2345,48 @@ export function MaildockWorkspace({
       {/* Mobile & Tablet Slide-Out Drawer (< 1024px) */}
       <MobileDrawer
         open={drawerOpen}
-        onClose={() => setDrawerOpen(false)}
-        authMode={initialAuthMode}
-        username={initialUsername}
-        loggingOut={loggingOut}
-        onLogout={() => {
-          if (loggingOut) return;
-          setLoggingOut(true);
-          void logoutApi()
-            .catch(() => undefined)
-            .finally(() => {
-              router.replace("/login");
-              router.refresh();
-            });
+        onClose={() => {
+          setActivePopover(null);
+          setDrawerOpen(false);
         }}
         activeFolder={activeFolder}
+        activeCustomFolder={activeCustomFolder}
         activeAccountId={activeAccountId}
         hasSearchQuery={Boolean(debouncedQuery.trim())}
         folderItems={FOLDER_ITEMS}
         getFolderCount={getFolderCount}
+        customFolders={customFolders}
+        creatingFolder={creatingFolder}
+        newFolderName={newFolderName}
+        onChangeNewFolderName={setNewFolderName}
+        onStartCreateFolder={handleStartCreateFolder}
+        onCancelCreateFolder={() => setCreatingFolder(false)}
+        onCreateCustomFolder={() => void handleCreateSidebarFolder()}
+        onSelectCustomFolder={(name) => {
+          setActivePopover(null);
+          setActiveCustomFolder(name);
+          setMobilePane("list");
+        }}
+        onDeleteCustomFolder={(name) => void handleDeleteSidebarFolder(name)}
         accounts={accounts}
         isDark={isDark}
+        pendingScheduled={pendingScheduled}
+        showScheduledList={showScheduledList}
+        onToggleScheduledList={() => setShowScheduledList((v) => !v)}
+        onCancelScheduledSend={(item) => void handleCancelScheduledSend(item)}
+        sections={effectiveSidebarSections}
+        onToggleMoreMailboxes={() => toggleSidebarSection("moreMailboxes")}
+        onToggleFolders={handleToggleFoldersSection}
+        onToggleAccounts={() => toggleSidebarSection("accounts")}
+        activeRowPopover={
+          activePopover !== null &&
+          typeof activePopover === "object" &&
+          activePopover.surface === "drawer"
+            ? (activePopover as DrawerRowPopover)
+            : null
+        }
+        onRowPopoverChange={(next) => setActivePopover(next)}
+        storageRefreshToken={storageRefreshToken}
         onSelectFolder={(id) => {
           setActivePopover(null);
           setActiveCustomFolder(null);
@@ -1986,8 +2404,8 @@ export function MaildockWorkspace({
           setWizardOpen(true);
         }}
         onSyncAccount={(accountId) => void handleSyncSingleAccount(accountId)}
-        onOpenSettings={() => {
-          setSettingsInitialTab("appearance");
+        onOpenStorageSettings={() => {
+          setSettingsInitialTab("storage");
           setSettingsOpen(true);
         }}
       />
