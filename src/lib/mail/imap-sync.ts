@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, isNull, ne } from "drizzle-orm";
 import { ImapFlow } from "imapflow";
 import { getDbContext, type DbContext } from "@/db";
 import { accounts, attachments, folders, messages, type AccountRow } from "@/db/schema";
@@ -22,11 +22,26 @@ import {
   isGmailAccount,
   isNeteaseAccount,
   mapRemoteFolderToRole,
+  normalizeMessageId,
   type FolderRole,
 } from "./providers";
 
+export { normalizeMessageId } from "./providers";
+
+export const DEFAULT_SYNC_FOLDER_ROLES: readonly FolderRole[] = [
+  "inbox",
+  "sent",
+  "drafts",
+  "archive",
+  "junk",
+  "trash",
+];
+
+export const DEFAULT_JUNK_TRASH_INITIAL_LIMIT = 50;
+
 export interface SyncAccountOptions {
   maxInitialMessages?: number;
+  maxJunkTrashInitialMessages?: number;
   maxRetries?: number;
   retryBaseDelayMs?: number;
   allowLoopbackMock?: boolean;
@@ -562,7 +577,13 @@ async function syncSingleFolder(
   folderRow: typeof folders.$inferSelect,
   options: SyncAccountOptions
 ): Promise<SyncFolderReport> {
-  const maxInitial = options.maxInitialMessages ?? 100;
+  const isLowPriorityFolder = folderRow.role === "junk" || folderRow.role === "trash";
+  const maxInitial = isLowPriorityFolder
+    ? Math.min(
+        options.maxInitialMessages ?? 100,
+        options.maxJunkTrashInitialMessages ?? DEFAULT_JUNK_TRASH_INITIAL_LIMIT
+      )
+    : (options.maxInitialMessages ?? 100);
   const lock = await client.getMailboxLock(folderRow.remotePath);
   let fetchedCount = 0;
   let finalLastUid = folderRow.lastUid;
@@ -751,7 +772,31 @@ async function syncSingleFolder(
             )
             .get();
 
-          const messageId = existingMsg?.id ?? crypto.randomUUID();
+          // Reconcile locally-recorded SMTP sent messages (imapUid IS NULL) in-place by normalized Message-ID
+          // to prevent duplicate Sent entries for auto-archiving providers (Gmail/163/QQ/Outlook) and IMAP APPEND.
+          let pendingSentMatch: typeof messages.$inferSelect | undefined;
+          if (!existingMsg && folderRow.role === "sent") {
+            const normalizedIncomingId = normalizeMessageId(item.parsed.messageId);
+            if (normalizedIncomingId) {
+              const pendingSentCandidates = ctx.db
+                .select()
+                .from(messages)
+                .where(
+                  and(
+                    eq(messages.accountId, account.id),
+                    eq(messages.folderRole, "sent"),
+                    isNull(messages.imapUid),
+                    isNotNull(messages.messageId)
+                  )
+                )
+                .all();
+              pendingSentMatch = pendingSentCandidates.find(
+                (candidate) => normalizeMessageId(candidate.messageId) === normalizedIncomingId
+              );
+            }
+          }
+
+          const messageId = existingMsg?.id ?? pendingSentMatch?.id ?? crypto.randomUUID();
           const hasAtts = item.parsed.attachments.length > 0;
           const icsJson = item.parsed.ics ? JSON.stringify(item.parsed.ics) : null;
           const resolvedThreadId = resolveThreadIdForInsert(ctx, {
@@ -790,6 +835,77 @@ async function syncSingleFolder(
               })
               .where(eq(messages.id, existingMsg.id))
               .run();
+          } else if (pendingSentMatch) {
+            const existingAtts = ctx.db
+              .select({ id: attachments.id })
+              .from(attachments)
+              .where(eq(attachments.messageId, pendingSentMatch.id))
+              .all();
+            const keepLocalAttachments = existingAtts.length > 0;
+
+            ctx.db
+              .update(messages)
+              .set({
+                folderRole: folderRow.role,
+                remoteFolder: folderRow.remotePath,
+                imapUid: item.uid,
+                messageId: item.parsed.messageId ?? pendingSentMatch.messageId,
+                inReplyTo: item.parsed.inReplyTo ?? pendingSentMatch.inReplyTo,
+                referencesHeader: item.parsed.referencesHeader ?? pendingSentMatch.referencesHeader,
+                threadId: pendingSentMatch.threadId || resolvedThreadId,
+                icsJson: icsJson ?? pendingSentMatch.icsJson,
+                subject: item.parsed.subject || pendingSentMatch.subject,
+                fromName: item.parsed.fromName || pendingSentMatch.fromName,
+                fromAddress: item.parsed.fromAddress || pendingSentMatch.fromAddress,
+                toJson:
+                  item.parsed.to.length > 0
+                    ? JSON.stringify(item.parsed.to)
+                    : pendingSentMatch.toJson,
+                ccJson:
+                  item.parsed.cc.length > 0
+                    ? JSON.stringify(item.parsed.cc)
+                    : pendingSentMatch.ccJson,
+                snippet: item.parsed.snippet || pendingSentMatch.snippet,
+                textBody: item.parsed.textBody || pendingSentMatch.textBody,
+                rawHtmlBody: item.parsed.rawHtmlBody ?? pendingSentMatch.rawHtmlBody,
+                isRead: isRead || pendingSentMatch.isRead,
+                isStarred: isStarred || pendingSentMatch.isStarred,
+                isArchived,
+                hasAttachments: keepLocalAttachments || hasAtts,
+                dateMs: item.parsed.dateMs || pendingSentMatch.dateMs,
+                updatedAt: now,
+              })
+              .where(eq(messages.id, pendingSentMatch.id))
+              .run();
+
+            if (!keepLocalAttachments && item.parsed.attachments.length > 0) {
+              for (const att of item.parsed.attachments) {
+                const storageKey =
+                  !att.isBlocked && att.content ? writeAttachmentFile(att.content) : null;
+                const attId = crypto.randomUUID();
+                if (storageKey) {
+                  writtenAttachmentIds.push(attId);
+                }
+                ctx.db
+                  .insert(attachments)
+                  .values({
+                    id: attId,
+                    messageId,
+                    accountId: account.id,
+                    filename: att.filename,
+                    mimeType: att.mimeType,
+                    size: att.size,
+                    contentId: att.contentId,
+                    isInline: att.isInline,
+                    isBlocked: att.isBlocked,
+                    blockReason: att.blockReason,
+                    storageKey,
+                    lastAccessedAt: storageKey ? now : null,
+                    createdAt: now,
+                  })
+                  .run();
+              }
+            }
           } else {
             ctx.db
               .insert(messages)
@@ -957,11 +1073,13 @@ async function syncSingleFolder(
     lock.release();
   }
 
-  runPostSyncAutomation(
-    account,
-    newlySyncedEntries,
-    Boolean(options.allowLoopbackMock || process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL === "1")
-  );
+  if (folderRow.role !== "junk" && folderRow.role !== "trash") {
+    runPostSyncAutomation(
+      account,
+      newlySyncedEntries,
+      Boolean(options.allowLoopbackMock || process.env.MAILDOCK_ALLOW_LOCAL_MOCK_MAIL === "1")
+    );
+  }
 
   return {
     remotePath: folderRow.remotePath,
@@ -1015,7 +1133,7 @@ async function runSyncAccountOnce(
           // For Gmail, skip syncing [Gmail]/All Mail by default to prevent duplicate copies
           // while still keeping [Gmail]/All Mail registered in folders for archive operations.
           const defaultRoles = new Set<FolderRole>(
-            options.foldersToSyncRoles ?? ["inbox", "sent", "drafts", "archive"]
+            options.foldersToSyncRoles ?? DEFAULT_SYNC_FOLDER_ROLES
           );
 
           const targetFolders = upsertedFolders.filter((f) => {
@@ -1140,12 +1258,109 @@ async function resolveMovedDestinationUid(
 }
 
 /**
- * Updates message flags (read/starred) or performs Archive / Trash semantics both locally
+ * Best-effort IMAP APPEND of an RFC 822 sent message into the account's remote Sent mailbox.
+ * Used for custom / non-auto-saving mail servers so sent messages are preserved server-side.
+ */
+export async function appendSentMessageToImap(
+  account: AccountRow,
+  rawMime: Buffer,
+  options: {
+    allowLoopbackMock?: boolean;
+    tlsExtraCa?: string;
+    createImapClient?: typeof createConfiguredImapClient;
+  } = {}
+): Promise<{ remoteFolder: string; imapUid: number | null }> {
+  const ctx = getDbContext();
+  const factory = options.createImapClient ?? createConfiguredImapClient;
+  const client = await factory(account, {
+    allowLoopbackMock: options.allowLoopbackMock,
+    tlsExtraCa: options.tlsExtraCa,
+  });
+
+  try {
+    await client.connect();
+    await ensurePostAuthImapId(client, account);
+
+    let sentFolder = ctx.db
+      .select()
+      .from(folders)
+      .where(and(eq(folders.accountId, account.id), eq(folders.role, "sent")))
+      .get();
+
+    if (!sentFolder) {
+      const remoteList = await client.list();
+      for (const mb of remoteList) {
+        const mapping = mapRemoteFolderToRole({
+          provider: account.provider,
+          remotePath: mb.path,
+          specialUse: mb.specialUse,
+        });
+        const row = upsertFolderRecord(ctx, account.id, mapping, mb.delimiter || "/");
+        if (!sentFolder && row.role === "sent") {
+          sentFolder = row;
+        }
+      }
+    }
+
+    const targetPath = sentFolder?.remotePath || "Sent";
+    const appendRes = await client.append(targetPath, rawMime, ["\\Seen"]);
+    const imapUid =
+      appendRes &&
+      typeof appendRes === "object" &&
+      "uid" in appendRes &&
+      typeof appendRes.uid === "number" &&
+      Number.isInteger(appendRes.uid) &&
+      appendRes.uid > 0
+        ? appendRes.uid
+        : null;
+
+    return { remoteFolder: targetPath, imapUid };
+  } finally {
+    try {
+      await client.logout();
+    } catch {
+      client.close();
+    }
+  }
+}
+
+function resolveSafeImapUidForDestination(
+  ctx: DbContext,
+  accountId: string,
+  messageId: string,
+  remoteFolder: string,
+  candidateUid: number | null
+): number | null {
+  if (candidateUid === null) return null;
+  const conflict = ctx.db
+    .select({ id: messages.id })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.accountId, accountId),
+        eq(messages.remoteFolder, remoteFolder),
+        eq(messages.imapUid, candidateUid),
+        ne(messages.id, messageId)
+      )
+    )
+    .get();
+  return conflict ? null : candidateUid;
+}
+
+/**
+ * Updates message flags (read/starred) or performs Archive / Trash / Move-to-Inbox semantics both locally
  * and on the remote IMAP server (including Gmail Archive = move/remove from INBOX to [Gmail]/All Mail).
  */
 export async function updateMessageState(
   messageId: string,
-  action: { isRead?: boolean; isStarred?: boolean; archive?: boolean; moveToTrash?: boolean },
+  action: {
+    isRead?: boolean;
+    isStarred?: boolean;
+    archive?: boolean;
+    moveToTrash?: boolean;
+    moveToInbox?: boolean;
+    markNotJunk?: boolean;
+  },
   options: { allowLoopbackMock?: boolean; tlsExtraCa?: string } = {}
 ): Promise<{ ok: boolean; remoteSynced: boolean; note?: string }> {
   const ctx = getDbContext();
@@ -1155,6 +1370,7 @@ export async function updateMessageState(
   const account = ctx.db.select().from(accounts).where(eq(accounts.id, msg.accountId)).get();
   if (!account) throw new Error("所属账号不存在");
 
+  const wantsMoveToInbox = Boolean(action.moveToInbox || action.markNotJunk);
   const nextRead = action.isRead ?? msg.isRead;
   const nextStarred = action.isStarred ?? msg.isStarred;
   let nextRole = msg.folderRole;
@@ -1168,6 +1384,10 @@ export async function updateMessageState(
   }
   if (action.moveToTrash) {
     nextRole = "trash";
+    nextArchived = false;
+  }
+  if (wantsMoveToInbox) {
+    nextRole = "inbox";
     nextArchived = false;
   }
 
@@ -1301,6 +1521,21 @@ export async function updateMessageState(
               nextImapUid = null;
             }
           }
+          if (wantsMoveToInbox) {
+            const inboxFolder = accountFolders.find((f) => f.role === "inbox");
+            const inboxPath = inboxFolder?.remotePath || "INBOX";
+            if (msg.remoteFolder.toUpperCase() !== inboxPath.toUpperCase()) {
+              moveResultObj = await client.messageMove(msg.imapUid, inboxPath, { uid: true });
+              if (!moveResultObj) {
+                throw new Error("远端移回收件箱失败，已保留原邮件状态。");
+              }
+              movedToDestPath = inboxPath;
+              nextRemoteFolder = inboxPath;
+              needsRemoteMove = true;
+            } else {
+              nextRemoteFolder = inboxPath;
+            }
+          }
         } finally {
           lock.release();
         }
@@ -1335,9 +1570,18 @@ export async function updateMessageState(
       });
       throw new Error(safeReason);
     }
+  } else if (wantsMoveToInbox) {
+    nextRemoteFolder = "INBOX";
   }
 
   ctx.sqlite.transaction(() => {
+    const safeUid = resolveSafeImapUidForDestination(
+      ctx,
+      account.id,
+      messageId,
+      nextRemoteFolder,
+      nextImapUid
+    );
     ctx.db
       .update(messages)
       .set({
@@ -1346,7 +1590,7 @@ export async function updateMessageState(
         folderRole: nextRole,
         remoteFolder: nextRemoteFolder,
         isArchived: nextArchived,
-        imapUid: nextImapUid,
+        imapUid: safeUid,
         updatedAt: Date.now(),
       })
       .where(eq(messages.id, messageId))
@@ -1358,4 +1602,512 @@ export async function updateMessageState(
   })();
 
   return { ok: true, remoteSynced, ...(note ? { note } : {}) };
+}
+
+export type BatchMessageAction =
+  | "markRead"
+  | "markUnread"
+  | "archive"
+  | "moveToTrash"
+  | "star"
+  | "unstar"
+  | "markNotJunk"
+  | "moveToInbox";
+
+export interface BatchUpdateError {
+  accountId?: string;
+  remoteFolder?: string;
+  messageIds: string[];
+  error: string;
+}
+
+export interface BatchUpdateMessageStateResult {
+  ok: boolean;
+  updated: number;
+  failed: number;
+  errors: BatchUpdateError[];
+}
+
+export interface BatchUpdateOptions {
+  allowLoopbackMock?: boolean;
+  tlsExtraCa?: string;
+  createImapClient?: typeof createConfiguredImapClient;
+}
+
+async function resolveBatchMovedDestinationUids(
+  client: ImapFlow,
+  moveResult: unknown,
+  groupMsgs: Array<{ id: string; imapUid: number | null; messageId: string | null }>,
+  destPath: string
+): Promise<Map<string, number | null>> {
+  const result = new Map<string, number | null>();
+  const uidMap =
+    moveResult &&
+    typeof moveResult === "object" &&
+    "uidMap" in moveResult &&
+    moveResult.uidMap instanceof Map
+      ? (moveResult.uidMap as Map<number, number>)
+      : null;
+
+  const unresolvedWithMsgId: Array<{ id: string; messageId: string }> = [];
+  for (const msg of groupMsgs) {
+    const mapped = msg.imapUid !== null ? uidMap?.get(msg.imapUid) : undefined;
+    if (typeof mapped === "number" && Number.isInteger(mapped) && mapped > 0) {
+      result.set(msg.id, mapped);
+    } else {
+      result.set(msg.id, null);
+      if (msg.messageId) {
+        unresolvedWithMsgId.push({ id: msg.id, messageId: msg.messageId });
+      }
+    }
+  }
+
+  if (unresolvedWithMsgId.length > 0) {
+    try {
+      const destLock = await client.getMailboxLock(destPath);
+      try {
+        for (const item of unresolvedWithMsgId) {
+          try {
+            const hits = await client.search(
+              { header: { "message-id": item.messageId } },
+              { uid: true }
+            );
+            if (Array.isArray(hits) && hits.length > 0) {
+              result.set(item.id, Math.max(...hits));
+            }
+          } catch {
+            // Non-fatal individual lookup failure
+          }
+        }
+      } finally {
+        destLock.release();
+      }
+    } catch {
+      // Non-fatal destination lock failure
+    }
+  }
+
+  return result;
+}
+
+/**
+ * Batch-updates message state across accounts/folders while reusing a single IMAP connection
+ * per account and a single mailbox lock + bulk UID command per (accountId, remoteFolder) group.
+ * Failures on one account/folder never block other accounts and are reported in { updated, failed, errors }.
+ */
+export async function batchUpdateMessageState(
+  messageIds: string[],
+  action: BatchMessageAction,
+  options: BatchUpdateOptions = {}
+): Promise<BatchUpdateMessageStateResult> {
+  const uniqueIds = Array.from(new Set(messageIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { ok: true, updated: 0, failed: 0, errors: [] };
+  }
+
+  const ctx = getDbContext();
+  const foundRows = ctx.db.select().from(messages).where(inArray(messages.id, uniqueIds)).all();
+  const foundById = new Map(foundRows.map((row) => [row.id, row]));
+
+  let updated = 0;
+  let failed = 0;
+  const errors: BatchUpdateError[] = [];
+
+  const missingIds = uniqueIds.filter((id) => !foundById.has(id));
+  if (missingIds.length > 0) {
+    failed += missingIds.length;
+    errors.push({
+      messageIds: missingIds,
+      error: "邮件不存在",
+    });
+  }
+
+  const permanentDeleteRows: Array<typeof messages.$inferSelect> = [];
+  const localOnlyRows: Array<typeof messages.$inferSelect> = [];
+  const remoteRows: Array<typeof messages.$inferSelect> = [];
+
+  for (const id of uniqueIds) {
+    const row = foundById.get(id);
+    if (!row) continue;
+    if (action === "moveToTrash" && (row.folderRole === "trash" || row.folderRole === "drafts")) {
+      permanentDeleteRows.push(row);
+    } else if (row.imapUid === null) {
+      localOnlyRows.push(row);
+    } else {
+      remoteRows.push(row);
+    }
+  }
+
+  // 1. Permanent local deletion for messages already in trash or drafts
+  if (permanentDeleteRows.length > 0) {
+    const delIds = permanentDeleteRows.map((r) => r.id);
+    const attRows = ctx.db
+      .select({ storageKey: attachments.storageKey })
+      .from(attachments)
+      .where(inArray(attachments.messageId, delIds))
+      .all();
+
+    ctx.sqlite.transaction(() => {
+      for (const id of delIds) {
+        deleteMessageFts(ctx, id);
+        ctx.db.delete(messages).where(eq(messages.id, id)).run();
+      }
+    })();
+
+    removeAttachmentsFiles(attRows.map((a) => a.storageKey));
+    updated += permanentDeleteRows.length;
+  }
+
+  // 2. Local-only state updates for rows with imapUid === null
+  if (localOnlyRows.length > 0) {
+    const now = Date.now();
+    ctx.sqlite.transaction(() => {
+      for (const row of localOnlyRows) {
+        const nextRead =
+          action === "markRead" ? true : action === "markUnread" ? false : row.isRead;
+        const nextStarred =
+          action === "star" ? true : action === "unstar" ? false : row.isStarred;
+        let nextRole = row.folderRole;
+        let nextRemoteFolder = row.remoteFolder;
+        let nextArchived = row.isArchived;
+
+        if (action === "archive") {
+          nextRole = "archive";
+          nextArchived = true;
+        } else if (action === "moveToTrash") {
+          nextRole = "trash";
+          nextArchived = false;
+        } else if (action === "markNotJunk" || action === "moveToInbox") {
+          nextRole = "inbox";
+          nextRemoteFolder = "INBOX";
+          nextArchived = false;
+        }
+
+        ctx.db
+          .update(messages)
+          .set({
+            isRead: nextRead,
+            isStarred: nextStarred,
+            folderRole: nextRole,
+            remoteFolder: nextRemoteFolder,
+            isArchived: nextArchived,
+            updatedAt: now,
+          })
+          .where(eq(messages.id, row.id))
+          .run();
+
+        if (nextRole !== row.folderRole) {
+          updateMessageFtsFolderRole(ctx, row.id, nextRole);
+        }
+      }
+    })();
+    updated += localOnlyRows.length;
+  }
+
+  if (remoteRows.length === 0) {
+    return { ok: failed === 0, updated, failed, errors };
+  }
+
+  // 3. Group remote rows by accountId -> remoteFolder
+  const accountIds = Array.from(new Set(remoteRows.map((r) => r.accountId)));
+  const accountRows = ctx.db.select().from(accounts).where(inArray(accounts.id, accountIds)).all();
+  const accountMap = new Map(accountRows.map((a) => [a.id, a]));
+
+  const byAccount = new Map<string, Map<string, Array<typeof messages.$inferSelect>>>();
+  for (const row of remoteRows) {
+    if (!accountMap.has(row.accountId)) {
+      failed += 1;
+      errors.push({
+        accountId: row.accountId,
+        remoteFolder: row.remoteFolder,
+        messageIds: [row.id],
+        error: "所属账号不存在",
+      });
+      continue;
+    }
+    let folderMap = byAccount.get(row.accountId);
+    if (!folderMap) {
+      folderMap = new Map();
+      byAccount.set(row.accountId, folderMap);
+    }
+    const list = folderMap.get(row.remoteFolder);
+    if (list) list.push(row);
+    else folderMap.set(row.remoteFolder, [row]);
+  }
+
+  const clientFactory = options.createImapClient ?? createConfiguredImapClient;
+
+  for (const [accountId, folderGroups] of byAccount.entries()) {
+    const account = accountMap.get(accountId)!;
+    const allAccountMsgIds = Array.from(folderGroups.values()).flatMap((g) => g.map((m) => m.id));
+
+    let client: ImapFlow;
+    try {
+      client = await clientFactory(account, {
+        allowLoopbackMock: options.allowLoopbackMock,
+        tlsExtraCa: options.tlsExtraCa,
+      });
+      await client.connect();
+      await ensurePostAuthImapId(client, account);
+    } catch (err) {
+      const safeReason = formatSafeImapError(err);
+      logger.warn("Batch IMAP connection failed for account; continuing with remaining accounts", {
+        accountId,
+        count: allAccountMsgIds.length,
+        reason: safeReason,
+      });
+      failed += allAccountMsgIds.length;
+      errors.push({
+        accountId,
+        messageIds: allAccountMsgIds,
+        error: safeReason,
+      });
+      continue;
+    }
+
+    try {
+      let accountFolders = ctx.db
+        .select()
+        .from(folders)
+        .where(eq(folders.accountId, account.id))
+        .all();
+
+      const isGmail = isGmailAccount(account.provider, account.imapHost, account.email);
+      let listedRemoteFolders = false;
+      const refreshRemoteFoldersOnce = async () => {
+        if (listedRemoteFolders) return;
+        listedRemoteFolders = true;
+        const remoteList = await client.list();
+        for (const mb of remoteList) {
+          const mapping = mapRemoteFolderToRole({
+            provider: account.provider,
+            remotePath: mb.path,
+            specialUse: mb.specialUse,
+          });
+          upsertFolderRecord(ctx, account.id, mapping, mb.delimiter || "/");
+        }
+        accountFolders = ctx.db
+          .select()
+          .from(folders)
+          .where(eq(folders.accountId, account.id))
+          .all();
+      };
+
+      let archiveFolder = isGmail
+        ? accountFolders.find((f) => f.role === "all") ||
+          accountFolders.find((f) => f.role === "archive")
+        : accountFolders.find((f) => f.role === "archive");
+
+      if (action === "archive" && !archiveFolder) {
+        await refreshRemoteFoldersOnce();
+        archiveFolder = isGmail
+          ? accountFolders.find((f) => f.role === "all") ||
+            accountFolders.find((f) => f.role === "archive")
+          : accountFolders.find((f) => f.role === "archive");
+
+        if (!archiveFolder && !isGmail) {
+          try {
+            const created = await client.mailboxCreate("Archive");
+            const createdPath =
+              (created && typeof created === "object" && "path" in created && String(created.path)) ||
+              "Archive";
+            const mapping = mapRemoteFolderToRole({
+              provider: account.provider,
+              remotePath: createdPath,
+              specialUse: "\\Archive",
+            });
+            archiveFolder = upsertFolderRecord(ctx, account.id, mapping, "/");
+          } catch {
+            // Provider disallows creating Archive mailbox
+          }
+        }
+      }
+
+      let trashFolder = accountFolders.find((f) => f.role === "trash");
+      if (action === "moveToTrash" && !trashFolder) {
+        await refreshRemoteFoldersOnce();
+        trashFolder = accountFolders.find((f) => f.role === "trash");
+      }
+
+      const inboxFolder = accountFolders.find((f) => f.role === "inbox");
+      const inboxPath = inboxFolder?.remotePath || "INBOX";
+
+      for (const [remoteFolder, groupMsgs] of folderGroups.entries()) {
+        const groupIds = groupMsgs.map((m) => m.id);
+        const uids = groupMsgs
+          .map((m) => m.imapUid)
+          .filter((uid): uid is number => typeof uid === "number");
+
+        try {
+          let movedToDestPath: string | null = null;
+          let moveResultObj: unknown = null;
+          let clearedUidAfterDelete = false;
+          let localOnlyArchive = false;
+
+          const lock = await client.getMailboxLock(remoteFolder);
+          try {
+            if (action === "markRead") {
+              const ok = await client.messageFlagsAdd(uids, ["\\Seen"], { uid: true });
+              if (!ok) throw new Error("远端批量更新已读状态失败。");
+            } else if (action === "markUnread") {
+              const ok = await client.messageFlagsRemove(uids, ["\\Seen"], { uid: true });
+              if (!ok) throw new Error("远端批量更新未读状态失败。");
+            } else if (action === "star") {
+              const ok = await client.messageFlagsAdd(uids, ["\\Flagged"], { uid: true });
+              if (!ok) throw new Error("远端批量更新星标状态失败。");
+            } else if (action === "unstar") {
+              const ok = await client.messageFlagsRemove(uids, ["\\Flagged"], { uid: true });
+              if (!ok) throw new Error("远端批量取消星标状态失败。");
+            } else if (action === "archive") {
+              if (archiveFolder) {
+                if (archiveFolder.remotePath !== remoteFolder) {
+                  moveResultObj = await client.messageMove(uids, archiveFolder.remotePath, {
+                    uid: true,
+                  });
+                  if (!moveResultObj) throw new Error("远端批量归档移动失败。");
+                  movedToDestPath = archiveFolder.remotePath;
+                }
+              } else if (isGmail && remoteFolder.toUpperCase() === "INBOX") {
+                const deleted = await client.messageDelete(uids, { uid: true });
+                if (!deleted) throw new Error("Gmail 批量移除收件箱标签失败。");
+                clearedUidAfterDelete = true;
+              } else {
+                localOnlyArchive = true;
+              }
+            } else if (action === "moveToTrash") {
+              if (trashFolder && trashFolder.remotePath !== remoteFolder) {
+                moveResultObj = await client.messageMove(uids, trashFolder.remotePath, {
+                  uid: true,
+                });
+                if (!moveResultObj) throw new Error("远端批量移至回收站失败。");
+                movedToDestPath = trashFolder.remotePath;
+              } else {
+                const deleted = await client.messageDelete(uids, { uid: true });
+                if (!deleted) throw new Error("远端批量删除邮件失败。");
+                clearedUidAfterDelete = true;
+              }
+            } else if (action === "markNotJunk" || action === "moveToInbox") {
+              if (remoteFolder.toUpperCase() !== inboxPath.toUpperCase()) {
+                moveResultObj = await client.messageMove(uids, inboxPath, { uid: true });
+                if (!moveResultObj) throw new Error("远端批量移回收件箱失败。");
+                movedToDestPath = inboxPath;
+              }
+            }
+          } finally {
+            lock.release();
+          }
+
+          let resolvedDestUids: Map<string, number | null> | null = null;
+          if (movedToDestPath) {
+            resolvedDestUids = await resolveBatchMovedDestinationUids(
+              client,
+              moveResultObj,
+              groupMsgs,
+              movedToDestPath
+            );
+          }
+
+          const now = Date.now();
+          ctx.sqlite.transaction(() => {
+            for (const row of groupMsgs) {
+              const nextRead =
+                action === "markRead" ? true : action === "markUnread" ? false : row.isRead;
+              const nextStarred =
+                action === "star" ? true : action === "unstar" ? false : row.isStarred;
+              let nextRole = row.folderRole;
+              let nextRemoteFolder = row.remoteFolder;
+              let nextArchived = row.isArchived;
+              let nextUid: number | null = row.imapUid;
+
+              if (action === "archive") {
+                nextRole = "archive";
+                nextArchived = true;
+                if (movedToDestPath) {
+                  nextRemoteFolder = movedToDestPath;
+                  nextUid = resolvedDestUids?.get(row.id) ?? null;
+                } else if (clearedUidAfterDelete) {
+                  nextUid = null;
+                } else if (localOnlyArchive) {
+                  nextRemoteFolder = row.remoteFolder;
+                  nextUid = row.imapUid;
+                }
+              } else if (action === "moveToTrash") {
+                nextRole = "trash";
+                nextArchived = false;
+                if (movedToDestPath) {
+                  nextRemoteFolder = movedToDestPath;
+                  nextUid = resolvedDestUids?.get(row.id) ?? null;
+                } else if (clearedUidAfterDelete) {
+                  nextUid = null;
+                }
+              } else if (action === "markNotJunk" || action === "moveToInbox") {
+                nextRole = "inbox";
+                nextArchived = false;
+                nextRemoteFolder = movedToDestPath ?? inboxPath;
+                if (movedToDestPath) {
+                  nextUid = resolvedDestUids?.get(row.id) ?? null;
+                }
+              }
+
+              const safeUid = resolveSafeImapUidForDestination(
+                ctx,
+                account.id,
+                row.id,
+                nextRemoteFolder,
+                nextUid
+              );
+
+              ctx.db
+                .update(messages)
+                .set({
+                  isRead: nextRead,
+                  isStarred: nextStarred,
+                  folderRole: nextRole,
+                  remoteFolder: nextRemoteFolder,
+                  isArchived: nextArchived,
+                  imapUid: safeUid,
+                  updatedAt: now,
+                })
+                .where(eq(messages.id, row.id))
+                .run();
+
+              if (nextRole !== row.folderRole) {
+                updateMessageFtsFolderRole(ctx, row.id, nextRole);
+              }
+            }
+          })();
+
+          updated += groupMsgs.length;
+        } catch (groupErr) {
+          const safeReason = formatSafeImapError(groupErr);
+          logger.warn("Batch IMAP folder operation failed; preserving local state for group", {
+            accountId,
+            remoteFolder,
+            count: groupIds.length,
+            reason: safeReason,
+          });
+          failed += groupIds.length;
+          errors.push({
+            accountId,
+            remoteFolder,
+            messageIds: groupIds,
+            error: safeReason,
+          });
+        }
+      }
+    } finally {
+      try {
+        await client.logout();
+      } catch {
+        client.close();
+      }
+    }
+  }
+
+  return {
+    ok: failed === 0,
+    updated,
+    failed,
+    errors,
+  };
 }
