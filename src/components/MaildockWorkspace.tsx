@@ -1617,15 +1617,10 @@ export function MaildockWorkspace({
                 setSettingsInitialTab("appearance");
                 setSettingsOpen(true);
               }}
-              className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[12.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
             >
-              <span className="flex items-center gap-2">
-                <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
-                <span>{tr("workspace.settings")}</span>
-              </span>
-              <kbd className="rounded border border-[var(--md-border)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
-                ,
-              </kbd>
+              <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+              <span>{tr("workspace.settings")}</span>
             </button>
 
             <div className="flex items-center gap-1.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[0.6875rem] text-[var(--md-text-3)]">
