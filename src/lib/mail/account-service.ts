@@ -249,6 +249,7 @@ export function createAccount(
     authType: "password",
     oauthProvider: null,
     encryptedOauthTokens: null,
+    remoteFoldersJson: "[]",
     createdAt: now,
     updatedAt: now,
   };

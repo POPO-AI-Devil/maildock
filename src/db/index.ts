@@ -19,7 +19,12 @@ interface ColumnMigrationSpec {
   definition: string;
 }
 
-type MigratableTable = "accounts" | "messages" | "attachments" | "sessions";
+type MigratableTable =
+  | "accounts"
+  | "messages"
+  | "attachments"
+  | "sessions"
+  | "scheduled_sends";
 
 const TABLE_COLUMN_MIGRATIONS: ReadonlyArray<{
   table: MigratableTable;
@@ -35,6 +40,7 @@ const TABLE_COLUMN_MIGRATIONS: ReadonlyArray<{
       { name: "auth_type", definition: "TEXT NOT NULL DEFAULT 'password'" },
       { name: "oauth_provider", definition: "TEXT" },
       { name: "encrypted_oauth_tokens", definition: "TEXT" },
+      { name: "remote_folders_json", definition: "TEXT NOT NULL DEFAULT '[]'" },
     ],
   },
   {
@@ -62,6 +68,14 @@ const TABLE_COLUMN_MIGRATIONS: ReadonlyArray<{
       { name: "last_seen_at", definition: "INTEGER NOT NULL DEFAULT 0" },
       { name: "user_agent", definition: "TEXT" },
       { name: "ip", definition: "TEXT" },
+    ],
+  },
+  {
+    table: "scheduled_sends",
+    columns: [
+      { name: "kind", definition: "TEXT NOT NULL DEFAULT 'scheduled'" },
+      { name: "html_body", definition: "TEXT" },
+      { name: "inline_attachments_json", definition: "TEXT NOT NULL DEFAULT '[]'" },
     ],
   },
 ];
@@ -114,6 +128,7 @@ function bootstrapSchema(sqlite: Database.Database): void {
       auth_type TEXT NOT NULL DEFAULT 'password',
       oauth_provider TEXT,
       encrypted_oauth_tokens TEXT,
+      remote_folders_json TEXT NOT NULL DEFAULT '[]',
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -222,8 +237,25 @@ function bootstrapSchema(sqlite: Database.Database): void {
       payload_json TEXT NOT NULL,
       send_at INTEGER NOT NULL,
       status TEXT NOT NULL DEFAULT 'pending',
+      kind TEXT NOT NULL DEFAULT 'scheduled',
+      html_body TEXT,
+      inline_attachments_json TEXT NOT NULL DEFAULT '[]',
       error_message TEXT,
       retry_count INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS notification_channels (
+      id TEXT PRIMARY KEY,
+      name TEXT NOT NULL,
+      provider TEXT NOT NULL,
+      encrypted_config TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      filters_json TEXT NOT NULL DEFAULT '{}',
+      last_status TEXT,
+      last_error TEXT,
+      last_notified_at INTEGER,
       created_at INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
@@ -274,6 +306,7 @@ function bootstrapSchema(sqlite: Database.Database): void {
 
       CREATE INDEX IF NOT EXISTS idx_contacts_last_used ON contacts(last_used_at);
       CREATE INDEX IF NOT EXISTS idx_scheduled_sends_due ON scheduled_sends(status, send_at);
+      CREATE INDEX IF NOT EXISTS idx_notification_channels_enabled ON notification_channels(enabled);
       CREATE INDEX IF NOT EXISTS idx_auth_audit_created_at ON auth_audit_logs(created_at);
     `);
   })();

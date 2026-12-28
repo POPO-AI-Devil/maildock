@@ -32,6 +32,7 @@ export const accounts = sqliteTable(
     authType: text("auth_type").notNull().default("password"), // password | oauth2
     oauthProvider: text("oauth_provider"), // gmail | outlook | null
     encryptedOauthTokens: text("encrypted_oauth_tokens"),
+    remoteFoldersJson: text("remote_folders_json").notNull().default("[]"),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
@@ -198,12 +199,33 @@ export const scheduledSends = sqliteTable(
     payloadJson: text("payload_json").notNull(),
     sendAt: integer("send_at").notNull(),
     status: text("status").notNull().default("pending"), // pending | sending | sent | failed | canceled
+    kind: text("kind").notNull().default("scheduled"), // scheduled | undo_grace
+    htmlBody: text("html_body"),
+    inlineAttachmentsJson: text("inline_attachments_json").notNull().default("[]"),
     errorMessage: text("error_message"),
     retryCount: integer("retry_count").notNull().default(0),
     createdAt: integer("created_at").notNull(),
     updatedAt: integer("updated_at").notNull(),
   },
   (table) => [index("idx_scheduled_sends_due").on(table.status, table.sendAt)]
+);
+
+export const notificationChannels = sqliteTable(
+  "notification_channels",
+  {
+    id: text("id").primaryKey(),
+    name: text("name").notNull(),
+    provider: text("provider").notNull(), // bark | telegram | ntfy | feishu | wecom | webhook
+    encryptedConfig: text("encrypted_config").notNull(),
+    enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+    filtersJson: text("filters_json").notNull().default("{}"),
+    lastStatus: text("last_status"),
+    lastError: text("last_error"),
+    lastNotifiedAt: integer("last_notified_at"),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (table) => [index("idx_notification_channels_enabled").on(table.enabled)]
 );
 
 export const authAuditLogs = sqliteTable(
@@ -241,6 +263,8 @@ export type MailRuleRow = typeof mailRules.$inferSelect;
 export type NewMailRuleRow = typeof mailRules.$inferInsert;
 export type ScheduledSendRow = typeof scheduledSends.$inferSelect;
 export type NewScheduledSendRow = typeof scheduledSends.$inferInsert;
+export type NotificationChannelRow = typeof notificationChannels.$inferSelect;
+export type NewNotificationChannelRow = typeof notificationChannels.$inferInsert;
 export type AuthAuditLogRow = typeof authAuditLogs.$inferSelect;
 export type NewAuthAuditLogRow = typeof authAuditLogs.$inferInsert;
 export type AppSettingRow = typeof appSettings.$inferSelect;
