@@ -487,6 +487,16 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     // No inline single-letter shortcut <kbd>E</kbd>, U, S, # in reader toolbar
     expect(readerSrc).not.toMatch(/<kbd[^>]*>\s*[EUS#]\s*<\/kbd>/);
 
+    // Zero visible <kbd> shortcut badges on any button, menu, search bar, or workspace surface
+    // (only ShortcutsModal.tsx renders the keyboard shortcuts reference sheet)
+    const componentsDir = path.resolve(process.cwd(), "src/components");
+    for (const entry of fs.readdirSync(componentsDir)) {
+      if (!entry.endsWith(".tsx") || entry === "ShortcutsModal.tsx") continue;
+      const src = fs.readFileSync(path.join(componentsDir, entry), "utf8");
+      expect(src, `${entry} should not render visible <kbd> shortcut badges`).not.toContain("<kbd");
+    }
+    expect(shortcutsSrc).toContain("<kbd");
+
     // 6. Required Plan B i18n keys are non-empty in both zh-CN and en
     const planBKeys = [
       "workspace.composeLabel",

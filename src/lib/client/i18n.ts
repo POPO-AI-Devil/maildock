@@ -14,7 +14,7 @@ export const I18N_DICTIONARY = {
     "common.unknownSender": "未知发件人",
 
     // Workspace Topbar & Sidebar
-    "workspace.searchPlaceholder": "跨账号全文搜索中文主题、发件人、正文或附件...（按 / 聚焦）",
+    "workspace.searchPlaceholder": "跨账号全文搜索中文主题、发件人、正文或附件...",
     "workspace.clearSearch": "清除搜索",
     "workspace.searchResultPrefix": "跨账号搜索：",
     "workspace.syncing": "同步中...",
@@ -157,7 +157,7 @@ export const I18N_DICTIONARY = {
     // Message Reader Pane
     "reader.loading": "正在安全解析与消毒邮件内容...",
     "reader.emptyTitle": "选择一封邮件开始阅读",
-    "reader.emptyDescBefore": "HTML 邮件将在严格消毒 + 沙箱 iframe 中隔离渲染，默认阻止远程图片追踪像素；按",
+    "reader.emptyDescBefore": "HTML 邮件将在严格消毒 + 沙箱 iframe 中隔离渲染，默认阻止远程图片追踪像素。",
     "reader.emptyDescMiddle": "切换邮件，按",
     "reader.emptyDescAfter": "查看全部快捷键。",
     "reader.continueDraft": "继续编辑草稿",
@@ -213,7 +213,7 @@ export const I18N_DICTIONARY = {
     "reader.expandCompose": "展开完整编辑 / 添加附件",
     "reader.quickReplyToPrefix": "快捷回复给",
     "reader.quickReplyRecipientFallback": "发件人",
-    "reader.quickReplyPlaceholderSuffix": "...（按 r 聚焦，⌘+Enter 发送）",
+    "reader.quickReplyPlaceholderSuffix": "...",
     "reader.sending": "发送中",
     "reader.send": "发送",
     "reader.threadCountSuffix": "封往来邮件",
@@ -700,7 +700,7 @@ export const I18N_DICTIONARY = {
     "common.unknownSender": "Unknown Sender",
 
     // Workspace Topbar & Sidebar
-    "workspace.searchPlaceholder": "Search subjects, senders, bodies, or attachments across accounts... (Press /)",
+    "workspace.searchPlaceholder": "Search subjects, senders, bodies, or attachments across accounts...",
     "workspace.clearSearch": "Clear search",
     "workspace.searchResultPrefix": "Search: ",
     "workspace.syncing": "Syncing...",
@@ -843,7 +843,7 @@ export const I18N_DICTIONARY = {
     // Message Reader Pane
     "reader.loading": "Sanitizing and rendering message safely...",
     "reader.emptyTitle": "Select a message to read",
-    "reader.emptyDescBefore": "HTML messages render inside a sanitized sandbox iframe with tracking pixels blocked by default. Press",
+    "reader.emptyDescBefore": "HTML messages render inside a sanitized sandbox iframe with tracking pixels blocked by default.",
     "reader.emptyDescMiddle": "to navigate or",
     "reader.emptyDescAfter": "for all keyboard shortcuts.",
     "reader.continueDraft": "Resume Draft",
@@ -899,7 +899,7 @@ export const I18N_DICTIONARY = {
     "reader.expandCompose": "Open full editor / attach files",
     "reader.quickReplyToPrefix": "Quick reply to",
     "reader.quickReplyRecipientFallback": "sender",
-    "reader.quickReplyPlaceholderSuffix": "... (Press r to focus, ⌘+Enter to send)",
+    "reader.quickReplyPlaceholderSuffix": "...",
     "reader.sending": "Sending",
     "reader.send": "Send",
     "reader.threadCountSuffix": "messages in thread",

@@ -11,12 +11,22 @@
 
 [English](README.md) | **简体中文**
 
-<!-- v2.1.0-screenshots-slot
-v2.1.0 桌面端与移动端截图产出后可直接填入此处，例如：
 <p align="center">
-  <img src="docs/screenshots/desktop-light.png" alt="Maildock 桌面工作台" width="100%" />
+  <img src="docs/screenshots/desktop-light.png" alt="Maildock v2.1.0 桌面工作台（极简纸感浅色主题）：Apple HIG 三栏布局、单行极简工具栏、可折叠侧栏、20G 轻量存储条与招行账单智能识别卡片" width="100%" />
 </p>
--->
+
+<table>
+  <tr>
+    <td width="73%" valign="top">
+      <img src="docs/screenshots/desktop-dark.png" alt="Maildock v2.1.0 桌面工作台（护眼石墨深色主题）：WCAG AA 高对比度深色界面与 .ics 日程邀请卡片" width="100%" />
+      <p align="center"><sub><strong>桌面深色（护眼石墨）</strong> — 高对比度深色三栏、.ics 日程卡片与安全沙箱阅读器</sub></p>
+    </td>
+    <td width="27%" valign="top">
+      <img src="docs/screenshots/mobile-ios.png" alt="Maildock v2.1.0 移动端视图：iOS 26 悬浮胶囊毛玻璃底栏与单行极简列表头" width="100%" />
+      <p align="center"><sub><strong>移动端安全 PWA</strong> — iOS 26 悬浮胶囊毛玻璃底栏</sub></p>
+    </td>
+  </tr>
+</table>
 
 在一套极简纸感桌面三栏工作台中，统一聚合管理 **网易 163 / 126、Gmail、QQ 邮箱、iCloud、Outlook、腾讯企业邮、阿里企业邮** 及任意标准 **IMAP / SMTP** 邮箱；基于嵌入式 **SQLite + FTS5**（无需外部重型数据库），同时提供 **本地单机免密模式** 与 **公网 HTTPS + 单用户登录与 2FA 保护模式**。
 
@@ -26,12 +36,12 @@ v2.1.0 桌面端与移动端截图产出后可直接填入此处，例如：
 
 | 能力域 | 核心特性 |
 | --- | --- |
-| **多邮箱深度适配** | 原生适配 **网易 163 / 126**（自动发送 RFC 2971 `IMAP ID` 防止 `Unsafe Login` 拒绝 `SELECT`、Modified UTF-7 中文文件夹映射、`GBK / GB18030` 邮件头与正文修复）、**Gmail**（`[Gmail]/*` 精确映射、默认跳过 `All Mail` 重复索引、遵循 Gmail 归档语义、可选 OAuth2 `XOAUTH2`）、**QQ 邮箱**、**iCloud**、**Outlook**（可选 OAuth2 `XOAUTH2`）、**腾讯/阿里企业邮** 与自定义服务器；支持 7 色防撞色徽章与保存前连接测试。 |
-| **跨账号中文秒搜与增量同步** | 基于 SQLite WAL + Drizzle ORM + FTS5（`messages_fts`），采用 **CJK 二元组 + 单字混合分词** 与英文前缀匹配，结合 `bm25` 字段加权排序（主题 > 发件人 > 收件人 > 附件 > 正文）并防御 FTS5 语法注入。基于 `imapflow` 实现 `UIDVALIDITY` 自动重建、增量 `UID` 拉取、首次同步窗口（`30/90/365/全部` 天）与按需「加载更早邮件」、单账号并发锁及后台自动增量同步（`0/1/3/5/10` 分钟）。 |
+| **多邮箱深度适配** | 原生适配 **网易 163 / 126**（自动发送 RFC 2971 `IMAP ID` 防止 `Unsafe Login` 拒绝 `SELECT`、Modified UTF-7 中文文件夹映射、`GBK / GB18030` 邮件头与正文修复）、**Gmail**（`[Gmail]/*` 精确映射、默认跳过 `All Mail` 重复索引、遵循 Gmail 归档语义、向导页直出可选 OAuth2 `XOAUTH2`）、**QQ 邮箱**、**iCloud**、**Outlook**（可选 OAuth2 `XOAUTH2`）、**腾讯/阿里企业邮** 与自定义服务器（支持通过 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS` 显式白名单安全对接内网自建邮局）；7 色防撞色徽章与保存前连接测试。 |
+| **跨账号中文秒搜、真分页与可靠同步** | 基于 SQLite WAL + Drizzle ORM + FTS5（`messages_fts`），采用 **CJK 二元组 + 单字混合分词** 与英文前缀匹配，结合 `bm25` 字段加权排序（主题 > 发件人 > 收件人 > 附件 > 正文）并防御 FTS5 语法注入。支持 `IntersectionObserver` 邮件列表真分页（破除 50 封截断）、`Junk` 垃圾邮件与 `Trash` 回收站完整同步及侧栏视图、批量操作 IMAP 单连接复用、SMTP 发件 `Message-ID` 去重与 `APPEND`、`UIDVALIDITY` 自动重建及后台自动增量同步（`0/1/3/5/10` 分钟）。 |
 | **安全阅读器与防发错写信** | 服务端 `sanitize-html` 清洗 + 独立路由 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` + 严格 CSP（`script-src 'none'; connect-src 'none'; object-src 'none'`）；默认拦截所有远程图片与 CSS `url()` 追踪像素，支持单封按需放行公网图片（持续阻断内网 SSRF 地址）。回复与底部快捷回复栏默认锁定原收件账号防发错邮箱；支持 1.5s 防抖本地草稿与安全附件上传（白名单 + 魔数校验 + 拦截双扩展名，单文件 `≤ 10MB`、单封 `≤ 25MB`、最多 `10` 个）。 |
-| **效率工具链（v2.0）** | `In-Reply-To` / `References` 会话串聚合折叠、常用联系人自动聚合与 Chip 模糊补全、账号独立签名档、剪贴板截图魔数校验粘贴、定时发送队列、稍后提醒（Snooze）、自定义文件夹、本地过滤规则（带 ReDoS 静态检查，新邮件同步自动执行）、安全校验 `List-Unsubscribe` 退订栏、图片/PDF 沙箱预览、内联 `cid:` 图片、`.ics` 日程卡片、`.eml` 导出、非敏感 JSON 备份导出，以及账单/订阅智能解析（支持 JSON/CSV 导出或安全推送至宿主机 `finance-tracker`）。 |
-| **8 套主题、双语设置与安全 PWA** | 内置 8 套浅/深色主题（浅色：`paper-light` 极简纸感、`rose-pine-dawn` 晨雾玫瑰纸、`catppuccin-latte` 拿铁粉彩、`arc-frost` 北欧冰雾白；深色：`graphite-dark` 护眼石墨、`catppuccin-mocha` 摩卡丝绒、`tokyo-night` 东京午夜、`everforest-dark` 迷雾森林），无闪烁初始化并与阅读沙箱主题联动。支持简体中文 / English 实时切换、3 档密度字号、Apple 风格排版与线性 SVG 图标、桌面/平板/手机响应式布局及仅缓存静态外壳（绝不缓存邮件与 API 数据）的 PWA Service Worker。 |
-| **20GB 存储配额与缓存管控** | 侧栏实时监控 SQLite（含 WAL/SHM）与本地附件缓存占用（默认 `20GB`，可通过 `MAILDOCK_STORAGE_QUOTA_GB` 调节）；超过 `90%` 水位自动按 LRU 淘汰可重拉的 IMAP 附件缓存（绝不删除本地已发送与草稿附件，并拦截符号链接逃逸），支持一键手动清理缓存。 |
+| **效率工具链** | `In-Reply-To` / `References` 会话串聚合折叠、常用联系人自动聚合与 Chip 模糊补全、账号独立签名档、剪贴板截图魔数校验粘贴、定时发送队列、稍后提醒（Snooze）、自定义文件夹、本地过滤规则（带 ReDoS 静态检查，新邮件同步自动执行）、安全校验 `List-Unsubscribe` 退订栏、图片/PDF 沙箱预览、内联 `cid:` 图片、`.ics` 日程卡片、`.eml` 导出、非敏感 JSON 备份导出，以及账单/订阅智能解析（支持 JSON/CSV 导出或安全推送至宿主机 `finance-tracker`）。 |
+| **Apple HIG、8 套主题与安全 PWA** | 内置 8 套通过 WCAG ≥ 4.5:1 对比度校准的浅/深色主题（浅色：`paper-light` 极简纸感、`rose-pine-dawn` 晨雾玫瑰纸、`catppuccin-latte` 拿铁粉彩、`arc-frost` 北欧冰雾白；深色：`graphite-dark` 护眼石墨、`catppuccin-mocha` 摩卡丝绒、`tokyo-night` 东京午夜、`everforest-dark` 迷雾森林），无闪烁初始化并与阅读沙箱主题联动。采用 Apple Mail 单行极简顶栏/列表头/阅读工具条、可折叠侧栏、Body-Portaled 实体 Popover、中英双语、3 档密度字号、iOS 26 悬浮胶囊毛玻璃底栏及仅缓存静态外壳的 PWA Service Worker。 |
+| **20GB 存储配额与缓存管控** | 侧栏采用 Apple iCloud 风格轻量单行存储条实时监控 SQLite（含 WAL/SHM）与本地附件缓存占用（默认 `20GB`，可通过 `MAILDOCK_STORAGE_QUOTA_GB` 调节）；超过 `90%` 水位自动按 LRU 淘汰可重拉的 IMAP 附件缓存（绝不删除本地已发送与草稿附件，并拦截符号链接逃逸），支持一键手动清理缓存。 |
 
 ---
 
@@ -65,7 +75,23 @@ Maildock 的定位非常聚焦：**运行在你现有邮箱账号之上的「单
 
 ## 快速上手
 
-### 方式一：本地开发启动
+### 方式一：零配置体验内置演示沙箱（`MAILDOCK_DEMO=1`）
+
+无需绑定任何真实邮箱，即可直接体验三栏工作台、中英 FTS5 全文搜索、账单识别、`.ics` 日程卡片与 8 套主题。沙箱模式会自动灌入 3 个防撞色演示账号与 16 封中英模拟邮件，并在 API 层严格拦截发信、同步、测连、建号与外部 OAuth2 请求（统一返回 `403`）：
+
+```bash
+# 本地开发沙箱试玩
+MAILDOCK_DEMO=1 npm run dev
+
+# 或直接运行 GHCR 预构建多架构镜像（linux/amd64 & linux/arm64）
+docker run --rm -p 127.0.0.1:3000:3000 -e MAILDOCK_DEMO=1 ghcr.io/popo-ai-devil/maildock:latest
+```
+
+浏览器访问 `http://127.0.0.1:3000` 即可试玩。
+
+---
+
+### 方式二：本地开发启动
 
 要求 **Node.js 24+** 及系统 C++ 编译工具（用于编译原生模块 `better-sqlite3`）。
 
@@ -79,19 +105,22 @@ npm run dev
 
 ---
 
-### 方式二：Docker Compose 本地单机部署
+### 方式三：Docker Compose 本地单机部署（GHCR 预构建镜像免编译）
 
-适用于个人电脑或本机工作站，采用非 root 只读容器运行，服务仅暴露于宿主机回环地址 `http://127.0.0.1:3000`，数据卷（`maildock_data`）与密钥卷（`maildock_keys`）物理隔离：
+适用于个人电脑或本机工作站，采用非 root 只读容器运行，服务仅暴露于宿主机回环地址 `http://127.0.0.1:3000`，数据卷（`maildock_data`）与密钥卷（`maildock_keys`）物理隔离。`docker-compose.yml` 默认直接拉取 GHCR 多架构预构建镜像 **`ghcr.io/popo-ai-devil/maildock:latest`**（支持 `linux/amd64` 与 `linux/arm64`），免现场编译：
 
 ```bash
-docker compose up -d --build
+docker compose pull
+docker compose up -d
+# 如需从本地源码构建，可执行：
+# docker compose up -d --build
 ```
 
 启动后访问 `http://127.0.0.1:3000` 即可使用。
 
 ---
 
-### 方式三：Docker Compose 在线公网部署（Caddy 2 HTTPS + 登录保护）
+### 方式四：Docker Compose 在线公网部署（Caddy 2 HTTPS + 一键初始化）
 
 适用于部署在自有云服务器（例如 `/opt/maildock`），通过公网 HTTPS 安全访问单用户邮箱工作台（`MAILDOCK_MODE=online`）。提供 **方案 A（绑定域名自动申请 Let's Encrypt HTTPS）** 与 **方案 B（无域名先用服务器公网裸 IP 自签 HTTPS）**，两方案全程均走 HTTPS 加密传输，绝不通过明文 HTTP 传递登录密码或邮箱授权码。
 
@@ -99,61 +128,52 @@ docker compose up -d --build
 - 放行服务器 `80/tcp`、`443/tcp`、`443/udp` 入站端口。
 - **无需且严禁**将 `3000` 端口暴露到公网；`docker-compose.online.yml` 仅在内部 Docker 网络向 Caddy 暴露 `maildock:3000`。
 
-#### 2. 生成 `scrypt` 登录密码哈希
+#### 2. 一键初始化 `.env.online`（推荐）
+运行 `npm run init:online` 即可自动识别域名或公网裸 IP、选择对应 Caddyfile、派生 `scrypt` 盐值密码哈希（留空自动生成 24 位高熵随机密码），并以 `0600` 权限写出 `.env.online`：
+
 ```bash
-npm run hash-password
+# 交互式引导生成
+npm run init:online
+
+# 或命令行参数一键生成（方案 A：域名 + Let's Encrypt 自动 HTTPS）
+npm run init:online -- --domain mail.example.com --username admin --email admin@example.com
+
+# 或方案 B：公网裸 IP + Caddy 内置 tls internal 自签名 HTTPS
+npm run init:online -- --domain 203.0.113.10 --username admin
 ```
-按提示输入至少 12 位的强密码，工具会输出形如 `MAILDOCK_AUTH_PASSWORD_HASH=scrypt:16384:8:1:...` 的配置行（不含 `$` 符号，避免 Docker Compose 变量转义问题）。若服务器未预装 Node，也可在本地执行后复制哈希到服务器 `.env.online`。
 
-#### 3. 选择部署方案并填写 `.env.online`
+> 若服务器未预装 Node.js，也可在本地运行 `npm run hash-password` 生成 `scrypt:16384:8:1:...` 哈希后，复制 `.env.online.example` 为 `.env.online` 并手动填写 `CADDYFILE_PATH`（域名用 `./deploy/Caddyfile`，裸 IP 用 `./deploy/Caddyfile.ip`）、`MAILDOCK_DOMAIN`、`CADDY_ACME_EMAIL`、`MAILDOCK_AUTH_USERNAME` 与 `MAILDOCK_AUTH_PASSWORD_HASH`。
+
+#### 3. 拉取预构建镜像并启动在线版服务
+`docker-compose.online.yml` 默认直接拉取 **`ghcr.io/popo-ai-devil/maildock:latest`** 多架构预构建镜像（含 SBOM 与 Build Provenance 证明）：
+
 ```bash
-cp .env.online.example .env.online
-```
-
-- **方案 A：有域名自动申请 Let's Encrypt HTTPS（推荐正式长期使用）**
-  - 提前将域名（如 `mail.example.com`）的 `A / AAAA` 记录解析到服务器公网 IP。
-  - 在 `.env.online` 中设置：
-    ```env
-    CADDYFILE_PATH=./deploy/Caddyfile
-    MAILDOCK_DOMAIN=mail.example.com
-    CADDY_ACME_EMAIL=admin@example.com
-    MAILDOCK_AUTH_USERNAME=admin
-    MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
-    ```
-
-- **方案 B：暂不绑域名，先用公网裸 IP 部署（`tls internal` 自签名 HTTPS）**
-  - 无需域名与 DNS 解析，直接通过 `https://<公网IP>` 访问，由 Caddy 内置 CA 自动签发自签名证书（关闭 ACME 申请）。
-  - 在 `.env.online` 中设置：
-    ```env
-    CADDYFILE_PATH=./deploy/Caddyfile.ip
-    MAILDOCK_DOMAIN=203.0.113.10
-    CADDY_ACME_EMAIL=
-    MAILDOCK_AUTH_USERNAME=admin
-    MAILDOCK_AUTH_PASSWORD_HASH=scrypt:...
-    ```
-  - 首次在浏览器访问 `https://<公网IP>` 时点击一次「高级 → 继续前往」确认自签名证书即可；后续绑定域名后，只需把 `.env.online` 改回 `CADDYFILE_PATH=./deploy/Caddyfile` 与真实域名/邮箱并重启容器，即可平滑切换为 Let's Encrypt 正式证书。
-
-#### 4. 启动在线版服务
-```bash
-docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
+docker compose --env-file .env.online -f docker-compose.online.yml pull
+docker compose --env-file .env.online -f docker-compose.online.yml up -d
+# 如需从源码现场构建，可执行：
+# docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
 ```
 访问 `https://<你的域名或公网IP>`，系统将自动跳转至登录页；除 `/login`、`/api/health`、`/api/csrf` 与认证接口外，所有页面与 API（含沙箱正文与附件下载）均强制要求有效登录会话。
 
-#### 5. 升级、备份与替换前置反代注意
+#### 4. 升级、备份与替换前置反代注意
 - **升级服务**：
   ```bash
   git pull
-  docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
+  docker compose --env-file .env.online -f docker-compose.online.yml pull
+  docker compose --env-file .env.online -f docker-compose.online.yml up -d
   ```
 - **数据与密钥备份**：`maildock_online_data`（SQLite 与附件）与 `maildock_online_keys`（`master.key`、`session.key` 及可选 `auth-override.enc`）分别独立存储，请**同时备份两套卷**以防凭据无法解密。
 - **替换前置反向代理注意**：`MAILDOCK_TRUST_PROXY=true` 模式下程序优先采信直接反代追加的 `X-Forwarded-For` 最右一跳并要求 `X-Forwarded-Proto: https`；若在最外层使用 Nginx / Cloudflare / 负载均衡替代内置 Caddy，务必配置其剥离或覆写客户端传入的外部 `X-Real-IP` 并正确追加 `X-Forwarded-For`。
 
 ---
 
-## 可选环境变量说明（v2.0）
+## 可选环境变量说明
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
+| `MAILDOCK_IMAGE` | `ghcr.io/popo-ai-devil/maildock:latest` | 覆盖 `docker-compose.yml` / `docker-compose.online.yml` 拉取的镜像版本（例如锁定 `ghcr.io/popo-ai-devil/maildock:v2.1.0`） |
+| `MAILDOCK_DEMO` | `0` | 设为 `1` 或 `true` 开启只读演示沙箱模式（自动灌入 3 个中英模拟账号与 16 封示例邮件，对发信、同步、测连、建号与外部 OAuth2 统一返回 `403`） |
+| `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS` | 未配置 | 逗号分隔的精确主机名或 IPv4/IPv6 字面量白名单（如 `mail.corp.internal,10.0.0.25`），**仅作用于 IMAP/SMTP 邮件连接**以安全对接局域网或企业内网自建邮局；严格拒绝通配符（`*`/`?`）、CIDR（`/`）、混淆 IP 与云元数据地址（`169.254.169.254`），绝不放宽 HTTP Webhook 或远程图片校验 |
 | `MAILDOCK_STORAGE_QUOTA_GB` | `20` | 存储配额上限（单位 GB，需为正有限数值），超过 `90%` 时自动触发可重拉 IMAP 附件缓存 LRU 淘汰 |
 | `MAILDOCK_FINANCE_TRACKER_URL` | 未配置 | 可选宿主机 `finance-tracker` 导入地址（仅允许 `http://127.0.0.1:<port>/...` 或通过 SSRF 校验的公网 `https://`） |
 | `MAILDOCK_GOOGLE_CLIENT_ID` / `MAILDOCK_GOOGLE_CLIENT_SECRET` | 未配置 | 可选 Gmail OAuth2 客户端凭据（回调地址 `<origin>/api/oauth/gmail/callback`） |
@@ -203,7 +223,7 @@ docker compose --env-file .env.online -f docker-compose.online.yml up -d --build
 - **本地容器测试**：宿主机若未安装 Docker，无法在本地直接运行容器构建测试，可依托 GitHub Actions CI 中的 Docker 流水线完成验证。
 
 ### 路线图（Roadmap）
-- **v2.1.0（进行中）**：Apple HIG 视觉与交互细节打磨，并补齐桌面/移动端正式对比截图。
+- **v2.1.0（已发布）**：Apple HIG + Liquid Glass 视觉对齐、8 套主题 WCAG ≥ 4.5:1 对比度校准、Apple Mail 单行极简工具栏与可折叠侧栏、邮件列表真分页与 `Junk` 同步、IMAP 批量单连接复用与 SMTP 发件去重、GHCR 多架构镜像、`npm run init:online`、`MAILDOCK_DEMO=1` 沙箱与双端 2x 正式截图。
 - **后续方向**：持续优化多账号会话体验、键盘效率流与社区高频反馈的邮局预设（欢迎通过 [Feature Request](https://github.com/POPO-AI-Devil/maildock/issues/new/choose) 提出建议）。
 
 ---

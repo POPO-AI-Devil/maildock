@@ -2,6 +2,42 @@
 
 All notable changes to Maildock are documented in this file.
 
+## [2.1.0] - 2026-12-28
+
+Maildock `v2.1.0` 里程碑正式发布——全面完成 Apple HIG 与克制 Liquid Glass 视觉体验跃升、Apple Mail 单行极简信息密度重构与可折叠侧栏、邮件列表真分页与 `Junk` 垃圾邮件同步、IMAP 批量单连接复用与 SMTP 发件去重、GHCR 多架构 Docker 自动发布流水线、一键 `.env.online` 初始化、内置 `MAILDOCK_DEMO=1` 只读沙箱试玩模式，以及全套双语开源社区文档与真机 2x 截图展示。
+
+### Highlights & New Capabilities
+
+- **Apple HIG + Liquid Glass 双层材质对齐与 8 套主题 WCAG AA 校准（#15）**
+  - 确立 `DESIGN.md` 视觉与交互规范，落地桌面端顶部液态毛玻璃栏、移动端 iOS 26 悬浮胶囊毛玻璃底栏与高对比度纯实体 Popover 浮层（杜绝 glass-on-glass）。
+  - 对全部 8 套浅/深色主题（`paper-light`、`rose-pine-dawn`、`catppuccin-latte`、`arc-frost`、`graphite-dark`、`catppuccin-mocha`、`tokyo-night`、`everforest-dark`）的全部语义表面完成 WCAG ≥ 4.5:1 对比度校准，并固化为自动化单测持续回归。
+
+- **Apple Mail 单行极简顶栏 / 列表头 / 阅读工具条与 Body-Portaled 浮层（#20, #21）**
+  - 重构顶栏为极简三控簇（同步 + 写信 + 账号/工作台菜单），收拢列表筛选/视图切换与阅读区次级操作至挂载到 `document.body` 的高对比度实体 `AnchoredPopover`，消除容器裁剪与多行换行拥挤。
+  - 全面移除搜索框、菜单项、按钮及快捷回复栏表面的 `<kbd>` 快捷键标徽与显式快捷键文案，保持界面纯净清爽；同时 100% 保留全部全局键盘快捷键与 `ShortcutsModal`（`?`）帮助清单。
+
+- **Apple HIG 可折叠侧栏、轻量 20G 存储进度条与移动抽屉全能力拉齐（#22）**
+  - 左侧边栏按 Apple HIG 分组为默认折叠「更多邮箱」（归档 / 垃圾邮件 / 回收站）与可折叠「文件夹」「账号」披露分组（状态持久化），并提供账号/文件夹行 `···` 按钮与右键上下文菜单。
+  - 引入 Apple iCloud 风格轻量单行 20GB 存储进度条（低噪音、高可读），并将 `MobileDrawer` 移动抽屉与桌面侧栏能力完整拉齐。
+
+- **邮件列表真分页、`Junk`/`Trash` 同步与向导页直出 OAuth2（#18, #19）**
+  - 邮件列表引入基于 `IntersectionObserver` 的增量真分页滚动加载与按 ID 去重，彻底破除 50 封硬截断限制。
+  - 新增并打通 `Junk`（垃圾邮件）与 `Trash`（回收站）远端文件夹识别映射、增量同步与侧栏视图入口。
+  - 在「添加邮箱向导」页直接露出 Gmail / Outlook OAuth2（`XOAUTH2`）一键授权卡片，缩短上手路径。
+
+- **IMAP 批量单连接复用、SMTP 发件去重与私有邮局显式白名单（#19）**
+  - 批量操作（标已读/未读、星标、归档、移入回收站、彻底删除）升级为按账号复用单条 IMAP 连接，大幅降低往返延迟与服务商限流风险。
+  - 优化 SMTP 发件落库与远端同步协同：按归一化 `Message-ID` 去重并对不会自动归档已发送的自定义服务器补充 IMAP `APPEND`，消除重复已发送记录。
+  - 新增可选环境变量 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS`（仅允许精确主机名或 IPv4/IPv6 字面量、严格拒绝通配符/CIDR/混淆 IP/云元数据地址且仅作用于 IMAP/SMTP），支持安全对接企业内网或局域网自建邮局。
+
+- **GHCR 多架构镜像流水线、一键 `.env.online` 初始化与 `MAILDOCK_DEMO=1` 沙箱（#17, #18）**
+  - 上线 GitHub Actions GHCR 自动发布流水线（`release-docker.yml`），自动构建并推送 `linux/amd64` + `linux/arm64` 多架构预构建镜像至 `ghcr.io/popo-ai-devil/maildock:latest`（含 SBOM 与 Build Provenance 证明），`docker-compose.yml` 与 `docker-compose.online.yml` 默认即拉即用免现场编译。
+  - 新增 `npm run init:online` 交互/参数化一键初始化脚本，自动识别域名或裸 IP、生成高熵密码与 `scrypt` 哈希并输出 `0600` 权限 `.env.online`。
+  - 内置 `MAILDOCK_DEMO=1` 本地只读演示沙箱模式：自动灌入中英双语模拟邮箱与账单/会话示例数据，并在 API 层严格拦截发信、同步、测连、建号与外部 OAuth2 请求（返回 `403`）。
+
+- **开源社区化文档、客观竞品对比与双端 2x 真机截图（#16, v2.1.0）**
+  - 升级中英双语 `README.md` / `README.zh-CN.md`，补齐真机 2x 浅色/深色桌面端与移动端截图、客观方案对比表、GHCR / `init:online` / Demo / 私有邮局白名单说明及完整 GitHub Issue / PR 社区模板。
+
 ## [2.0.0] - 2026-12-25
 
 Maildock `v2.0.0` 里程碑正式发布——全面升级移动端体验、企业级个人安全中心（2FA / 会话审计 / OAuth2 XOAUTH2）、会话串与 20GB 存储管控、智能化账单/规则/定时发信效率工具链，并保持对 `v1.0.0` SQLite 数据库的无损幂等迁移。

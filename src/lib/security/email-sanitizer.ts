@@ -518,6 +518,7 @@ export function plainTextToHtml(text: string): string {
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;");
-  return `<div style="white-space: pre-wrap;">${escaped}</div>`;
+    .replace(/"/g, "&quot;")
+    .replace(/\r\n|\r|\n/g, "<br />");
+  return `<div>${escaped}</div>`;
 }

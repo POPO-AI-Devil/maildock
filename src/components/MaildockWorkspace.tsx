@@ -1345,9 +1345,9 @@ export function MaildockWorkspace({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={tr("workspace.searchPlaceholder")}
-            className="min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-12 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px]"
+            className="min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-10 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px]"
           />
-          {searchInput ? (
+          {searchInput && (
             <button
               type="button"
               onClick={() => setSearchInput("")}
@@ -1356,10 +1356,6 @@ export function MaildockWorkspace({
             >
               <CloseIcon className="h-3.5 w-3.5" />
             </button>
-          ) : (
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--md-border)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)] md:inline-block">
-              /
-            </kbd>
           )}
         </div>
 
@@ -1483,20 +1479,16 @@ export function MaildockWorkspace({
                 <button
                   type="button"
                   role="menuitem"
+                  title={tr("workspace.settingsWithShortcut")}
                   onClick={() => {
                     setActivePopover(null);
                     setSettingsInitialTab("appearance");
                     setSettingsOpen(true);
                   }}
-                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
                 >
-                  <span className="flex items-center gap-2">
-                    <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                    <span>{tr("workspace.settings")}</span>
-                  </span>
-                  <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
-                    ,
-                  </kbd>
+                  <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                  <span>{tr("workspace.settings")}</span>
                 </button>
 
                 {initialAuthMode === "online" && (
@@ -1535,19 +1527,15 @@ export function MaildockWorkspace({
                 <button
                   type="button"
                   role="menuitem"
+                  title={tr("workspace.shortcutsHelp")}
                   onClick={() => {
                     setActivePopover(null);
                     setShortcutsOpen(true);
                   }}
-                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
                 >
-                  <span className="flex items-center gap-2">
-                    <KeyboardIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                    <span>{tr("workspace.shortcutsLabel")}</span>
-                  </span>
-                  <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
-                    ?
-                  </kbd>
+                  <KeyboardIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                  <span>{tr("workspace.shortcutsLabel")}</span>
                 </button>
               </div>
 
