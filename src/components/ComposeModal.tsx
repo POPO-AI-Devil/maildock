@@ -750,12 +750,6 @@ function ComposeModalContent({
                 {tr("compose.scheduleClear")}
               </button>
             )}
-
-            {!scheduledAtMs && (
-              <span className="hidden text-[11px] text-[var(--md-text-3)] sm:inline">
-                {tr("compose.shortcutTip")}
-              </span>
-            )}
           </div>
 
           {schedulePickerOpen && (
@@ -823,6 +817,7 @@ function ComposeModalContent({
             </button>
             <button
               type="button"
+              title={tr("compose.shortcutTip")}
               disabled={sending || accounts.length === 0}
               onClick={() => void handleSend()}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-4 py-1.5 text-[13px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50"

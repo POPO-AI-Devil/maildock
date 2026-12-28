@@ -595,7 +595,7 @@ function SettingsModalContent({
                         </span>
                       </div>
                       <span className="font-mono text-[0.8125rem] font-medium tabular-nums text-[var(--md-text)]">
-                        Maildock v2.0.0
+                        Maildock v2.1.0
                       </span>
                     </div>
                     <div className="md-inset-row">

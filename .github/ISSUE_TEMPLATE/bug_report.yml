@@ -14,8 +14,8 @@ body:
     id: version
     attributes:
       label: Maildock Version / Commit SHA
-      description: Release tag (e.g. `v2.0.0`) or git commit SHA.
-      placeholder: "v2.0.0"
+      description: Release tag (e.g. `v2.1.0`) or git commit SHA.
+      placeholder: "v2.1.0"
     validations:
       required: true
 

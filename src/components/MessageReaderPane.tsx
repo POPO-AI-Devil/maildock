@@ -353,19 +353,7 @@ export function MessageReaderPane({
             {tr("reader.emptyTitle")}
           </h3>
           <p className="mt-1.5 max-w-sm text-[12px] leading-relaxed text-[var(--md-text-3)]">
-            {tr("reader.emptyDescBefore")}{" "}
-            <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-bg)] px-1 font-mono text-[11px] text-[var(--md-text-2)]">
-              j
-            </kbd>{" "}
-            /{" "}
-            <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-bg)] px-1 font-mono text-[11px] text-[var(--md-text-2)]">
-              k
-            </kbd>{" "}
-            {tr("reader.emptyDescMiddle")}{" "}
-            <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-bg)] px-1 font-mono text-[11px] text-[var(--md-text-2)]">
-              ?
-            </kbd>{" "}
-            {tr("reader.emptyDescAfter")}
+            {tr("reader.emptyDescBefore")}
           </p>
         </div>
       </main>
@@ -1398,6 +1386,7 @@ export function MessageReaderPane({
             />
             <button
               type="button"
+              title={tr("compose.shortcutTip")}
               disabled={quickReplySending || !quickReplyText.trim()}
               onClick={onSendQuickReply}
               className="inline-flex h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 text-[0.78125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:h-[38px]"
