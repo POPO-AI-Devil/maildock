@@ -14,14 +14,14 @@ import {
   serializeDraggedMessageIds,
 } from "@/components/MessageListPane";
 import { getDbContext } from "@/db";
-import { accounts, attachments, messages } from "@/db/schema";
+import { accounts, attachments, folders, messages } from "@/db/schema";
 import { searchMessageIdsFts, upsertMessageFts } from "@/db/search";
 import {
   extractSearchChips,
   parseStructuredSearchQuery,
   removeSearchChip,
 } from "@/lib/client/search-query";
-import { createAccount } from "@/lib/mail/account-service";
+import { createAccount, validateNewAccountInput } from "@/lib/mail/account-service";
 import {
   extractRemoteCustomFolders,
   reconcileExpungedFolderMessages,
@@ -788,6 +788,7 @@ describe("3. IMAP Expunge Reconciliation, Remote Custom Folders & Best-Effort Dr
 
     const appendCalls: Array<{ path: string; flags: string[]; content: Buffer }> = [];
     const deleteCalls: Array<{ uid: number }> = [];
+    const opOrder: string[] = [];
     let nextUid = 501;
 
     const mockFactory = async () =>
@@ -797,10 +798,12 @@ describe("3. IMAP Expunge Reconciliation, Remote Custom Folders & Best-Effort Dr
         list: async () => [{ path: "Drafts", specialUse: "\\Drafts", delimiter: "/" }],
         getMailboxLock: async () => ({ release: () => undefined }),
         append: async (destPath: string, content: Buffer, flags: string[]) => {
+          opOrder.push("append");
           appendCalls.push({ path: destPath, flags, content });
           return { uid: nextUid++ };
         },
         messageDelete: async (uid: number) => {
+          opOrder.push(`delete:${uid}`);
           deleteCalls.push({ uid });
           return true;
         },
@@ -822,11 +825,47 @@ describe("3. IMAP Expunge Reconciliation, Remote Custom Folders & Best-Effort Dr
     expect(rowAfterSave.imapUid).toBe(501);
     expect(rowAfterSave.remoteFolder).toBe("Drafts");
 
-    // 2. Second save replaces previous remote draft UID (501 -> 502)
+    // 2. Second save MUST append new draft FIRST, then delete old remote UID (501 -> 502)
+    opOrder.length = 0;
     const res2 = await syncDraftToRemoteImap(saved.id, { createImapClient: mockFactory });
     expect(res2.ok).toBe(true);
     expect(res2.imapUid).toBe(502);
+    expect(opOrder).toEqual(["append", "delete:501"]);
     expect(deleteCalls).toEqual([{ uid: 501 }]);
+
+    // 2b. If APPEND fails (quota / rejection), old remote draft UID 502 MUST NOT be deleted
+    //     and local draft must keep imapUid = 502 intact.
+    const failedAppendDeletes: number[] = [];
+    const failingAppendFactory = async () =>
+      ({
+        capabilities: new Set<string>(),
+        connect: async () => undefined,
+        list: async () => [{ path: "Drafts", specialUse: "\\Drafts", delimiter: "/" }],
+        getMailboxLock: async () => ({ release: () => undefined }),
+        append: async () => {
+          throw new Error("OVERQUOTA mailbox quota exceeded");
+        },
+        messageDelete: async (uid: number) => {
+          failedAppendDeletes.push(uid);
+          return true;
+        },
+        logout: async () => undefined,
+        close: () => undefined,
+      }) as unknown as ImapFlow;
+
+    const resFailedAppend = await syncDraftToRemoteImap(saved.id, {
+      createImapClient: failingAppendFactory,
+    });
+    expect(resFailedAppend.ok).toBe(false);
+    expect(resFailedAppend.synced).toBe(false);
+    expect(failedAppendDeletes).toEqual([]);
+    const rowAfterFailedAppend = ctx.db
+      .select()
+      .from(messages)
+      .where(eq(messages.id, saved.id))
+      .get()!;
+    expect(rowAfterFailedAppend.imapUid).toBe(502);
+    expect(rowAfterFailedAppend.remoteFolder).toBe("Drafts");
 
     // 3. Offline / connection failure never throws and leaves local draft intact
     const failingFactory = async () => {
@@ -863,6 +902,153 @@ describe("3. IMAP Expunge Reconciliation, Remote Custom Folders & Best-Effort Dr
     expect(demoRes.synced).toBe(false);
     expect(demoRes.skippedReason).toBe("demo_mode");
     expect(factoryInvoked).toBe(false);
+  });
+
+  it("never expunges local messages when mailbox.exists is missing or > 0 and SEARCH returns empty, false, throws, or hits MESSAGELIMIT", async () => {
+    const account = createAccount(
+      {
+        provider: "custom",
+        email: "guard-expunge@example.com",
+        secret: "guard-secret-1234",
+        imapHost: "127.0.0.1",
+        imapPort: 993,
+        imapSecurity: "tls",
+        smtpHost: "127.0.0.1",
+        smtpPort: 465,
+        smtpSecurity: "tls",
+      },
+      { allowLoopbackMock: true }
+    );
+
+    const ctx = getDbContext();
+    const now = Date.now();
+    ctx.db
+      .insert(folders)
+      .values({
+        id: crypto.randomUUID(),
+        accountId: account.id,
+        remotePath: "INBOX",
+        rawPath: "INBOX",
+        role: "inbox",
+        specialUse: null,
+        delimiter: "/",
+        uidValidity: 777,
+        lastUid: 12,
+        totalMessages: 3,
+        unreadMessages: 3,
+        lastSyncedAt: now - 10_000,
+      })
+      .run();
+
+    for (const uid of [10, 11, 12]) {
+      ctx.db
+        .insert(messages)
+        .values({
+          id: `guard-msg-${uid}`,
+          accountId: account.id,
+          folderRole: "inbox",
+          remoteFolder: "INBOX",
+          imapUid: uid,
+          subject: `Protected Mail ${uid}`,
+          fromAddress: "sender@example.com",
+          textBody: `Body ${uid}`,
+          dateMs: now - uid * 1000,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+    }
+
+    type Scenario = {
+      name: string;
+      exists: number | undefined;
+      onReconcileSearch: (opts?: Record<string, unknown>) => Promise<number[] | false>;
+    };
+
+    let sawStrictFlag = false;
+    const scenarios: Scenario[] = [
+      {
+        name: "missing mailbox.exists",
+        exists: undefined,
+        onReconcileSearch: async () => [],
+      },
+      {
+        name: "mailbox.exists > 0 with empty SEARCH []",
+        exists: 3,
+        onReconcileSearch: async (opts) => {
+          if (opts?.strict === true) sawStrictFlag = true;
+          return [];
+        },
+      },
+      {
+        name: "mailbox.exists > 0 with RFC 9738 MESSAGELIMIT truncation",
+        exists: 3,
+        onReconcileSearch: async (opts) => {
+          if (opts?.strict === true) sawStrictFlag = true;
+          const cb = opts?.onMessageLimit as ((notice: unknown) => void) | undefined;
+          cb?.({ limit: 1 });
+          return [10];
+        },
+      },
+      {
+        name: "mailbox.exists > 0 with SEARCH returning false",
+        exists: 3,
+        onReconcileSearch: async () => false,
+      },
+      {
+        name: "mailbox.exists > 0 with SEARCH throwing InvalidSearchResponse",
+        exists: 3,
+        onReconcileSearch: async () => {
+          throw Object.assign(new Error("Invalid search response"), {
+            code: "InvalidSearchResponse",
+          });
+        },
+      },
+    ];
+
+    for (const scenario of scenarios) {
+      const mockClientFactory = async () =>
+        ({
+          capabilities: new Set<string>(),
+          mailbox: {
+            uidValidity: 777,
+            ...(scenario.exists !== undefined ? { exists: scenario.exists } : {}),
+          },
+          connect: async () => undefined,
+          list: async () => [{ path: "INBOX", delimiter: "/" }],
+          getMailboxLock: async () => ({ release: () => undefined }),
+          search: async (criteria: { uid?: string }, opts?: Record<string, unknown>) => {
+            if (criteria.uid === "10:12") {
+              return scenario.onReconcileSearch(opts);
+            }
+            // Incremental search for UIDs > 12 returns no new messages
+            return [];
+          },
+          fetch: async function* () {
+            // No flag updates needed
+          },
+          logout: async () => undefined,
+          close: () => undefined,
+        }) as unknown as ImapFlow;
+
+      const report = await syncAccount(account.id, {
+        allowLoopbackMock: true,
+        foldersToSyncRoles: ["inbox"],
+        createImapClient: mockClientFactory,
+      });
+
+      const inboxReport = report.folders.find((f) => f.role === "inbox");
+      expect(inboxReport?.expungedCount, scenario.name).toBe(0);
+
+      const remaining = ctx.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(eq(messages.accountId, account.id))
+        .all();
+      expect(remaining, scenario.name).toHaveLength(3);
+    }
+
+    expect(sawStrictFlag).toBe(true);
   });
 });
 
@@ -955,6 +1141,71 @@ describe("4. 6 New Overseas Email Presets (Hosts, Ports, TLS & WCAG Badge Legali
       expect(p.smtpPort).toBeGreaterThanOrEqual(1);
       expect(p.smtpPort).toBeLessThanOrEqual(65535);
       expect(p.defaultColorKey in ACCOUNT_BADGE_THEMES).toBe(true);
+    }
+  });
+
+  it("validates all 6 new overseas presets through account-service validateNewAccountInput without HTTP 400 Zod rejection", () => {
+    const env = createIsolatedTestEnv("maildock-v22-presets-schema-");
+    const savedAllowedPrivate = process.env.MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS;
+    try {
+      process.env.MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS = "127.0.0.1";
+
+      const cases = [
+        {
+          provider: "fastmail" as const,
+          email: "user@fastmail.com",
+          expectedImap: "imap.fastmail.com",
+          expectedSmtp: "smtp.fastmail.com",
+        },
+        {
+          provider: "proton_bridge" as const,
+          email: "user@proton.me",
+          expectedImap: "127.0.0.1",
+          expectedSmtp: "127.0.0.1",
+        },
+        {
+          provider: "yahoo" as const,
+          email: "user@yahoo.com",
+          expectedImap: "imap.mail.yahoo.com",
+          expectedSmtp: "smtp.mail.yahoo.com",
+        },
+        {
+          provider: "zoho" as const,
+          email: "user@zohomail.com",
+          expectedImap: "imappro.zoho.com",
+          expectedSmtp: "smtppro.zoho.com",
+        },
+        {
+          provider: "migadu" as const,
+          email: "user@example.org",
+          expectedImap: "imap.migadu.com",
+          expectedSmtp: "smtp.migadu.com",
+        },
+        {
+          provider: "gmx" as const,
+          email: "user@gmx.com",
+          expectedImap: "imap.gmx.com",
+          expectedSmtp: "mail.gmx.com",
+        },
+      ];
+
+      for (const c of cases) {
+        const validated = validateNewAccountInput({
+          provider: c.provider,
+          email: c.email,
+          secret: "app-password-1234",
+        });
+        expect(validated.resolved.provider).toBe(c.provider);
+        expect(validated.resolved.imapHost).toBe(c.expectedImap);
+        expect(validated.resolved.smtpHost).toBe(c.expectedSmtp);
+      }
+    } finally {
+      if (savedAllowedPrivate === undefined) {
+        delete process.env.MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS;
+      } else {
+        process.env.MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS = savedAllowedPrivate;
+      }
+      env.cleanup();
     }
   });
 });

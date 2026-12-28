@@ -52,6 +52,7 @@ export interface SyncAccountOptions {
   loadOlder?: boolean;
   olderWindowDays?: number;
   olderBatchSize?: number;
+  createImapClient?: typeof createConfiguredImapClient;
 }
 
 export interface SyncFolderReport {
@@ -1237,7 +1238,11 @@ async function syncSingleFolder(
         | { minUid: number | null; maxUid: number | null }
         | undefined;
 
+      const mailboxExists = mailbox.exists;
       if (
+        typeof mailboxExists === "number" &&
+        Number.isInteger(mailboxExists) &&
+        mailboxExists >= 0 &&
         uidBounds?.minUid &&
         uidBounds.maxUid &&
         uidBounds.minUid > 0 &&
@@ -1245,17 +1250,42 @@ async function syncSingleFolder(
       ) {
         try {
           let remoteExistingUids: Set<number> | null = null;
-          if (Number(mailbox.exists || 0) === 0) {
+          if (mailboxExists === 0) {
             remoteExistingUids = new Set<number>();
           } else {
+            let hitMessageLimit = false;
+            const searchOptions = {
+              uid: true,
+              strict: true,
+              onMessageLimit: () => {
+                hitMessageLimit = true;
+              },
+            } as Parameters<ImapFlow["search"]>[1];
+
             const existingSearch = await client.search(
               { uid: `${uidBounds.minUid}:${uidBounds.maxUid}` },
-              { uid: true }
+              searchOptions
             );
-            if (Array.isArray(existingSearch)) {
-              remoteExistingUids = new Set(
-                existingSearch.filter((uid) => Number.isInteger(uid) && uid > 0)
-              );
+
+            if (hitMessageLimit) {
+              logger.warn("Skipped remote expunge reconciliation due to IMAP MESSAGELIMIT truncation", {
+                accountId: account.id,
+                role: folderRow.role,
+              });
+            } else if (Array.isArray(existingSearch)) {
+              const validUids = existingSearch.filter((uid) => Number.isInteger(uid) && uid > 0);
+              if (validUids.length === 0) {
+                logger.warn(
+                  "Skipped remote expunge reconciliation because SEARCH returned empty while mailbox.exists > 0",
+                  {
+                    accountId: account.id,
+                    role: folderRow.role,
+                    mailboxExists,
+                  }
+                );
+              } else {
+                remoteExistingUids = new Set(validUids);
+              }
             }
           }
 
@@ -1384,9 +1414,10 @@ async function runSyncAccountOnce(
     .run();
 
   try {
+    const clientFactory = options.createImapClient ?? createConfiguredImapClient;
     const result = await withRetry(
       async () => {
-        const client = await createConfiguredImapClient(account, {
+        const client = await clientFactory(account, {
           allowLoopbackMock: options.allowLoopbackMock,
           tlsExtraCa: options.tlsExtraCa,
         });
@@ -1662,28 +1693,13 @@ export async function appendDraftMessageToImap(
 
     const targetPath = draftsFolder?.remotePath || "Drafts";
 
-    // Best-effort removal of superseded remote draft copy
-    if (
-      options.replaceRemoteFolder &&
-      typeof options.replaceImapUid === "number" &&
-      Number.isInteger(options.replaceImapUid) &&
-      options.replaceImapUid > 0
-    ) {
-      try {
-        const oldLock = await client.getMailboxLock(options.replaceRemoteFolder);
-        try {
-          await client.messageDelete(options.replaceImapUid, { uid: true });
-        } finally {
-          oldLock.release();
-        }
-      } catch {
-        // Non-fatal: proceed with appending updated draft
-      }
+    // Append the revised draft FIRST so a failed APPEND never destroys the existing remote draft
+    const appendRes = await client.append(targetPath, rawMime, ["\\Draft", "\\Seen"]);
+    if (!appendRes) {
+      throw new Error("远端草稿追加失败，已保留原草稿。");
     }
 
-    const appendRes = await client.append(targetPath, rawMime, ["\\Draft", "\\Seen"]);
     let imapUid =
-      appendRes &&
       typeof appendRes === "object" &&
       "uid" in appendRes &&
       typeof appendRes.uid === "number" &&
@@ -1708,6 +1724,27 @@ export async function appendDraftMessageToImap(
         }
       } catch {
         // Non-fatal fallback UID lookup failure
+      }
+    }
+
+    // Best-effort removal of superseded remote draft copy ONLY after APPEND succeeds
+    // and never if the old UID matches the newly appended UID in the same folder.
+    if (
+      options.replaceRemoteFolder &&
+      typeof options.replaceImapUid === "number" &&
+      Number.isInteger(options.replaceImapUid) &&
+      options.replaceImapUid > 0 &&
+      !(options.replaceRemoteFolder === targetPath && imapUid !== null && options.replaceImapUid === imapUid)
+    ) {
+      try {
+        const oldLock = await client.getMailboxLock(options.replaceRemoteFolder);
+        try {
+          await client.messageDelete(options.replaceImapUid, { uid: true });
+        } finally {
+          oldLock.release();
+        }
+      } catch {
+        // Non-fatal: revised draft is already safely appended on server
       }
     }
 
