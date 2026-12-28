@@ -244,7 +244,6 @@ const EXACT_FOLDER_MAPPINGS: Record<string, Array<[string, FolderRole]>> = {
     ["bulk mail", "junk"],
     ["垃圾邮件", "junk"],
     ["垃圾箱", "junk"],
-    ["trash", "trash"],
     ["回收站", "trash"],
     ["archive", "archive"],
     ["归档", "archive"],

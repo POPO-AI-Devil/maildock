@@ -33,6 +33,7 @@ import {
   assertSafeHostLiteral,
   getAllowedPrivateMailHosts,
   isBlockedIpAddress,
+  isCloudMetadataIp,
   isUnsafeRemoteUrl,
   resolveAndPinHost,
   SsrfBlockedError,
@@ -335,6 +336,199 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
       ).toBe(false);
     });
 
+    it("isolates client.list() failures during archive/moveToTrash and closes client on connect() errors without blocking other accounts", async () => {
+      const accListFail = createAccount({
+        provider: "163",
+        email: "listfail@163.com",
+        secret: "listfail-pass",
+        imapHost: "127.0.0.1",
+        imapPort: 993,
+        imapSecurity: "tls",
+        smtpHost: "127.0.0.1",
+        smtpPort: 465,
+        smtpSecurity: "tls",
+      });
+      const accConnectFail = createAccount({
+        provider: "qq",
+        email: "connfail@qq.com",
+        secret: "connfail-pass",
+        imapHost: "127.0.0.1",
+        imapPort: 993,
+        imapSecurity: "tls",
+        smtpHost: "127.0.0.1",
+        smtpPort: 465,
+        smtpSecurity: "tls",
+      });
+      const accHealthy = createAccount({
+        provider: "gmail",
+        email: "healthy-after-fail@gmail.com",
+        secret: "healthy-pass",
+        imapHost: "127.0.0.1",
+        imapPort: 993,
+        imapSecurity: "tls",
+        smtpHost: "127.0.0.1",
+        smtpPort: 465,
+        smtpSecurity: "tls",
+      });
+
+      const ctx = getDbContext();
+      const now = Date.now();
+      const msgListFailId = crypto.randomUUID();
+      const msgConnFailId = crypto.randomUUID();
+      const msgHealthyId = crypto.randomUUID();
+
+      ctx.db
+        .insert(folders)
+        .values({
+          id: crypto.randomUUID(),
+          accountId: accHealthy.id,
+          remotePath: "[Gmail]/All Mail",
+          rawPath: "[Gmail]/All Mail",
+          role: "all",
+          specialUse: "\\All",
+          delimiter: "/",
+          uidValidity: 1001,
+          lastUid: 0,
+        })
+        .run();
+
+      ctx.db
+        .insert(messages)
+        .values([
+          {
+            id: msgListFailId,
+            accountId: accListFail.id,
+            folderRole: "inbox",
+            remoteFolder: "INBOX",
+            imapUid: 11,
+            subject: "List fails",
+            fromName: "A",
+            fromAddress: "a@example.com",
+            toJson: "[]",
+            ccJson: "[]",
+            snippet: "a",
+            textBody: "a",
+            isRead: false,
+            isStarred: false,
+            isArchived: false,
+            hasAttachments: false,
+            dateMs: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: msgConnFailId,
+            accountId: accConnectFail.id,
+            folderRole: "inbox",
+            remoteFolder: "INBOX",
+            imapUid: 22,
+            subject: "Connect fails",
+            fromName: "B",
+            fromAddress: "b@example.com",
+            toJson: "[]",
+            ccJson: "[]",
+            snippet: "b",
+            textBody: "b",
+            isRead: false,
+            isStarred: false,
+            isArchived: false,
+            hasAttachments: false,
+            dateMs: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: msgHealthyId,
+            accountId: accHealthy.id,
+            folderRole: "inbox",
+            remoteFolder: "INBOX",
+            imapUid: 33,
+            subject: "Healthy archive",
+            fromName: "C",
+            fromAddress: "c@example.com",
+            toJson: "[]",
+            ccJson: "[]",
+            snippet: "c",
+            textBody: "c",
+            isRead: false,
+            isStarred: false,
+            isArchived: false,
+            hasAttachments: false,
+            dateMs: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ])
+        .run();
+
+      let listFailLogoutCalls = 0;
+      let connFailCloseCalls = 0;
+
+      const res = await batchUpdateMessageState(
+        [msgListFailId, msgConnFailId, msgHealthyId],
+        "archive",
+        {
+          createImapClient: async (account) => {
+            if (account.id === accListFail.id) {
+              return {
+                capabilities: new Set<string>(),
+                connect: async () => undefined,
+                list: async () => {
+                  throw Object.assign(new Error("LIST command timeout"), { code: "ETIMEDOUT" });
+                },
+                logout: async () => {
+                  listFailLogoutCalls += 1;
+                },
+                close: () => undefined,
+              } as unknown as ImapFlow;
+            }
+            if (account.id === accConnectFail.id) {
+              return {
+                capabilities: new Set<string>(),
+                connect: async () => {
+                  throw Object.assign(new Error("ECONNREFUSED"), { code: "ECONNREFUSED" });
+                },
+                logout: async () => undefined,
+                close: () => {
+                  connFailCloseCalls += 1;
+                },
+              } as unknown as ImapFlow;
+            }
+            return {
+              capabilities: new Set<string>(),
+              connect: async () => undefined,
+              getMailboxLock: async () => ({ release: () => undefined }),
+              messageMove: async () => ({ uidMap: new Map([[33, 303]]) }),
+              logout: async () => undefined,
+              close: () => undefined,
+            } as unknown as ImapFlow;
+          },
+        }
+      );
+
+      expect(res.ok).toBe(false);
+      expect(res.updated).toBe(1);
+      expect(res.failed).toBe(2);
+      expect(res.errors).toHaveLength(2);
+      expect(res.errors.some((e) => e.accountId === accListFail.id)).toBe(true);
+      expect(res.errors.some((e) => e.accountId === accConnectFail.id)).toBe(true);
+      expect(listFailLogoutCalls).toBe(1);
+      expect(connFailCloseCalls).toBe(1);
+
+      // Healthy account succeeded while failed accounts preserved local state
+      const healthyRow = ctx.db.select().from(messages).where(eq(messages.id, msgHealthyId)).get()!;
+      expect(healthyRow.folderRole).toBe("archive");
+      expect(healthyRow.isArchived).toBe(true);
+      expect(healthyRow.imapUid).toBe(303);
+
+      expect(
+        ctx.db.select().from(messages).where(eq(messages.id, msgListFailId)).get()!.folderRole
+      ).toBe("inbox");
+      expect(
+        ctx.db.select().from(messages).where(eq(messages.id, msgConnFailId)).get()!.folderRole
+      ).toBe("inbox");
+    });
+
     it("enforces batch route input validation and CSRF guard while executing bulk move via MockImapServer", async () => {
       const imap = new MockImapServer({
         cert: env.tlsCert,
@@ -606,6 +800,15 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
           .all();
         expect(localAttAfter).toHaveLength(1);
         expect(localAttAfter[0]!.id).toBe(localAttBefore[0]!.id);
+
+        // FTS5 index must preserve the kept local attachment filename so searching "note.txt" still hits
+        const ftsAttSearch = listMessages({
+          query: "note.txt",
+          folder: "sent",
+          accountId: account.id,
+        });
+        expect(ftsAttSearch.total).toBe(1);
+        expect(ftsAttSearch.messages[0]?.id).toBe(sendRes.messageId);
       } finally {
         await Promise.all([imap.stop(), smtp.stop()]);
       }
@@ -850,6 +1053,35 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
         expect(afterRescue.messages.some((m) => m.id === falsePositiveId)).toBe(true);
         expect(afterRescue.folderCounts.junk).toBe(49);
         expect(imap.mailboxes.get("INBOX")!.messages).toHaveLength(2);
+
+        // Incremental sync cap for junk/trash: simulate a spam storm of 70 new messages
+        for (let i = 56; i <= 125; i++) {
+          imap.appendMessage(
+            "[Gmail]/Spam",
+            makeRawEmail({
+              from: `storm${i}@spammer.test`,
+              to: "spamtest@gmail.com",
+              subject: `Spam storm #${i}`,
+              text: `Flood ${i}`,
+              messageId: `<spam-storm-${i}@spammer.test>`,
+            })
+          );
+        }
+
+        const incrementalRes = await syncAccount(account.id, {
+          allowLoopbackMock: true,
+          tlsExtraCa: env.tlsCert,
+        });
+        const incJunkReport = incrementalRes.folders.find((f) => f.role === "junk")!;
+        expect(incJunkReport.fetchedCount).toBe(DEFAULT_JUNK_TRASH_INITIAL_LIMIT);
+        expect(incJunkReport.lastUid).toBe(125);
+
+        // Subsequent sync with no new mail must fetch 0 (lastUid properly advanced past skipped flood)
+        const quietRes = await syncAccount(account.id, {
+          allowLoopbackMock: true,
+          tlsExtraCa: env.tlsCert,
+        });
+        expect(quietRes.folders.find((f) => f.role === "junk")?.fetchedCount).toBe(0);
       } finally {
         await imap.stop();
       }
@@ -956,6 +1188,8 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
         "10.0.0.0/8",
         "169.254.169.254",
         "fd00:ec2::254",
+        "::ffff:0:169.254.169.254",
+        "64:ff9b::169.254.169.254",
         "metadata.google.internal",
       ].join(",");
 
@@ -964,11 +1198,12 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
       expect(parsed.ips.has("10.0.0.25")).toBe(true);
       expect(parsed.hosts.has("mail.internal.lan")).toBe(true);
       expect(parsed.hosts.has("mail.home.local")).toBe(true);
-      // Wildcards, CIDRs, and cloud metadata must NEVER enter the allowlist
+      // Wildcards, CIDRs, and cloud metadata (including SIIT / NAT64 IPv6 encodings) must NEVER enter the allowlist
       expect(parsed.hosts.has("*")).toBe(false);
       expect(parsed.hosts.has("*.internal.lan")).toBe(false);
       expect(parsed.hosts.has("metadata.google.internal")).toBe(false);
       expect(parsed.ips.has("169.254.169.254")).toBe(false);
+      expect(parsed.ips.size).toBe(3); // Only 127.0.0.1, 10.0.0.25, fd12:3456:789a::10
 
       // Explicitly listed hosts/IPs pass for IMAP & SMTP
       expect(
@@ -1025,6 +1260,29 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
       expect(
         isBlockedIpAddress("::ffff:169.254.169.254", { allowLoopbackMock: false, purpose: "imap" })
       ).toBe(true);
+      expect(isCloudMetadataIp("::ffff:0:169.254.169.254")).toBe(true);
+      expect(isCloudMetadataIp("64:ff9b::169.254.169.254")).toBe(true);
+      expect(
+        isBlockedIpAddress("::ffff:0:169.254.169.254", { allowLoopbackMock: false, purpose: "imap" })
+      ).toBe(true);
+      expect(
+        isBlockedIpAddress("64:ff9b::169.254.169.254", { allowLoopbackMock: false, purpose: "imap" })
+      ).toBe(true);
+      expect(
+        isBlockedIpAddress("::ffff:0:127.0.0.1", { allowLoopbackMock: false, purpose: "imap" })
+      ).toBe(true);
+      expect(() =>
+        assertSafeHostLiteral("::ffff:0:169.254.169.254", {
+          allowLoopbackMock: false,
+          purpose: "imap",
+        })
+      ).toThrow(SsrfBlockedError);
+      expect(() =>
+        assertSafeHostLiteral("64:ff9b::169.254.169.254", {
+          allowLoopbackMock: false,
+          purpose: "smtp",
+        })
+      ).toThrow(SsrfBlockedError);
       expect(() =>
         assertSafeHostLiteral("169.254.169.254", { allowLoopbackMock: false, purpose: "imap" })
       ).toThrow(SsrfBlockedError);
@@ -1047,6 +1305,24 @@ describe("v2.1 IMAP Engine & SSRF Hardening Fixes", () => {
 
       vi.spyOn(dns, "lookup").mockResolvedValueOnce(
         [{ address: "fd00:ec2::254", family: 6 }] as unknown as Awaited<ReturnType<typeof dns.lookup>>
+      );
+      await expect(
+        resolveAndPinHost("mail.internal.lan", 993, { allowLoopbackMock: false, purpose: "imap" })
+      ).rejects.toThrow(SsrfBlockedError);
+
+      vi.spyOn(dns, "lookup").mockResolvedValueOnce(
+        [{ address: "::ffff:0:169.254.169.254", family: 6 }] as unknown as Awaited<
+          ReturnType<typeof dns.lookup>
+        >
+      );
+      await expect(
+        resolveAndPinHost("mail.internal.lan", 993, { allowLoopbackMock: false, purpose: "imap" })
+      ).rejects.toThrow(SsrfBlockedError);
+
+      vi.spyOn(dns, "lookup").mockResolvedValueOnce(
+        [{ address: "64:ff9b::169.254.169.254", family: 6 }] as unknown as Awaited<
+          ReturnType<typeof dns.lookup>
+        >
       );
       await expect(
         resolveAndPinHost("mail.internal.lan", 993, { allowLoopbackMock: false, purpose: "imap" })

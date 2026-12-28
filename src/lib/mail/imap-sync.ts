@@ -688,7 +688,10 @@ async function syncSingleFolder(
       uidsToFetch = sorted.length > maxInitial ? sorted.slice(-maxInitial) : sorted;
     } else {
       const candidateUids = await client.search({ uid: `${lastUid + 1}:*` }, { uid: true });
-      uidsToFetch = (candidateUids || []).filter((uid) => uid > lastUid).sort((a, b) => a - b);
+      const sorted = (candidateUids || []).filter((uid) => uid > lastUid).sort((a, b) => a - b);
+      // Cap incremental fetches for junk/trash too so spam storms or mass deletes cannot overwhelm sync/storage
+      uidsToFetch =
+        isLowPriorityFolder && sorted.length > maxInitial ? sorted.slice(-maxInitial) : sorted;
     }
 
     const MAX_IMAP_MESSAGE_BYTES = 50 * 1024 * 1024; // 50 MiB safety cap per RFC822 body
@@ -808,6 +811,14 @@ async function syncSingleFolder(
             fallbackId: messageId,
           });
 
+          let ftsSubject = item.parsed.subject;
+          let ftsSender = `${item.parsed.fromName} ${item.parsed.fromAddress}`;
+          let ftsRecipients = [...item.parsed.to, ...item.parsed.cc]
+            .map((r) => `${r.name} ${r.address}`)
+            .join(" ");
+          let ftsBodyText = item.parsed.textBody;
+          let ftsAttachmentNames = item.parsed.attachments.map((a) => a.filename).join(" ");
+
           if (existingMsg) {
             ctx.db
               .update(messages)
@@ -837,11 +848,24 @@ async function syncSingleFolder(
               .run();
           } else if (pendingSentMatch) {
             const existingAtts = ctx.db
-              .select({ id: attachments.id })
+              .select({ id: attachments.id, filename: attachments.filename })
               .from(attachments)
               .where(eq(attachments.messageId, pendingSentMatch.id))
               .all();
             const keepLocalAttachments = existingAtts.length > 0;
+
+            const mergedSubject = item.parsed.subject || pendingSentMatch.subject;
+            const mergedFromName = item.parsed.fromName || pendingSentMatch.fromName;
+            const mergedFromAddress = item.parsed.fromAddress || pendingSentMatch.fromAddress;
+            const mergedToJson =
+              item.parsed.to.length > 0
+                ? JSON.stringify(item.parsed.to)
+                : pendingSentMatch.toJson;
+            const mergedCcJson =
+              item.parsed.cc.length > 0
+                ? JSON.stringify(item.parsed.cc)
+                : pendingSentMatch.ccJson;
+            const mergedTextBody = item.parsed.textBody || pendingSentMatch.textBody;
 
             ctx.db
               .update(messages)
@@ -854,19 +878,13 @@ async function syncSingleFolder(
                 referencesHeader: item.parsed.referencesHeader ?? pendingSentMatch.referencesHeader,
                 threadId: pendingSentMatch.threadId || resolvedThreadId,
                 icsJson: icsJson ?? pendingSentMatch.icsJson,
-                subject: item.parsed.subject || pendingSentMatch.subject,
-                fromName: item.parsed.fromName || pendingSentMatch.fromName,
-                fromAddress: item.parsed.fromAddress || pendingSentMatch.fromAddress,
-                toJson:
-                  item.parsed.to.length > 0
-                    ? JSON.stringify(item.parsed.to)
-                    : pendingSentMatch.toJson,
-                ccJson:
-                  item.parsed.cc.length > 0
-                    ? JSON.stringify(item.parsed.cc)
-                    : pendingSentMatch.ccJson,
+                subject: mergedSubject,
+                fromName: mergedFromName,
+                fromAddress: mergedFromAddress,
+                toJson: mergedToJson,
+                ccJson: mergedCcJson,
                 snippet: item.parsed.snippet || pendingSentMatch.snippet,
-                textBody: item.parsed.textBody || pendingSentMatch.textBody,
+                textBody: mergedTextBody,
                 rawHtmlBody: item.parsed.rawHtmlBody ?? pendingSentMatch.rawHtmlBody,
                 isRead: isRead || pendingSentMatch.isRead,
                 isStarred: isStarred || pendingSentMatch.isStarred,
@@ -905,6 +923,35 @@ async function syncSingleFolder(
                   })
                   .run();
               }
+            }
+
+            // Preserve merged fallback fields and existing local attachment filenames in FTS5
+            const parseAddrJson = (raw: string): Array<{ name?: string; address?: string }> => {
+              try {
+                const parsed = JSON.parse(raw);
+                return Array.isArray(parsed) ? parsed : [];
+              } catch {
+                return [];
+              }
+            };
+            const mergedRecipients = [
+              ...parseAddrJson(mergedToJson),
+              ...parseAddrJson(mergedCcJson),
+            ]
+              .map((r) => `${r.name ?? ""} ${r.address ?? ""}`.trim())
+              .filter(Boolean)
+              .join(" ");
+
+            ftsSubject = mergedSubject;
+            ftsSender = `${mergedFromName} ${mergedFromAddress}`;
+            ftsRecipients = mergedRecipients;
+            ftsBodyText = mergedTextBody;
+            if (keepLocalAttachments) {
+              const combinedNames = new Set(existingAtts.map((a) => a.filename).filter(Boolean));
+              for (const a of item.parsed.attachments) {
+                if (a.filename) combinedNames.add(a.filename);
+              }
+              ftsAttachmentNames = Array.from(combinedNames).join(" ");
             }
           } else {
             ctx.db
@@ -979,13 +1026,11 @@ async function syncSingleFolder(
             messageId,
             accountId: account.id,
             folderRole: folderRow.role,
-            subject: item.parsed.subject,
-            sender: `${item.parsed.fromName} ${item.parsed.fromAddress}`,
-            recipients: [...item.parsed.to, ...item.parsed.cc]
-              .map((r) => `${r.name} ${r.address}`)
-              .join(" "),
-            bodyText: item.parsed.textBody,
-            attachmentNames: item.parsed.attachments.map((a) => a.filename).join(" "),
+            subject: ftsSubject,
+            sender: ftsSender,
+            recipients: ftsRecipients,
+            bodyText: ftsBodyText,
+            attachmentNames: ftsAttachmentNames,
           });
 
           if (item.uid > lastUid) {
@@ -1841,31 +1886,17 @@ export async function batchUpdateMessageState(
     const account = accountMap.get(accountId)!;
     const allAccountMsgIds = Array.from(folderGroups.values()).flatMap((g) => g.map((m) => m.id));
 
-    let client: ImapFlow;
+    let client: ImapFlow | null = null;
+    let connected = false;
     try {
       client = await clientFactory(account, {
         allowLoopbackMock: options.allowLoopbackMock,
         tlsExtraCa: options.tlsExtraCa,
       });
       await client.connect();
+      connected = true;
       await ensurePostAuthImapId(client, account);
-    } catch (err) {
-      const safeReason = formatSafeImapError(err);
-      logger.warn("Batch IMAP connection failed for account; continuing with remaining accounts", {
-        accountId,
-        count: allAccountMsgIds.length,
-        reason: safeReason,
-      });
-      failed += allAccountMsgIds.length;
-      errors.push({
-        accountId,
-        messageIds: allAccountMsgIds,
-        error: safeReason,
-      });
-      continue;
-    }
 
-    try {
       let accountFolders = ctx.db
         .select()
         .from(folders)
@@ -1875,7 +1906,7 @@ export async function batchUpdateMessageState(
       const isGmail = isGmailAccount(account.provider, account.imapHost, account.email);
       let listedRemoteFolders = false;
       const refreshRemoteFoldersOnce = async () => {
-        if (listedRemoteFolders) return;
+        if (listedRemoteFolders || !client) return;
         listedRemoteFolders = true;
         const remoteList = await client.list();
         for (const mb of remoteList) {
@@ -2095,11 +2126,38 @@ export async function batchUpdateMessageState(
           });
         }
       }
+    } catch (accountErr) {
+      const safeReason = formatSafeImapError(accountErr);
+      logger.warn("Batch IMAP account operation failed; continuing with remaining accounts", {
+        accountId,
+        count: allAccountMsgIds.length,
+        reason: safeReason,
+      });
+      failed += allAccountMsgIds.length;
+      errors.push({
+        accountId,
+        messageIds: allAccountMsgIds,
+        error: safeReason,
+      });
     } finally {
-      try {
-        await client.logout();
-      } catch {
-        client.close();
+      if (client) {
+        if (connected) {
+          try {
+            await client.logout();
+          } catch {
+            try {
+              client.close();
+            } catch {
+              // Ignore cleanup failure
+            }
+          }
+        } else {
+          try {
+            client.close();
+          } catch {
+            // Ignore cleanup failure
+          }
+        }
       }
     }
   }

@@ -158,14 +158,17 @@ function extractEmbeddedIpv4FromIpv6(groups: number[]): [number, number, number,
   const g0 = groups[0]!;
   const g1 = groups[1]!;
 
-  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96, excluding :: and ::1)
+  // IPv4-mapped (::ffff:0:0/96), IPv4-translated SIIT (::ffff:0:0:0/96),
+  // or IPv4-compatible (::/96, excluding :: and ::1)
   if (
     groups[0] === 0 &&
     groups[1] === 0 &&
     groups[2] === 0 &&
     groups[3] === 0 &&
-    groups[4] === 0 &&
-    (groups[5] === 0xffff || (groups[5] === 0 && (groups[6] !== 0 || (groups[7] !== 0 && groups[7] !== 1))))
+    ((groups[4] === 0 &&
+      (groups[5] === 0xffff ||
+        (groups[5] === 0 && (groups[6] !== 0 || (groups[7] !== 0 && groups[7] !== 1))))) ||
+      (groups[4] === 0xffff && groups[5] === 0))
   ) {
     return [
       (groups[6]! >> 8) & 0xff,
@@ -337,48 +340,13 @@ function isBlockedIpv6Groups(groups: number[], allowLoopback: boolean): boolean 
     return !allowLoopback;
   }
 
+  const embeddedV4 = extractEmbeddedIpv4FromIpv6(groups);
+  if (embeddedV4) {
+    return isBlockedIpv4Bytes(embeddedV4, allowLoopback);
+  }
+
   const g0 = groups[0]!;
   const g1 = groups[1]!;
-
-  // IPv4-mapped (::ffff:0:0/96) or IPv4-compatible (::/96)
-  if (
-    groups[0] === 0 &&
-    groups[1] === 0 &&
-    groups[2] === 0 &&
-    groups[3] === 0 &&
-    groups[4] === 0 &&
-    (groups[5] === 0xffff || groups[5] === 0)
-  ) {
-    const v4: [number, number, number, number] = [
-      (groups[6]! >> 8) & 0xff,
-      groups[6]! & 0xff,
-      (groups[7]! >> 8) & 0xff,
-      groups[7]! & 0xff,
-    ];
-    return isBlockedIpv4Bytes(v4, allowLoopback);
-  }
-
-  // NAT64 64:ff9b::/96 and 64:ff9b:1::/48
-  if (g0 === 0x0064 && (g1 === 0xff9b || g1 === 0xff9c)) {
-    const v4: [number, number, number, number] = [
-      (groups[6]! >> 8) & 0xff,
-      groups[6]! & 0xff,
-      (groups[7]! >> 8) & 0xff,
-      groups[7]! & 0xff,
-    ];
-    return isBlockedIpv4Bytes(v4, allowLoopback);
-  }
-
-  // 6to4 2002::/16
-  if (g0 === 0x2002) {
-    const v4: [number, number, number, number] = [
-      (groups[1]! >> 8) & 0xff,
-      groups[1]! & 0xff,
-      (groups[2]! >> 8) & 0xff,
-      groups[2]! & 0xff,
-    ];
-    return isBlockedIpv4Bytes(v4, allowLoopback);
-  }
 
   if ((g0 & 0xfe00) === 0xfc00) return true; // fc00::/7 ULA
   if ((g0 & 0xffc0) === 0xfe80) return true; // fe80::/10 link-local
