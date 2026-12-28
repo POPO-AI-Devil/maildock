@@ -430,12 +430,12 @@ function AccountWizardContent({
                         ? tr("wizard.secretPlaceholderEdit")
                         : tr("wizard.secretPlaceholderNew")
                     }
-                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 pr-9 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 pr-11 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSecret((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                    className="absolute right-1 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:right-1.5 md:min-h-[30px] md:min-w-[30px]"
                     aria-label={showSecret ? tr("wizard.hideSecret") : tr("wizard.showSecret")}
                   >
                     {showSecret ? (

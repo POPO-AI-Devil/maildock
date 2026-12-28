@@ -862,6 +862,7 @@ export function MaildockWorkspace({
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.isComposing && e.key === ",") {
         if (!wizardOpen && !composeOpen) {
           e.preventDefault();
+          if (drawerOpen) setDrawerOpen(false);
           setSettingsInitialTab("appearance");
           setSettingsOpen(true);
         }

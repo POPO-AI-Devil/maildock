@@ -221,10 +221,29 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       check(id, "primaryFg on primary", t.primaryFg, t.primary);
       check(id, "primaryFg on primaryHover", t.primaryFg, t.primaryHover);
 
-      // 4. accent & selectedBar on core chrome & reading surfaces
+      // 4. accent & selectedBar on core chrome, reading, and interactive surfaces
       for (const fgKey of ["accent", "selectedBar"] as const) {
-        for (const bgKey of ["bg", "list", "sidebar", "surface", "selected"] as const) {
+        for (const bgKey of [
+          "bg",
+          "list",
+          "sidebar",
+          "surface",
+          "surface2",
+          "hover",
+          "selected",
+        ] as const) {
           check(id, `${fgKey} on ${bgKey}`, t[fgKey], t[bgKey]);
+        }
+      }
+
+      // 4b. Star icon non-text graphical contrast (WCAG 2.1 SC 1.4.11 >= 3.0:1)
+      const starColor = css["--md-star"]!;
+      for (const bgKey of ["bg", "list", "surface", "hover", "selected"] as const) {
+        const starRatio = measureContrast(starColor, t[bgKey]);
+        if (starRatio < 3.0) {
+          failures.push(
+            `[${id}] --md-star (${starColor}) on ${bgKey} (${t[bgKey]}) = ${starRatio.toFixed(2)}:1 (< 3.0:1)`
+          );
         }
       }
 
@@ -278,7 +297,10 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
     expect(globalsCss).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(globalsCss).toContain("@media (prefers-contrast: more)");
     expect(globalsCss).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(globalsCss).toContain("@layer base");
+    expect(globalsCss).toContain("@layer components");
     expect(globalsCss).toContain(":focus-visible");
+    expect(globalsCss).toContain("inset: -12px");
   });
 
   it("enforces >= 0.6875rem (11px) typography floor, non-hover-only controls, floating mobile pill, grouped settings, and DESIGN.md", () => {
@@ -327,6 +349,11 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       "utf8"
     );
     expect(previewSrc).toContain('e.key === "Escape"');
+    expect(previewSrc).not.toContain("backdrop-blur");
+
+    const drawerSrc = fs.readFileSync(path.join(componentsDir, "MobileDrawer.tsx"), "utf8");
+    expect(drawerSrc).toContain("md-glass-sidebar");
+    expect(drawerSrc).not.toContain("backdrop-blur");
 
     const designMd = fs.readFileSync(path.resolve(process.cwd(), "DESIGN.md"), "utf8");
     expect(designMd).toContain("## Overview");

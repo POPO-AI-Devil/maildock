@@ -115,7 +115,7 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(THEMES["paper-light"].tokens.bg).toBe("#ffffff");
     expect(THEMES["paper-light"].tokens.accent).toBe("#0062ce");
     expect(THEMES["rose-pine-dawn"].tokens.accent).toBe("#9e445e");
-    expect(THEMES["catppuccin-latte"].tokens.selectedBar).toBe("#3755fc");
+    expect(THEMES["catppuccin-latte"].tokens.selectedBar).toBe("#314ef5");
     expect(THEMES["arc-frost"].tokens.sidebar).toBe("#eceff4");
     expect(THEMES["arc-frost"].tokens.accent).toBe("#3e5f87");
     expect(THEMES["graphite-dark"].tokens.bg).toBe("#111317");

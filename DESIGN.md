@@ -134,7 +134,7 @@ Maildock ships **8 curated semantic themes** (4 light + 4 dark) synchronized 1:1
 | --- | --- | --- | --- | --- | --- |
 | `paper-light` | Light | `#ffffff` | `#0062ce` | `#18181b` / `#ffffff` | `#de332a` |
 | `rose-pine-dawn` | Light | `#fffaf3` | `#9e445e` | `#9e445e` / `#fffaf3` | `#c8324a` |
-| `catppuccin-latte` | Light | `#f8f9fc` | `#3755fc` | `#3755fc` / `#ffffff` | `#cf263e` |
+| `catppuccin-latte` | Light | `#f8f9fc` | `#314ef5` | `#314ef5` / `#ffffff` | `#cf263e` |
 | `arc-frost` | Light | `#ffffff` | `#3e5f87` | `#2e3440` / `#ffffff` | `#c93640` |
 | `graphite-dark` | Dark | `#111317` | `#60a5fa` | `#f8fafc` / `#0f172a` | `#d83b31` |
 | `catppuccin-mocha` | Dark | `#1e1e2e` | `#cba6f7` | `#cba6f7` / `#11111b` | `#d23850` |

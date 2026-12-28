@@ -71,7 +71,7 @@ export function MobileDrawer({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing) return;
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -91,12 +91,12 @@ export function MobileDrawer({
       aria-modal="true"
       aria-label={tr("mobile.openMenu")}
     >
-      {/* Frosted glass backdrop */}
+      {/* Translucent backdrop scrim (no blur to avoid glass-on-glass) */}
       <button
         type="button"
         onClick={onClose}
         aria-label={tr("mobile.closeMenu")}
-        className="fixed inset-0 bg-black/35 backdrop-blur-md transition-opacity"
+        className="fixed inset-0 bg-black/45 transition-opacity"
       />
 
       {/* Slide-out drawer panel */}
@@ -106,7 +106,7 @@ export function MobileDrawer({
           paddingBottom: "env(safe-area-inset-bottom)",
           boxShadow: "var(--md-shadow-modal)",
         }}
-        className="md-glass-panel relative z-10 flex h-full w-[288px] max-w-[85vw] flex-col justify-between border-r border-[var(--md-border)]"
+        className="md-glass-sidebar relative z-10 flex h-full w-[288px] max-w-[85vw] flex-col justify-between border-r border-[var(--md-border)]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-3.5 py-3">

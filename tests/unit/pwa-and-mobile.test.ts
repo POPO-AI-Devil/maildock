@@ -299,7 +299,8 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
       path.resolve(process.cwd(), "src/components/MobileDrawer.tsx"),
       "utf8"
     );
-    expect(drawerSrc).toContain("backdrop-blur");
+    expect(drawerSrc).toContain("md-glass-sidebar");
+    expect(drawerSrc).not.toContain("backdrop-blur");
     expect(drawerSrc).toContain("lg:hidden");
     expect(drawerSrc).toContain("env(safe-area-inset-bottom)");
 

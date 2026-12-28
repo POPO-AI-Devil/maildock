@@ -305,7 +305,7 @@ export const RecipientChipInput = forwardRef<RecipientChipInputHandle, Recipient
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            className="min-w-[140px] flex-1 bg-transparent py-0.5 text-[13px] text-[var(--md-text)] outline-none placeholder:text-[var(--md-text-3)]"
+            className="min-w-[140px] flex-1 bg-transparent py-0.5 text-[13px] text-[var(--md-text)] outline-none focus-visible:outline-none placeholder:text-[var(--md-text-3)]"
           />
         </div>
 
