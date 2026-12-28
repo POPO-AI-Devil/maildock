@@ -27,6 +27,12 @@ const providerSchema = z.enum([
   "outlook",
   "tencent_exmail",
   "alibaba_exmail",
+  "fastmail",
+  "proton_bridge",
+  "yahoo",
+  "zoho",
+  "migadu",
+  "gmx",
   "custom",
 ]);
 const badgeColorSchema = z.enum(["emerald", "coral", "sky", "amber", "violet", "cyan", "slate"]);

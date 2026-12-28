@@ -1,10 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import type { ClientMessageSummary } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
-import type { Locale } from "@/lib/themes";
+import type { Density, Locale } from "@/lib/themes";
 import { AccountBadge } from "./AccountBadge";
 import { AnchoredPopover } from "./AnchoredPopover";
 import {
@@ -30,6 +31,99 @@ import {
 
 export type ListQuickFilter = "all" | "unread" | "attachments";
 export type ListGroupMode = "thread" | "message";
+
+export const MAILDOCK_DRAG_MIME = "application/x-maildock-message-ids";
+export const MAX_DRAGGED_MESSAGE_IDS = 200;
+const MAX_DRAG_PAYLOAD_CHARS = 32_768;
+const MAX_SINGLE_ID_CHARS = 128;
+
+const ESTIMATED_ROW_HEIGHT_BY_DENSITY: Record<Density, number> = {
+  compact: 76,
+  comfortable: 88,
+  relaxed: 102,
+};
+
+function sanitizeMessageId(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_SINGLE_ID_CHARS || /[\r\n\0]/.test(trimmed)) {
+    return null;
+  }
+  return trimmed;
+}
+
+/**
+ * Resolves the batch of message IDs carried when dragging a row:
+ * - If the dragged row is part of the current checked selection, carries all checked IDs.
+ * - Otherwise carries only the dragged row's ID.
+ */
+export function resolveDraggedMessageIds(
+  draggedId: string,
+  checkedIds: ReadonlySet<string>
+): string[] {
+  const safeDraggedId = sanitizeMessageId(draggedId);
+  if (!safeDraggedId) return [];
+
+  if (checkedIds.has(safeDraggedId)) {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const id of checkedIds) {
+      const safe = sanitizeMessageId(id);
+      if (!safe || seen.has(safe)) continue;
+      seen.add(safe);
+      out.push(safe);
+      if (out.length >= MAX_DRAGGED_MESSAGE_IDS) break;
+    }
+    return out.length > 0 ? out : [safeDraggedId];
+  }
+
+  return [safeDraggedId];
+}
+
+/**
+ * Serializes message IDs into a deduplicated, bounded JSON array for HTML5 Drag-and-Drop.
+ */
+export function serializeDraggedMessageIds(ids: readonly string[]): string {
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const id of ids) {
+    const safe = sanitizeMessageId(id);
+    if (!safe || seen.has(safe)) continue;
+    seen.add(safe);
+    out.push(safe);
+    if (out.length >= MAX_DRAGGED_MESSAGE_IDS) break;
+  }
+  return JSON.stringify(out);
+}
+
+/**
+ * Safely parses a `MAILDOCK_DRAG_MIME` payload into a validated, deduplicated array of IDs.
+ * Rejects malformed JSON, non-arrays, control characters, oversized payloads, and excess items.
+ */
+export function parseDraggedMessageIds(raw: string | null | undefined): string[] {
+  if (typeof raw !== "string") return [];
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed.length > MAX_DRAG_PAYLOAD_CHARS) return [];
+
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(trimmed);
+  } catch {
+    return [];
+  }
+
+  if (!Array.isArray(parsed)) return [];
+  const out: string[] = [];
+  const seen = new Set<string>();
+  for (const item of parsed) {
+    const safe = sanitizeMessageId(item);
+    if (!safe || seen.has(safe)) continue;
+    seen.add(safe);
+    out.push(safe);
+    if (out.length >= MAX_DRAGGED_MESSAGE_IDS) break;
+  }
+  return out;
+}
 
 function formatMailTime(ts: number, locale: Locale): string {
   const d = new Date(ts);
@@ -85,6 +179,8 @@ export function MessageListPane({
   onToggleCheckAll,
   onBatchAction,
   onToggleStar,
+  onDragMessagesStart,
+  onDragMessagesEnd,
 }: {
   title: string;
   messages: ClientMessageSummary[];
@@ -114,14 +210,60 @@ export function MessageListPane({
   onToggleCheckAll: () => void;
   onBatchAction: (action: "markRead" | "markUnread" | "archive" | "moveToTrash") => void;
   onToggleStar: (msg: ClientMessageSummary) => void;
+  onDragMessagesStart?: (ids: string[]) => void;
+  onDragMessagesEnd?: () => void;
 }) {
-  const { locale } = useMaildockPreferences();
+  const { locale, density } = useMaildockPreferences();
   const tr = getTranslator(locale);
   const allChecked = messages.length > 0 && messages.every((m) => checkedIds.has(m.id));
   const listScrollRef = useRef<HTMLDivElement>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
   const filterMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const [internalFilterOpen, setInternalFilterOpen] = useState(false);
+  const [draggingIdSet, setDraggingIdSet] = useState<ReadonlySet<string> | null>(null);
+
+  const estimatedRowHeight = ESTIMATED_ROW_HEIGHT_BY_DENSITY[density] ?? 88;
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const rowVirtualizer = useVirtualizer({
+    count: messages.length,
+    getScrollElement: () => listScrollRef.current,
+    estimateSize: () => estimatedRowHeight,
+    overscan: 8,
+    getItemKey: (index) => messages[index]?.id ?? index,
+  });
+
+  const prevDensityRef = useRef<Density>(density);
+  useEffect(() => {
+    if (prevDensityRef.current !== density) {
+      prevDensityRef.current = density;
+      rowVirtualizer.measure();
+    }
+  }, [density, rowVirtualizer]);
+
+  const prevSelectedIdRef = useRef<string | null>(selectedId);
+  useEffect(() => {
+    if (!selectedId || selectedId === prevSelectedIdRef.current) {
+      prevSelectedIdRef.current = selectedId;
+      return;
+    }
+    prevSelectedIdRef.current = selectedId;
+    const selectedIndex = messages.findIndex((m) => m.id === selectedId);
+    if (selectedIndex >= 0) {
+      rowVirtualizer.scrollToIndex(selectedIndex, { align: "auto" });
+    }
+  }, [messages, rowVirtualizer, selectedId]);
+
+  const virtualItems = rowVirtualizer.getVirtualItems();
+  const lastVirtualItemIndex =
+    virtualItems.length > 0 ? virtualItems[virtualItems.length - 1]!.index : -1;
+
+  useEffect(() => {
+    if (!hasMore || loadingMore || loading || !onLoadMore) return;
+    if (messages.length === 0 || lastVirtualItemIndex < 0) return;
+    if (lastVirtualItemIndex >= messages.length - 5) {
+      onLoadMore();
+    }
+  }, [hasMore, lastVirtualItemIndex, loading, loadingMore, messages.length, onLoadMore]);
 
   const isFilterMenuOpen = filterMenuOpen ?? internalFilterOpen;
   const setFilterMenuOpen = useCallback(
@@ -409,10 +551,10 @@ export function MessageListPane({
         )}
       </div>
 
-      {/* Scrollable Message Rows */}
+      {/* Scrollable Virtualized Message Rows */}
       <div
         ref={listScrollRef}
-        className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto overflow-x-hidden pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0"
+        className="flex-1 overflow-y-auto overflow-x-hidden pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0"
       >
         {loading && messages.length === 0 ? (
           <div className="p-6 text-center text-[12px] text-[var(--md-text-3)]">
@@ -442,154 +584,197 @@ export function MessageListPane({
             )}
           </div>
         ) : (
-          messages.map((msg) => {
-            const selected = msg.id === selectedId;
-            const checked = checkedIds.has(msg.id);
-            const senderLabel = msg.fromName || msg.fromAddress || tr("common.unknownSender");
-            const isUnread =
-              groupMode === "thread" && msg.threadUnreadCount !== undefined
-                ? msg.threadUnreadCount > 0
-                : !msg.isRead;
-            const threadCount = msg.threadCount ?? 1;
+          <div
+            style={{
+              height: `${rowVirtualizer.getTotalSize()}px`,
+              width: "100%",
+              position: "relative",
+            }}
+          >
+            {virtualItems.map((virtualRow) => {
+              const msg = messages[virtualRow.index];
+              if (!msg) return null;
 
-            return (
-              <div
-                key={msg.id}
-                role="button"
-                tabIndex={0}
-                onClick={() => onSelectMessage(msg)}
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelectMessage(msg);
-                  }
-                }}
-                style={{
-                  paddingTop: "var(--md-list-row-py)",
-                  paddingBottom: "var(--md-list-row-py)",
-                }}
-                className={`group relative cursor-pointer border-l-[3px] px-3 transition focus-visible:-outline-offset-[3px] ${
-                  selected
-                    ? "border-l-[var(--md-selected-bar)] bg-[var(--md-selected)]"
-                    : "border-l-transparent hover:bg-[var(--md-hover)]"
-                }`}
-              >
-                {/* Row 1: checkbox / unread dot / sender / thread badge / date */}
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleCheck(msg.id);
-                      }}
-                      className={`md-touch-visible -ml-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md transition md:-ml-1 md:min-h-[28px] md:min-w-[28px] ${
-                        checked
-                          ? "text-[var(--md-selected-bar)] opacity-100"
-                          : selected
-                            ? "text-[var(--md-text-2)] opacity-100"
-                            : "text-[var(--md-text-3)] opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
-                      }`}
-                      aria-label={tr("list.selectMessage")}
-                    >
-                      {checked ? (
-                        <CheckSquareIcon className="h-3.5 w-3.5" />
-                      ) : (
-                        <SquareIcon className="h-3.5 w-3.5" />
-                      )}
-                    </button>
+              const selected = msg.id === selectedId;
+              const checked = checkedIds.has(msg.id);
+              const isDragging = Boolean(draggingIdSet?.has(msg.id));
+              const senderLabel = msg.fromName || msg.fromAddress || tr("common.unknownSender");
+              const isUnread =
+                groupMode === "thread" && msg.threadUnreadCount !== undefined
+                  ? msg.threadUnreadCount > 0
+                  : !msg.isRead;
+              const threadCount = msg.threadCount ?? 1;
 
-                    {isUnread && (
-                      <span
-                        className="h-2 w-2 shrink-0 rounded-full bg-[var(--md-accent)]"
-                        title={tr("list.unread")}
-                      />
-                    )}
-                    <span
-                      className={`truncate text-[var(--md-font-size-base)] ${
-                        !isUnread
-                          ? "font-normal text-[var(--md-text-2)]"
-                          : "font-semibold text-[var(--md-text)]"
-                      }`}
-                    >
-                      {senderLabel}
-                    </span>
-                    {groupMode === "thread" && threadCount > 1 && (
-                      <span className="shrink-0 rounded-full border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0 text-[0.6875rem] font-semibold tabular-nums text-[var(--md-text-2)]">
-                        {threadCount}
-                      </span>
-                    )}
-                  </div>
-
-                  <span className="shrink-0 tabular-nums text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
-                    {formatMailTime(msg.dateMs, locale)}
-                  </span>
-                </div>
-
-                {/* Row 2: subject + icons */}
-                <div className="mt-1 flex items-center justify-between gap-2 pl-5">
-                  <span
-                    className={`truncate text-[var(--md-font-size-sm)] ${
-                      !isUnread
-                        ? "font-normal text-[var(--md-text)]"
-                        : "font-semibold text-[var(--md-text)]"
-                    }`}
+              return (
+                <div
+                  key={virtualRow.key}
+                  data-index={virtualRow.index}
+                  ref={rowVirtualizer.measureElement}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: "100%",
+                    transform: `translateY(${virtualRow.start}px)`,
+                  }}
+                  className="border-b border-[var(--md-border-soft)]"
+                >
+                  <div
+                    role="button"
+                    tabIndex={0}
+                    draggable={true}
+                    data-dragging={isDragging ? "true" : undefined}
+                    onDragStart={(e) => {
+                      const ids = resolveDraggedMessageIds(msg.id, checkedIds);
+                      if (ids.length === 0) {
+                        e.preventDefault();
+                        return;
+                      }
+                      e.dataTransfer.effectAllowed = "move";
+                      e.dataTransfer.setData(MAILDOCK_DRAG_MIME, serializeDraggedMessageIds(ids));
+                      e.dataTransfer.setData("text/plain", ids.join(","));
+                      setDraggingIdSet(new Set(ids));
+                      onDragMessagesStart?.(ids);
+                    }}
+                    onDragEnd={() => {
+                      setDraggingIdSet(null);
+                      onDragMessagesEnd?.();
+                    }}
+                    onClick={() => onSelectMessage(msg)}
+                    onKeyDown={(e) => {
+                      if (e.target !== e.currentTarget) return;
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        onSelectMessage(msg);
+                      }
+                    }}
+                    style={{
+                      paddingTop: "var(--md-list-row-py)",
+                      paddingBottom: "var(--md-list-row-py)",
+                    }}
+                    className={`group relative cursor-pointer border-l-[3px] px-3 transition focus-visible:-outline-offset-[3px] ${
+                      selected
+                        ? "border-l-[var(--md-selected-bar)] bg-[var(--md-selected)]"
+                        : "border-l-transparent hover:bg-[var(--md-hover)]"
+                    } ${isDragging ? "opacity-60 ring-1 ring-inset ring-[var(--md-accent)]/40" : ""}`}
                   >
-                    {msg.subject}
-                  </span>
+                    {/* Row 1: checkbox / unread dot / sender / thread badge / date */}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleCheck(msg.id);
+                          }}
+                          className={`md-touch-visible -ml-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md transition md:-ml-1 md:min-h-[28px] md:min-w-[28px] ${
+                            checked
+                              ? "text-[var(--md-selected-bar)] opacity-100"
+                              : selected
+                                ? "text-[var(--md-text-2)] opacity-100"
+                                : "text-[var(--md-text-3)] opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                          }`}
+                          aria-label={tr("list.selectMessage")}
+                        >
+                          {checked ? (
+                            <CheckSquareIcon className="h-3.5 w-3.5" />
+                          ) : (
+                            <SquareIcon className="h-3.5 w-3.5" />
+                          )}
+                        </button>
 
-                  <div className="flex shrink-0 items-center gap-1">
-                    {msg.snoozedUntil && (
-                      <ClockIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                    )}
-                    {msg.customFolder && (
-                      <FolderIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
-                    )}
-                    {msg.hasIcs && (
-                      <CalendarIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                    )}
-                    {msg.hasAttachments && (
-                      <PaperclipIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
-                    )}
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onToggleStar(msg);
-                      }}
-                      className="-mr-2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-0.5 transition hover:bg-[var(--md-hover)] md:-mr-1 md:min-h-[28px] md:min-w-[28px]"
-                      aria-label={msg.isStarred ? tr("list.unstar") : tr("list.star")}
-                    >
-                      <StarIcon
-                        filled={msg.isStarred}
-                        style={msg.isStarred ? { color: "var(--md-star)" } : undefined}
-                        className={`md-touch-visible h-3.5 w-3.5 transition-opacity ${
-                          msg.isStarred
-                            ? "opacity-100"
-                            : selected
-                              ? "text-[var(--md-text-2)] opacity-100"
-                              : "text-[var(--md-text-3)] opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                        {isUnread && (
+                          <span
+                            className="h-2 w-2 shrink-0 rounded-full bg-[var(--md-accent)]"
+                            title={tr("list.unread")}
+                          />
+                        )}
+                        <span
+                          className={`truncate text-[var(--md-font-size-base)] ${
+                            !isUnread
+                              ? "font-normal text-[var(--md-text-2)]"
+                              : "font-semibold text-[var(--md-text)]"
+                          }`}
+                        >
+                          {senderLabel}
+                        </span>
+                        {groupMode === "thread" && threadCount > 1 && (
+                          <span className="shrink-0 rounded-full border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0 text-[0.6875rem] font-semibold tabular-nums text-[var(--md-text-2)]">
+                            {threadCount}
+                          </span>
+                        )}
+                      </div>
+
+                      <span className="shrink-0 tabular-nums text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
+                        {formatMailTime(msg.dateMs, locale)}
+                      </span>
+                    </div>
+
+                    {/* Row 2: subject + icons */}
+                    <div className="mt-1 flex items-center justify-between gap-2 pl-5">
+                      <span
+                        className={`truncate text-[var(--md-font-size-sm)] ${
+                          !isUnread
+                            ? "font-normal text-[var(--md-text)]"
+                            : "font-semibold text-[var(--md-text)]"
                         }`}
+                      >
+                        {msg.subject}
+                      </span>
+
+                      <div className="flex shrink-0 items-center gap-1">
+                        {msg.snoozedUntil && (
+                          <ClockIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                        )}
+                        {msg.customFolder && (
+                          <FolderIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                        )}
+                        {msg.hasIcs && (
+                          <CalendarIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                        )}
+                        {msg.hasAttachments && (
+                          <PaperclipIcon className="h-3.5 w-3.5 text-[var(--md-text-3)]" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onToggleStar(msg);
+                          }}
+                          className="-mr-2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-0.5 transition hover:bg-[var(--md-hover)] md:-mr-1 md:min-h-[28px] md:min-w-[28px]"
+                          aria-label={msg.isStarred ? tr("list.unstar") : tr("list.star")}
+                        >
+                          <StarIcon
+                            filled={msg.isStarred}
+                            style={msg.isStarred ? { color: "var(--md-star)" } : undefined}
+                            className={`md-touch-visible h-3.5 w-3.5 transition-opacity ${
+                              msg.isStarred
+                                ? "opacity-100"
+                                : selected
+                                  ? "text-[var(--md-text-2)] opacity-100"
+                                  : "text-[var(--md-text-3)] opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Row 3: snippet + anti-collision colored account badge */}
+                    <div className="mt-1 flex items-center justify-between gap-2 pl-5">
+                      <span className="truncate text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
+                        {msg.snippet || tr("list.emptySnippet")}
+                      </span>
+                      <AccountBadge
+                        label={msg.accountDisplayName || msg.accountEmail}
+                        colorKey={msg.accountBadgeColor}
+                        isDark={isDark}
                       />
-                    </button>
+                    </div>
                   </div>
                 </div>
-
-                {/* Row 3: snippet + anti-collision colored account badge */}
-                <div className="mt-1 flex items-center justify-between gap-2 pl-5">
-                  <span className="truncate text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
-                    {msg.snippet || tr("list.emptySnippet")}
-                  </span>
-                  <AccountBadge
-                    label={msg.accountDisplayName || msg.accountEmail}
-                    colorKey={msg.accountBadgeColor}
-                    isDark={isDark}
-                  />
-                </div>
-              </div>
-            );
-          })
+              );
+            })}
+          </div>
         )}
 
         {/* Pagination Footer: IntersectionObserver sentinel + Load More + Fetch Older from Server */}

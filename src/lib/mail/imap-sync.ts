@@ -12,10 +12,11 @@ import { getStoragePaths, SecurityConfigError } from "@/lib/security/config-isol
 import { decryptSecret } from "@/lib/security/crypto";
 import { getValidOAuthAccessToken, OAuthError } from "@/lib/security/oauth";
 import { resolveAndPinHost, SsrfBlockedError } from "@/lib/security/ssrf";
+import type { RemoteFolderMeta } from "@/lib/v22-types";
 import { upsertContactsFromAddresses } from "./contact-service";
 import { parseRawEmail } from "./parser";
 import { applyRulesToMessage, listRules, precompileRulesRegexCache } from "./rule-service";
-import { evictAttachmentsLruIfNeeded } from "./storage-service";
+import { evictAttachmentsLruIfNeeded, resolveSafeAttachmentPath } from "./storage-service";
 import { resolveThreadIdForInsert } from "./threading";
 import {
   buildImapClientInfo,
@@ -51,14 +52,22 @@ export interface SyncAccountOptions {
   loadOlder?: boolean;
   olderWindowDays?: number;
   olderBatchSize?: number;
+  createImapClient?: typeof createConfiguredImapClient;
 }
 
 export interface SyncFolderReport {
   remotePath: string;
   role: FolderRole;
   fetchedCount: number;
+  expungedCount?: number;
   lastUid: number;
   uidValidity: number;
+}
+
+export interface ReconcileExpungedResult {
+  removedCount: number;
+  removedMessageIds: string[];
+  removedAttachmentFiles: number;
 }
 
 export interface SyncAccountResult {
@@ -435,20 +444,179 @@ export async function testImapConnection(
   return verifyImapCredentials(creds, options);
 }
 
-function removeAttachmentsFiles(storageKeys: Array<string | null>): void {
+function removeAttachmentsFiles(storageKeys: Array<string | null>): number {
   const { attachmentsDir } = getStoragePaths();
+  let removed = 0;
   for (const key of storageKeys) {
     if (!key) continue;
-    const safeKey = path.basename(key);
-    const fullPath = path.join(attachmentsDir, safeKey);
-    if (fs.existsSync(fullPath)) {
+    const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
+    if (resolved.ok) {
       try {
-        fs.unlinkSync(fullPath);
+        fs.unlinkSync(/*turbopackIgnore: true*/ resolved.filePath);
+        removed += 1;
       } catch {
         // Ignore cleanup failure
       }
     }
   }
+  return removed;
+}
+
+/**
+ * Extracts non-system remote IMAP folder metadata (`role === "custom"`) for storage
+ * in `accounts.remote_folders_json`, excluding container-only `\Noselect` mailboxes.
+ */
+export function extractRemoteCustomFolders(
+  provider: string,
+  remoteList: ReadonlyArray<{
+    path: string;
+    delimiter?: string | null;
+    specialUse?: string | null;
+    flags?: Set<string> | ReadonlyArray<string>;
+  }>
+): RemoteFolderMeta[] {
+  const MAX_CUSTOM_FOLDERS = 200;
+  const byPath = new Map<string, RemoteFolderMeta>();
+
+  for (const mb of remoteList) {
+    if (!mb.path || !mb.path.trim()) continue;
+    const flagList = mb.flags ? Array.from(mb.flags) : [];
+    const isNoselect = flagList.some((f) => f.toLowerCase() === "\\noselect");
+    if (isNoselect) continue;
+
+    const mapping = mapRemoteFolderToRole({
+      provider,
+      remotePath: mb.path,
+      specialUse: mb.specialUse,
+    });
+    if (mapping.role !== "custom") continue;
+
+    const delimiter = mb.delimiter || "/";
+    const segments = mapping.decodedPath
+      .split(delimiter)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const leafName = segments.length > 0 ? segments[segments.length - 1]! : mapping.decodedPath;
+
+    if (!byPath.has(mapping.remotePath)) {
+      byPath.set(mapping.remotePath, {
+        path: mapping.remotePath,
+        name: leafName,
+        role: null,
+        delimiter,
+      });
+    }
+  }
+
+  return Array.from(byPath.values())
+    .sort((a, b) => a.path.localeCompare(b.path))
+    .slice(0, MAX_CUSTOM_FOLDERS);
+}
+
+/**
+ * Reconciles locally cached IMAP messages against the remote mailbox's currently existing UIDs
+ * within `[minSyncedUid, maxSyncedUid]`.
+ *
+ * Safety invariants:
+ * - Strictly targets rows with `imap_uid IS NOT NULL` inside `[minSyncedUid, maxSyncedUid]`
+ *   for the exact `(accountId, remoteFolder)` pair.
+ * - NEVER touches `imap_uid IS NULL` records (local drafts, pending sent mail, demo records).
+ * - Cleans matching FTS5 entries and ONLY unreferenced, re-fetchable cached attachment files
+ *   (preserving local sent/draft attachment files).
+ */
+export function reconcileExpungedFolderMessages(
+  ctx: DbContext,
+  params: {
+    accountId: string;
+    remoteFolder: string;
+    remoteExistingUids: ReadonlySet<number>;
+    minSyncedUid: number;
+    maxSyncedUid: number;
+  }
+): ReconcileExpungedResult {
+  if (
+    !Number.isInteger(params.minSyncedUid) ||
+    !Number.isInteger(params.maxSyncedUid) ||
+    params.minSyncedUid <= 0 ||
+    params.maxSyncedUid < params.minSyncedUid
+  ) {
+    return { removedCount: 0, removedMessageIds: [], removedAttachmentFiles: 0 };
+  }
+
+  const localSyncedRows = ctx.db
+    .select({
+      id: messages.id,
+      imapUid: messages.imapUid,
+      folderRole: messages.folderRole,
+    })
+    .from(messages)
+    .where(
+      and(
+        eq(messages.accountId, params.accountId),
+        eq(messages.remoteFolder, params.remoteFolder),
+        isNotNull(messages.imapUid)
+      )
+    )
+    .all();
+
+  const zombies = localSyncedRows.filter(
+    (row) =>
+      row.imapUid !== null &&
+      row.imapUid >= params.minSyncedUid &&
+      row.imapUid <= params.maxSyncedUid &&
+      !params.remoteExistingUids.has(row.imapUid)
+  );
+
+  if (zombies.length === 0) {
+    return { removedCount: 0, removedMessageIds: [], removedAttachmentFiles: 0 };
+  }
+
+  const zombieIds = zombies.map((z) => z.id);
+  // Protect local sent & draft attachment files; collect only re-fetchable cached attachment keys
+  const purgeableCacheZombieIds = zombies
+    .filter((z) => z.folderRole !== "sent" && z.folderRole !== "drafts")
+    .map((z) => z.id);
+
+  const candidateStorageKeys: string[] = [];
+  if (purgeableCacheZombieIds.length > 0) {
+    const attRows = ctx.db
+      .select({ storageKey: attachments.storageKey })
+      .from(attachments)
+      .where(inArray(attachments.messageId, purgeableCacheZombieIds))
+      .all();
+    for (const row of attRows) {
+      if (row.storageKey) candidateStorageKeys.push(row.storageKey);
+    }
+  }
+
+  ctx.sqlite.transaction(() => {
+    for (const id of zombieIds) {
+      deleteMessageFts(ctx, id);
+      ctx.db.delete(messages).where(eq(messages.id, id)).run();
+    }
+  })();
+
+  let removedAttachmentFiles = 0;
+  if (candidateStorageKeys.length > 0) {
+    const uniqueKeys = Array.from(new Set(candidateStorageKeys));
+    const stillReferenced = new Set(
+      ctx.db
+        .select({ storageKey: attachments.storageKey })
+        .from(attachments)
+        .where(inArray(attachments.storageKey, uniqueKeys))
+        .all()
+        .map((r) => r.storageKey)
+        .filter((k): k is string => Boolean(k))
+    );
+    const unreferencedKeys = uniqueKeys.filter((k) => !stillReferenced.has(k));
+    removedAttachmentFiles = removeAttachmentsFiles(unreferencedKeys);
+  }
+
+  return {
+    removedCount: zombieIds.length,
+    removedMessageIds: zombieIds,
+    removedAttachmentFiles,
+  };
 }
 
 function writeAttachmentFile(content: Buffer): string {
@@ -586,6 +754,7 @@ async function syncSingleFolder(
     : (options.maxInitialMessages ?? 100);
   const lock = await client.getMailboxLock(folderRow.remotePath);
   let fetchedCount = 0;
+  let expungedCount = 0;
   let finalLastUid = folderRow.lastUid;
   let finalUidValidity = folderRow.uidValidity;
   const newlySyncedEntries: NewlySyncedMessageEntry[] = [];
@@ -1056,6 +1225,98 @@ async function syncSingleFolder(
       }
     }
 
+    // Reconcile remotely expunged / moved-away UIDs within the already-synced UID range
+    // (never touches imapUid IS NULL local drafts, pending sent mail, or demo records).
+    if (!options.loadOlder) {
+      const uidBounds = ctx.sqlite
+        .prepare(
+          `SELECT MIN(imap_uid) AS minUid, MAX(imap_uid) AS maxUid
+           FROM messages
+           WHERE account_id = ? AND remote_folder = ? AND imap_uid IS NOT NULL`
+        )
+        .get(account.id, folderRow.remotePath) as
+        | { minUid: number | null; maxUid: number | null }
+        | undefined;
+
+      const mailboxExists = mailbox.exists;
+      if (
+        typeof mailboxExists === "number" &&
+        Number.isInteger(mailboxExists) &&
+        mailboxExists >= 0 &&
+        uidBounds?.minUid &&
+        uidBounds.maxUid &&
+        uidBounds.minUid > 0 &&
+        uidBounds.maxUid >= uidBounds.minUid
+      ) {
+        try {
+          let remoteExistingUids: Set<number> | null = null;
+          if (mailboxExists === 0) {
+            remoteExistingUids = new Set<number>();
+          } else {
+            let hitMessageLimit = false;
+            const searchOptions = {
+              uid: true,
+              strict: true,
+              onMessageLimit: () => {
+                hitMessageLimit = true;
+              },
+            } as Parameters<ImapFlow["search"]>[1];
+
+            const existingSearch = await client.search(
+              { uid: `${uidBounds.minUid}:${uidBounds.maxUid}` },
+              searchOptions
+            );
+
+            if (hitMessageLimit) {
+              logger.warn("Skipped remote expunge reconciliation due to IMAP MESSAGELIMIT truncation", {
+                accountId: account.id,
+                role: folderRow.role,
+              });
+            } else if (Array.isArray(existingSearch)) {
+              const validUids = existingSearch.filter((uid) => Number.isInteger(uid) && uid > 0);
+              if (validUids.length === 0) {
+                logger.warn(
+                  "Skipped remote expunge reconciliation because SEARCH returned empty while mailbox.exists > 0",
+                  {
+                    accountId: account.id,
+                    role: folderRow.role,
+                    mailboxExists,
+                  }
+                );
+              } else {
+                remoteExistingUids = new Set(validUids);
+              }
+            }
+          }
+
+          if (remoteExistingUids !== null) {
+            const reconciled = reconcileExpungedFolderMessages(ctx, {
+              accountId: account.id,
+              remoteFolder: folderRow.remotePath,
+              remoteExistingUids,
+              minSyncedUid: uidBounds.minUid,
+              maxSyncedUid: uidBounds.maxUid,
+            });
+            expungedCount = reconciled.removedCount;
+            if (reconciled.removedCount > 0) {
+              logger.info("Reconciled remotely expunged IMAP messages", {
+                accountId: account.id,
+                role: folderRow.role,
+                removedCount: reconciled.removedCount,
+                removedAttachmentFiles: reconciled.removedAttachmentFiles,
+              });
+            }
+          }
+        } catch (expungeErr) {
+          logger.warn("Skipped non-fatal remote expunge reconciliation for folder", {
+            accountId: account.id,
+            role: folderRow.role,
+            reason: formatSafeImapError(expungeErr),
+          });
+        }
+      }
+    }
+
     // Refresh recent flags (\Seen / \Flagged) on up to 50 already-cached UIDs in this folder
     const newlySyncedIdSet = new Set(newlySyncedEntries.map((e) => e.messageId));
     const recentCached = ctx.db
@@ -1130,6 +1391,7 @@ async function syncSingleFolder(
     remotePath: folderRow.remotePath,
     role: folderRow.role as FolderRole,
     fetchedCount,
+    expungedCount,
     lastUid: finalLastUid,
     uidValidity: finalUidValidity,
   };
@@ -1152,9 +1414,10 @@ async function runSyncAccountOnce(
     .run();
 
   try {
+    const clientFactory = options.createImapClient ?? createConfiguredImapClient;
     const result = await withRetry(
       async () => {
-        const client = await createConfiguredImapClient(account, {
+        const client = await clientFactory(account, {
           allowLoopbackMock: options.allowLoopbackMock,
           tlsExtraCa: options.tlsExtraCa,
         });
@@ -1174,6 +1437,17 @@ async function runSyncAccountOnce(
             const row = upsertFolderRecord(ctx, account.id, mapping, mb.delimiter || "/");
             upsertedFolders.push(row);
           }
+
+          // Persist discovered non-system remote IMAP folders metadata onto accounts.remote_folders_json
+          const remoteCustomFolders = extractRemoteCustomFolders(account.provider, remoteList);
+          ctx.db
+            .update(accounts)
+            .set({
+              remoteFoldersJson: JSON.stringify(remoteCustomFolders),
+              updatedAt: Date.now(),
+            })
+            .where(eq(accounts.id, account.id))
+            .run();
 
           // For Gmail, skip syncing [Gmail]/All Mail by default to prevent duplicate copies
           // while still keeping [Gmail]/All Mail registered in folders for archive operations.
@@ -1360,6 +1634,160 @@ export async function appendSentMessageToImap(
         : null;
 
     return { remoteFolder: targetPath, imapUid };
+  } finally {
+    try {
+      await client.logout();
+    } catch {
+      client.close();
+    }
+  }
+}
+
+/**
+ * Best-effort IMAP APPEND of an RFC 822 draft message into the account's remote Drafts mailbox.
+ * Optionally removes a previous remote draft UID so editing a draft does not leave duplicates.
+ */
+export async function appendDraftMessageToImap(
+  account: AccountRow,
+  rawMime: Buffer,
+  options: {
+    replaceRemoteFolder?: string | null;
+    replaceImapUid?: number | null;
+    messageIdHeader?: string | null;
+    allowLoopbackMock?: boolean;
+    tlsExtraCa?: string;
+    createImapClient?: typeof createConfiguredImapClient;
+  } = {}
+): Promise<{ remoteFolder: string; imapUid: number | null }> {
+  const ctx = getDbContext();
+  const factory = options.createImapClient ?? createConfiguredImapClient;
+  const client = await factory(account, {
+    allowLoopbackMock: options.allowLoopbackMock,
+    tlsExtraCa: options.tlsExtraCa,
+  });
+
+  try {
+    await client.connect();
+    await ensurePostAuthImapId(client, account);
+
+    let draftsFolder = ctx.db
+      .select()
+      .from(folders)
+      .where(and(eq(folders.accountId, account.id), eq(folders.role, "drafts")))
+      .get();
+
+    if (!draftsFolder) {
+      const remoteList = await client.list();
+      for (const mb of remoteList) {
+        const mapping = mapRemoteFolderToRole({
+          provider: account.provider,
+          remotePath: mb.path,
+          specialUse: mb.specialUse,
+        });
+        const row = upsertFolderRecord(ctx, account.id, mapping, mb.delimiter || "/");
+        if (!draftsFolder && row.role === "drafts") {
+          draftsFolder = row;
+        }
+      }
+    }
+
+    const targetPath = draftsFolder?.remotePath || "Drafts";
+
+    // Append the revised draft FIRST so a failed APPEND never destroys the existing remote draft
+    const appendRes = await client.append(targetPath, rawMime, ["\\Draft", "\\Seen"]);
+    if (!appendRes) {
+      throw new Error("远端草稿追加失败，已保留原草稿。");
+    }
+
+    let imapUid =
+      typeof appendRes === "object" &&
+      "uid" in appendRes &&
+      typeof appendRes.uid === "number" &&
+      Number.isInteger(appendRes.uid) &&
+      appendRes.uid > 0
+        ? appendRes.uid
+        : null;
+
+    if (imapUid === null && options.messageIdHeader) {
+      try {
+        const destLock = await client.getMailboxLock(targetPath);
+        try {
+          const hits = await client.search(
+            { header: { "message-id": options.messageIdHeader } },
+            { uid: true }
+          );
+          if (Array.isArray(hits) && hits.length > 0) {
+            imapUid = Math.max(...hits);
+          }
+        } finally {
+          destLock.release();
+        }
+      } catch {
+        // Non-fatal fallback UID lookup failure
+      }
+    }
+
+    // Best-effort removal of superseded remote draft copy ONLY after APPEND succeeds
+    // and never if the old UID matches the newly appended UID in the same folder.
+    if (
+      options.replaceRemoteFolder &&
+      typeof options.replaceImapUid === "number" &&
+      Number.isInteger(options.replaceImapUid) &&
+      options.replaceImapUid > 0 &&
+      !(options.replaceRemoteFolder === targetPath && imapUid !== null && options.replaceImapUid === imapUid)
+    ) {
+      try {
+        const oldLock = await client.getMailboxLock(options.replaceRemoteFolder);
+        try {
+          await client.messageDelete(options.replaceImapUid, { uid: true });
+        } finally {
+          oldLock.release();
+        }
+      } catch {
+        // Non-fatal: revised draft is already safely appended on server
+      }
+    }
+
+    return { remoteFolder: targetPath, imapUid };
+  } finally {
+    try {
+      await client.logout();
+    } catch {
+      client.close();
+    }
+  }
+}
+
+/**
+ * Best-effort IMAP deletion of a remote draft message by `(remoteFolder, imapUid)`.
+ */
+export async function deleteDraftMessageFromImap(
+  account: AccountRow,
+  remoteFolder: string,
+  imapUid: number,
+  options: {
+    allowLoopbackMock?: boolean;
+    tlsExtraCa?: string;
+    createImapClient?: typeof createConfiguredImapClient;
+  } = {}
+): Promise<{ deleted: boolean }> {
+  const factory = options.createImapClient ?? createConfiguredImapClient;
+  const client = await factory(account, {
+    allowLoopbackMock: options.allowLoopbackMock,
+    tlsExtraCa: options.tlsExtraCa,
+  });
+
+  try {
+    await client.connect();
+    await ensurePostAuthImapId(client, account);
+
+    const lock = await client.getMailboxLock(remoteFolder);
+    try {
+      const deleted = await client.messageDelete(imapUid, { uid: true });
+      return { deleted: Boolean(deleted) };
+    } finally {
+      lock.release();
+    }
   } finally {
     try {
       await client.logout();

@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { parseStructuredSearchQuery } from "@/lib/client/search-query";
 import { listMessages, type MessageGroupBy } from "@/lib/mail/message-service";
 import { guardReadRequest } from "@/lib/security/http-guard";
 
@@ -96,35 +97,89 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "不支持的文件夹参数" }, { status: 400 });
   }
 
-  const from = url.searchParams.get("from")?.trim() || undefined;
-  if (from && from.length > 254) {
+  const explicitFrom = url.searchParams.get("from")?.trim() || undefined;
+  if (explicitFrom && explicitFrom.length > 254) {
     return NextResponse.json({ error: "发件人筛选条件过长" }, { status: 400 });
   }
 
-  const dateFrom = parseDateParamMs(url.searchParams.get("dateFrom"), false);
-  const dateTo = parseDateParamMs(url.searchParams.get("dateTo"), true);
-  if (dateFrom === null || dateTo === null) {
+  const explicitTo = url.searchParams.get("to")?.trim() || undefined;
+  if (explicitTo && explicitTo.length > 254) {
+    return NextResponse.json({ error: "收件人筛选条件过长" }, { status: 400 });
+  }
+
+  const explicitDateFrom = parseDateParamMs(url.searchParams.get("dateFrom"), false);
+  const explicitDateTo = parseDateParamMs(url.searchParams.get("dateTo"), true);
+  if (explicitDateFrom === null || explicitDateTo === null) {
     return NextResponse.json({ error: "日期筛选参数 dateFrom 或 dateTo 格式无效" }, { status: 400 });
   }
 
-  const customFolder = url.searchParams.get("customFolder")?.trim() || undefined;
-  if (customFolder && customFolder.length > 120) {
+  const explicitCustomFolder = url.searchParams.get("customFolder")?.trim() || undefined;
+  if (explicitCustomFolder && explicitCustomFolder.length > 120) {
     return NextResponse.json({ error: "自定义文件夹参数长度超出限制" }, { status: 400 });
   }
 
-  const unreadOnly = url.searchParams.get("unread") === "1";
-  const starredOnly = url.searchParams.get("starred") === "1";
-  const hasAttachments = url.searchParams.get("attachments") === "1";
+  const explicitUnread = url.searchParams.get("unread") === "1";
+  const explicitStarred = url.searchParams.get("starred") === "1";
+  const explicitHasAttachments = url.searchParams.get("attachments") === "1";
+
+  const parsedQuery = query !== undefined ? parseStructuredSearchQuery(query) : null;
+  const hasStructuredOps = Boolean(
+    parsedQuery &&
+      (parsedQuery.from ||
+        parsedQuery.to ||
+        parsedQuery.hasAttachment ||
+        parsedQuery.isUnread ||
+        parsedQuery.isStarred ||
+        parsedQuery.after !== undefined ||
+        parsedQuery.before !== undefined ||
+        parsedQuery.inFolder)
+  );
+
+  const effectiveQuery = parsedQuery ? parsedQuery.text || undefined : undefined;
+  const from = explicitFrom ?? parsedQuery?.from;
+  const to = explicitTo ?? parsedQuery?.to;
+  if (from && from.length > 254) {
+    return NextResponse.json({ error: "发件人筛选条件过长" }, { status: 400 });
+  }
+  if (to && to.length > 254) {
+    return NextResponse.json({ error: "收件人筛选条件过长" }, { status: 400 });
+  }
+
+  const dateFrom = explicitDateFrom ?? parsedQuery?.after;
+  const dateTo = explicitDateTo ?? parsedQuery?.before;
+  const unreadOnly = explicitUnread || Boolean(parsedQuery?.isUnread);
+  const starredOnly = explicitStarred || Boolean(parsedQuery?.isStarred);
+  const hasAttachments = explicitHasAttachments || Boolean(parsedQuery?.hasAttachment);
+
+  let effectiveFolder = folder;
+  let customFolder = explicitCustomFolder;
+  if (parsedQuery?.inFolder) {
+    const inLower = parsedQuery.inFolder.toLowerCase();
+    if (ALLOWED_QUERY_FOLDERS.has(inLower)) {
+      effectiveFolder = inLower;
+      customFolder = undefined;
+    } else if (parsedQuery.inFolder.length <= 120) {
+      effectiveFolder = undefined;
+      customFolder = parsedQuery.inFolder;
+    } else {
+      return NextResponse.json({ error: "自定义文件夹参数长度超出限制" }, { status: 400 });
+    }
+  } else if (!effectiveFolder && !customFolder && hasStructuredOps && !effectiveQuery) {
+    // Operator-only search without an explicit folder scopes across all non-trash/junk folders,
+    // matching cross-account FTS5 search behavior.
+    effectiveFolder = "all";
+  }
 
   try {
     const data = listMessages({
-      query,
+      query: effectiveQuery,
       accountId,
-      folder,
+      folder: effectiveFolder,
       unreadOnly,
       starredOnly,
       hasAttachments,
       from,
+      to,
       dateFrom,
       dateTo,
       customFolder,

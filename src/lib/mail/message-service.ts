@@ -4,6 +4,8 @@ import { and, desc, eq, gt, gte, inArray, isNotNull, isNull, lte, ne, notInArray
 import { getDbContext } from "@/db";
 import { accounts, appSettings, attachments, messages, type AccountRow, type MessageRow } from "@/db/schema";
 import { deleteMessageFts, searchMessageIdsFts, upsertMessageFts } from "@/db/search";
+import { isDemoMode } from "@/lib/demo-mode";
+import { logger } from "@/lib/logger";
 import { getPresetById, type AccountBadgeColorKey } from "@/lib/presets";
 import {
   INLINE_RASTER_MIMES,
@@ -19,6 +21,12 @@ import {
 } from "@/lib/security/email-sanitizer";
 import type { IcsEventSummary, ThreadParticipant, ThreadSummary } from "@/lib/v2-types";
 import { validateCustomFolderName } from "./custom-folder";
+import {
+  appendDraftMessageToImap,
+  deleteDraftMessageFromImap,
+  formatSafeImapError,
+  type createConfiguredImapClient,
+} from "./imap-sync";
 import { buildSnippet, type EmailAddressEntry } from "./parser";
 import { resolveSafeAttachmentPath, touchAttachmentLastAccessed } from "./storage-service";
 import {
@@ -103,6 +111,7 @@ export interface ListMessagesParams {
   starredOnly?: boolean;
   hasAttachments?: boolean;
   from?: string;
+  to?: string;
   dateFrom?: number;
   dateTo?: number;
   customFolder?: string;
@@ -293,6 +302,20 @@ function safeParseAddresses(rawJson: string): EmailAddressEntry[] {
   }
 }
 
+function matchesRecipientFilter(toJson: string, toFilter: string): boolean {
+  const needle = toFilter.trim().toLowerCase();
+  if (!needle) return true;
+  const entries = safeParseAddresses(toJson);
+  if (entries.length === 0) {
+    return toJson.toLowerCase().includes(needle);
+  }
+  return entries.some(
+    (entry) =>
+      (entry.address || "").toLowerCase().includes(needle) ||
+      (entry.name || "").toLowerCase().includes(needle)
+  );
+}
+
 function safeParseIcsJson(rawJson: string | null): IcsEventSummary | null {
   if (!rawJson) return null;
   try {
@@ -363,6 +386,17 @@ function buildSqlFilterConditions(
       sql`LOWER(${messages.fromName}) LIKE ${likePattern} ESCAPE '\\'`
     );
     if (fromCond) conditions.push(fromCond);
+  }
+  if (params.to && params.to.trim()) {
+    const escaped = params.to.trim().toLowerCase().replace(/[\\%_]/g, "\\$&");
+    const likePattern = `%${escaped}%`;
+    conditions.push(
+      sql`(CASE WHEN json_valid(${messages.toJson}) THEN EXISTS (
+        SELECT 1 FROM json_each(${messages.toJson}) je
+        WHERE LOWER(COALESCE(json_extract(je.value, '$.address'), '')) LIKE ${likePattern} ESCAPE '\\'
+           OR LOWER(COALESCE(json_extract(je.value, '$.name'), '')) LIKE ${likePattern} ESCAPE '\\'
+      ) ELSE LOWER(${messages.toJson}) LIKE ${likePattern} ESCAPE '\\' END)`
+    );
   }
   if (typeof params.dateFrom === "number" && Number.isFinite(params.dateFrom)) {
     conditions.push(gte(messages.dateMs, params.dateFrom));
@@ -439,6 +473,17 @@ function buildRawSqlWhere(
       "(LOWER(m.from_address) LIKE @fromLike ESCAPE '\\' OR LOWER(m.from_name) LIKE @fromLike ESCAPE '\\')"
     );
     bindParams.fromLike = `%${escaped}%`;
+  }
+  if (params.to && params.to.trim()) {
+    const escaped = params.to.trim().toLowerCase().replace(/[\\%_]/g, "\\$&");
+    clauses.push(
+      `(CASE WHEN json_valid(m.to_json) THEN EXISTS (
+        SELECT 1 FROM json_each(m.to_json) je
+        WHERE LOWER(COALESCE(json_extract(je.value, '$.address'), '')) LIKE @toLike ESCAPE '\\'
+           OR LOWER(COALESCE(json_extract(je.value, '$.name'), '')) LIKE @toLike ESCAPE '\\'
+      ) ELSE LOWER(m.to_json) LIKE @toLike ESCAPE '\\' END)`
+    );
+    bindParams.toLike = `%${escaped}%`;
   }
   if (typeof params.dateFrom === "number" && Number.isFinite(params.dateFrom)) {
     clauses.push("m.date_ms >= @dateFrom");
@@ -583,8 +628,9 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
 
   // FTS5 search path (both flat and thread mode fetch bounded hit IDs and lightweight columns only)
   if (params.query && params.query.trim()) {
-    const ftsLimit = groupBy === "thread" ? 500 : limit;
-    const ftsOffset = groupBy === "thread" ? 0 : offset;
+    const needsPostFilter = isSnoozedView || Boolean(params.to && params.to.trim());
+    const ftsLimit = groupBy === "thread" || needsPostFilter ? 500 : limit;
+    const ftsOffset = groupBy === "thread" || needsPostFilter ? 0 : offset;
     const ftsResult = searchMessageIdsFts(ctx, {
       query: params.query,
       accountId: params.accountId,
@@ -631,15 +677,20 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
           m.folderRole !== "junk"
       );
     }
+    if (params.to && params.to.trim()) {
+      const toFilter = params.to;
+      orderedRows = orderedRows.filter((m) => matchesRecipientFilter(m.toJson, toFilter));
+    }
 
     if (groupBy === "message") {
+      const pagedRows = needsPostFilter ? orderedRows.slice(offset, offset + limit) : orderedRows;
       return {
-        total: isSnoozedView ? orderedRows.length : ftsResult.total,
+        total: needsPostFilter ? orderedRows.length : ftsResult.total,
         unreadInboxCount,
         folderCounts,
         customFolders,
         groupBy: "message",
-        messages: orderedRows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
+        messages: pagedRows.map((m) => toSummaryDto(m, accountMap.get(m.accountId))),
       };
     }
 
@@ -1396,4 +1447,229 @@ export function permanentlyDeleteMessage(
   }
 
   return { deleted: true };
+}
+
+export interface SyncDraftToRemoteImapOptions {
+  action?: "save" | "delete";
+  allowLoopbackMock?: boolean;
+  tlsExtraCa?: string;
+  createImapClient?: typeof createConfiguredImapClient;
+  /** Optional metadata when deleting a draft whose local row has already been removed. */
+  accountId?: string;
+  remoteFolder?: string | null;
+  imapUid?: number | null;
+}
+
+export interface SyncDraftToRemoteImapResult {
+  ok: boolean;
+  synced: boolean;
+  skippedReason?: string;
+  remoteFolder?: string;
+  imapUid?: number | null;
+  error?: string;
+}
+
+function isDemoAccountRow(account: AccountRow): boolean {
+  return (
+    account.id.startsWith("demo-") ||
+    !account.encryptedSecret ||
+    account.imapHost.toLowerCase().endsWith(".invalid")
+  );
+}
+
+function sanitizeHeaderValue(raw: string): string {
+  return raw.replace(/[\r\n\0]+/g, " ").trim();
+}
+
+function encodeRfc2047Utf8(raw: string): string {
+  const clean = sanitizeHeaderValue(raw);
+  if (!clean) return "";
+  if (/^[\x20-\x7e]*$/.test(clean)) return clean;
+  return `=?UTF-8?B?${Buffer.from(clean, "utf8").toString("base64")}?=`;
+}
+
+function buildDraftRawMime(params: {
+  fromName: string;
+  fromAddress: string;
+  to: EmailAddressEntry[];
+  cc: EmailAddressEntry[];
+  subject: string;
+  textBody: string;
+  messageId: string;
+  inReplyTo?: string | null;
+  references?: string | null;
+  dateMs: number;
+}): Buffer {
+  const fromAddr = sanitizeHeaderValue(params.fromAddress);
+  const fromHeader = params.fromName.trim()
+    ? `${encodeRfc2047Utf8(params.fromName)} <${fromAddr}>`
+    : `<${fromAddr}>`;
+  const formatAddrList = (list: EmailAddressEntry[]) =>
+    list
+      .map((e) => sanitizeHeaderValue(e.address))
+      .filter(Boolean)
+      .join(", ");
+
+  const headers: string[] = [
+    `From: ${fromHeader}`,
+    `Date: ${new Date(params.dateMs).toUTCString()}`,
+    `Message-ID: ${sanitizeHeaderValue(params.messageId)}`,
+    `Subject: ${encodeRfc2047Utf8(params.subject)}`,
+  ];
+
+  const toLine = formatAddrList(params.to);
+  if (toLine) headers.push(`To: ${toLine}`);
+  const ccLine = formatAddrList(params.cc);
+  if (ccLine) headers.push(`Cc: ${ccLine}`);
+  if (params.inReplyTo) headers.push(`In-Reply-To: ${sanitizeHeaderValue(params.inReplyTo)}`);
+  if (params.references) headers.push(`References: ${sanitizeHeaderValue(params.references)}`);
+
+  headers.push("MIME-Version: 1.0");
+  headers.push("Content-Type: text/plain; charset=utf-8");
+  headers.push("Content-Transfer-Encoding: base64");
+
+  const bodyB64 = Buffer.from(params.textBody || "", "utf8")
+    .toString("base64")
+    .replace(/.{1,76}/g, "$&\r\n")
+    .trimEnd();
+
+  return Buffer.from(`${headers.join("\r\n")}\r\n\r\n${bodyB64}\r\n`, "utf8");
+}
+
+/**
+ * Best-effort optional helper to synchronize a saved or deleted draft with the account's
+ * remote IMAP Drafts folder.
+ *
+ * - Skips silently for Demo mode / Demo accounts.
+ * - Never throws or blocks local draft persistence when offline or when IMAP rejects the request.
+ * - Logs strictly redacted diagnostics (never draft subjects, bodies, recipients, or secrets).
+ */
+export async function syncDraftToRemoteImap(
+  draftId: string,
+  options: SyncDraftToRemoteImapOptions = {}
+): Promise<SyncDraftToRemoteImapResult> {
+  const action = options.action ?? "save";
+  if (isDemoMode()) {
+    return { ok: true, synced: false, skippedReason: "demo_mode" };
+  }
+
+  const ctx = getDbContext();
+  const draftRow = ctx.db
+    .select()
+    .from(messages)
+    .where(and(eq(messages.id, draftId), eq(messages.folderRole, "drafts")))
+    .get();
+
+  const resolvedAccountId = draftRow?.accountId ?? options.accountId;
+  if (!resolvedAccountId) {
+    return { ok: false, synced: false, skippedReason: "not_found" };
+  }
+
+  const account = ctx.db.select().from(accounts).where(eq(accounts.id, resolvedAccountId)).get();
+  if (!account) {
+    return { ok: false, synced: false, skippedReason: "account_not_found" };
+  }
+  if (isDemoAccountRow(account)) {
+    return { ok: true, synced: false, skippedReason: "demo_account" };
+  }
+
+  try {
+    if (action === "delete") {
+      const targetFolder = options.remoteFolder ?? draftRow?.remoteFolder ?? null;
+      const targetUid = options.imapUid ?? draftRow?.imapUid ?? null;
+      if (!targetFolder || typeof targetUid !== "number" || !Number.isInteger(targetUid) || targetUid <= 0) {
+        return { ok: true, synced: false, skippedReason: "local_only" };
+      }
+
+      const res = await deleteDraftMessageFromImap(account, targetFolder, targetUid, {
+        allowLoopbackMock: options.allowLoopbackMock,
+        tlsExtraCa: options.tlsExtraCa,
+        createImapClient: options.createImapClient,
+      });
+
+      return {
+        ok: true,
+        synced: res.deleted,
+        remoteFolder: targetFolder,
+        imapUid: null,
+      };
+    }
+
+    if (!draftRow) {
+      return { ok: false, synced: false, skippedReason: "not_found" };
+    }
+
+    const draftMessageId =
+      draftRow.messageId || `<maildock-draft-${draftRow.id}-${crypto.randomBytes(4).toString("hex")}@maildock.local>`;
+
+    const rawMime = buildDraftRawMime({
+      fromName: draftRow.fromName || account.displayName,
+      fromAddress: draftRow.fromAddress || account.email,
+      to: safeParseAddresses(draftRow.toJson),
+      cc: safeParseAddresses(draftRow.ccJson),
+      subject: draftRow.subject,
+      textBody: draftRow.textBody,
+      messageId: draftMessageId,
+      inReplyTo: draftRow.inReplyTo,
+      references: draftRow.referencesHeader,
+      dateMs: draftRow.dateMs,
+    });
+
+    const appended = await appendDraftMessageToImap(account, rawMime, {
+      replaceRemoteFolder: draftRow.imapUid !== null ? draftRow.remoteFolder : null,
+      replaceImapUid: draftRow.imapUid,
+      messageIdHeader: draftMessageId,
+      allowLoopbackMock: options.allowLoopbackMock,
+      tlsExtraCa: options.tlsExtraCa,
+      createImapClient: options.createImapClient,
+    });
+
+    let safeUid: number | null = appended.imapUid;
+    if (safeUid !== null) {
+      const conflict = ctx.db
+        .select({ id: messages.id })
+        .from(messages)
+        .where(
+          and(
+            eq(messages.accountId, account.id),
+            eq(messages.remoteFolder, appended.remoteFolder),
+            eq(messages.imapUid, safeUid),
+            ne(messages.id, draftRow.id)
+          )
+        )
+        .get();
+      if (conflict) safeUid = null;
+    }
+
+    ctx.db
+      .update(messages)
+      .set({
+        remoteFolder: appended.remoteFolder,
+        imapUid: safeUid,
+        messageId: draftMessageId,
+        updatedAt: Date.now(),
+      })
+      .where(eq(messages.id, draftRow.id))
+      .run();
+
+    return {
+      ok: true,
+      synced: true,
+      remoteFolder: appended.remoteFolder,
+      imapUid: safeUid,
+    };
+  } catch (err) {
+    const safeReason = formatSafeImapError(err);
+    logger.warn("Best-effort remote IMAP draft sync failed; local draft preserved", {
+      draftId,
+      accountId: account.id,
+      action,
+      reason: safeReason,
+    });
+    return {
+      ok: false,
+      synced: false,
+      error: safeReason,
+    };
+  }
 }
