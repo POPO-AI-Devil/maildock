@@ -70,7 +70,7 @@ const DEMO_ICS_CONTENT = [
   "DTEND:20270105T070000Z",
   "SUMMARY:Q1 Architecture Review & Security Sync",
   "LOCATION:Room 4B / https://meet.example.com/q1-arch",
-  "DESCRIPTION:Review Maildock v2.1 pagination, OAuth2 onboarding, and zero-trust sandbox isolation.",
+  "DESCRIPTION:Review Maildock v2.2 Liquid Glass islands, Undo Send, SSE notifications, and zero-trust sandbox isolation.",
   "ORGANIZER;CN=Alex Rivera:mailto:alex.rivera@example.com",
   "ATTENDEE;CN=Demo User;PARTSTAT=ACCEPTED:mailto:demo.user@gmail.com",
   "ATTENDEE;CN=Security Team;PARTSTAT=NEEDS-ACTION:mailto:sec@example.com",
@@ -245,32 +245,32 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       imapUid: null,
       messageId: "<demo-welcome@maildock.local>",
       threadId: "demo-thread-welcome",
-      subject: "欢迎体验 Maildock v2.1 演示沙箱 · Multi-Account Workbench Tour",
+      subject: "欢迎体验 Maildock v2.2 演示沙箱 · Multi-Account Workbench Tour",
       fromName: "Maildock 团队",
       fromAddress: "hello@maildock.example.com",
       to: [{ name: "Demo User", address: "demo@163.com" }],
       snippet:
-        "欢迎来到只读演示沙箱！你可以畅玩统一收件箱、中英 FTS5 全文检索、账单识别、日程卡片、追踪像素拦截与 8 套主题。",
+        "欢迎来到只读演示沙箱！你可以畅玩柔光液态玻璃岛屿、结构化全文检索、账单识别、日程卡片、追踪像素拦截与 6 套 Apple 主题。",
       textBody: [
-        "你好，欢迎体验 Maildock v2.1 演示沙箱模式！",
+        "你好，欢迎体验 Maildock v2.2 演示沙箱模式！",
         "",
         "当前实例已自动灌入 3 个防撞色演示账号与 16 封中英混合示例邮件，你可以直接体验：",
         "1. 统一收件箱与防撞色账号徽章（163 翡翠绿 / Gmail 珊瑚红 / QQ 晴空蓝）；",
-        "2. 顶部跨账号 FTS5 全文搜索（试试搜索「招商银行」「OpenAI」「Architecture」或「PDF」）；",
-        "3. 会话串聚合（查看「Maildock v2.1 发布评审」3 封往来对话）；",
+        "2. 顶部跨账号 FTS5 结构化全文搜索（试试搜索「招商银行」「OpenAI」「Architecture」或 `has:attachment`）；",
+        "3. 会话串聚合（查看「Maildock v2.2 发布评审」3 封往来对话）；",
         "4. 账单智能识别（招行信用卡与 OpenAI 订阅收据）与 .ics 日历邀请卡片；",
-        "5. 默认拦截外部图片追踪像素、安全沙箱 PDF/图片预览、以及 8 套 WCAG 4.5:1 主题。",
+        "5. 默认拦截外部图片追踪像素、安全沙箱 PDF/图片预览、以及 6 套 Apple WCAG 4.5:1 主题与三挡玻璃材质。",
         "",
         "说明：沙箱模式禁止向外部邮件服务器发起真实连接，你可以安心点击浏览与交互。",
       ].join("\n"),
       rawHtmlBody: `
         <div style="font-family: -apple-system, BlinkMacSystemFont, sans-serif; line-height: 1.65;">
-          <h2 style="margin: 0 0 12px;">欢迎体验 Maildock v2.1 演示沙箱</h2>
+          <h2 style="margin: 0 0 12px;">欢迎体验 Maildock v2.2 演示沙箱</h2>
           <p>当前为 <strong>只读模拟数据环境</strong>，包含 3 个演示账号与 16 封中英双语邮件：</p>
           <ul>
-            <li><strong>中英全文搜索</strong>：尝试在顶部搜索框输入 <code>招商银行</code>、<code>OpenAI</code> 或 <code>Architecture</code></li>
+            <li><strong>中英结构化搜索</strong>：尝试在顶部搜索框输入 <code>招商银行</code>、<code>OpenAI</code> 或 <code>has:attachment</code></li>
             <li><strong>安全隔离</strong>：所有 HTML 正文在严格无脚本 CSP 沙箱中渲染，默认拦截追踪像素</li>
-            <li><strong>效率体验</strong>：按 <kbd>j</kbd>/<kbd>k</kbd> 切换邮件，按 <kbd>,</kbd> 打开系统设置切换 8 套主题</li>
+            <li><strong>效率体验</strong>：按 <kbd>j</kbd>/<kbd>k</kbd> 切换邮件，按 <kbd>,</kbd> 打开系统设置切换 6 套 Apple 主题与三挡玻璃材质</li>
           </ul>
         </div>
       `,
@@ -289,7 +289,7 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       imapUid: null,
       messageId: "<demo-thread-1@example.com>",
       threadId: "demo-thread-v21-release",
-      subject: "Maildock v2.1 发布评审与体验验收清单",
+      subject: "Maildock v2.2 发布评审与体验验收清单",
       fromName: "陈思远",
       fromAddress: "siyuan.chen@example.com",
       to: [{ name: "Demo User", address: "demo@163.com" }],
@@ -297,9 +297,9 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
         { name: "林知夏", address: "zhixia.lin@example.com" },
         { name: "周明远", address: "mingyuan.zhou@example.com" },
       ],
-      snippet: "大家好，请确认 v2.1 列表真分页、垃圾邮件视图、OAuth2 向导露出与沙箱模式的验收项。",
+      snippet: "大家好，请确认 v2.2 柔光岛屿、TipTap 撤回发信、SSE 通知中心与结构化搜索的验收项。",
       textBody:
-        "大家好，\n\n本周五我们计划发布 Maildock v2.1，核心聚焦 4 项用户高频需求：\n- 邮件列表真分页与滚动自动加载（破除 50 封硬截断）\n- 侧栏垃圾邮件（Junk）视图入口\n- 账号向导页直接露出 Gmail / Outlook OAuth2 一键授权卡片\n- 内置 MAILDOCK_DEMO=1 沙箱试玩模式\n\n请设计与研发同学确认细节。",
+        "大家好，\n\n本周我们计划发布 Maildock v2.2，核心聚焦 4 大模块升级：\n- 柔光液态玻璃岛屿 + 三挡玻璃材质 + 6 套 Apple 主题\n- TipTap 富文本/Markdown 双模写信与 30/60/120s 撤回发信\n- 零 PII SSE 实时刷新、轻量 IMAP IDLE 唤醒与多渠道加密通知中心\n- 结构化搜索筹码、虚拟滚动 + 拖拽归类与 6 个海外邮局预设\n\n请设计与研发同学确认细节。",
       isRead: true,
       isStarred: false,
       isArchived: false,
@@ -315,14 +315,14 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       inReplyTo: "<demo-thread-1@example.com>",
       referencesHeader: "<demo-thread-1@example.com>",
       threadId: "demo-thread-v21-release",
-      subject: "Re: Maildock v2.1 发布评审与体验验收清单",
+      subject: "Re: Maildock v2.2 发布评审与体验验收清单",
       fromName: "林知夏",
       fromAddress: "zhixia.lin@example.com",
       to: [{ name: "陈思远", address: "siyuan.chen@example.com" }],
       cc: [{ name: "Demo User", address: "demo@163.com" }],
-      snippet: "视觉与 HIG 规范已走查完毕：8 套主题对比度全线 >= 4.5:1，移动端热区均 >= 44px。",
+      snippet: "视觉与 HIG 规范已走查完毕：6 套 Apple 主题在三挡玻璃材质下全线 >= 4.5:1，移动端热区均 >= 44px。",
       textBody:
-        "思远好，\n\n我已按 DESIGN.md 完成全部走查：\n1. Liquid Glass 仅作用于顶部栏、侧边栏、浮层与底部胶囊，正文阅读区保持纯实底；\n2. 列表底部「加载更多」按钮和侧栏 Junk 入口在移动端均满足 44x44px 触控热区；\n3. 顶部演示沙箱提示条使用语义警告色对，8 套浅深主题均达 WCAG AA 4.5:1。",
+        "思远好，\n\n我已按 DESIGN.md 完成全部走查：\n1. Plan 1 柔光液态玻璃岛屿与高清晰阅读卡层次分明，三挡材质（柔光液态/深邃磨砂/极简纯色）切换无闪烁；\n2. 6 套 Apple 浅深主题在实底与合成玻璃表面均通过 WCAG >= 4.5:1 对比度自动化校验；\n3. 移动端悬浮胶囊底栏与操作热区均满足 44x44px 触控标准。",
       isRead: true,
       isStarred: false,
       isArchived: false,
@@ -338,7 +338,7 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       inReplyTo: "<demo-thread-2@example.com>",
       referencesHeader: "<demo-thread-1@example.com> <demo-thread-2@example.com>",
       threadId: "demo-thread-v21-release",
-      subject: "Re: Maildock v2.1 发布评审与体验验收清单",
+      subject: "Re: Maildock v2.2 发布评审与体验验收清单",
       fromName: "周明远",
       fromAddress: "mingyuan.zhou@example.com",
       to: [{ name: "Demo User", address: "demo@163.com" }],

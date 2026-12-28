@@ -347,6 +347,16 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(trZh("settings.title")).toBe("系统设置");
     expect(trEn("settings.title")).toBe("系统设置");
     expect(t("en", "settings.title")).toBe("System Settings");
+
+    // Ensure bilingual theme count labels stay synchronized with 6 themes (4 light + 2 dark)
+    expect(trZh("settings.appearance.themeDesc")).toContain(String(THEME_IDS.length));
+    expect(t("en", "settings.appearance.themeDesc")).toContain(String(THEME_IDS.length));
+    expect(trZh("settings.appearance.lightSection")).toContain(String(LIGHT_THEMES.length));
+    expect(t("en", "settings.appearance.lightSection")).toContain(String(LIGHT_THEMES.length));
+    expect(trZh("settings.appearance.darkSection")).toContain(String(DARK_THEMES.length));
+    expect(t("en", "settings.appearance.darkSection")).toContain(String(DARK_THEMES.length));
+    expect(trZh("theme.darkGroup")).toContain(String(DARK_THEMES.length));
+    expect(t("en", "theme.darkGroup")).toContain(String(DARK_THEMES.length));
   });
 
   it("locks SettingsModal dimensions, keeps workspace topbar free of ThemePicker, and preserves LoginForm ThemePicker", () => {
