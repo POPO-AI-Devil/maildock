@@ -7,8 +7,22 @@ import { eq } from "drizzle-orm";
 import { getDbContext } from "@/db";
 import { accounts, attachments, messages, type AccountRow } from "@/db/schema";
 import { upsertMessageFts } from "@/db/search";
+import { isDemoMode } from "@/lib/demo-mode";
 import { logger, redactString } from "@/lib/logger";
-import { validateBatchAttachments, sanitizeFilename } from "@/lib/security/attachments";
+import {
+  MAX_TOTAL_ATTACHMENTS_BYTES,
+  validateBatchAttachments,
+  sanitizeFilename,
+} from "@/lib/security/attachments";
+import {
+  INLINE_CID_FILENAME_PREFIX_RE,
+  appendSanitizedSignatureHtml,
+  extractReferencedCids,
+  htmlToPlainTextFallback,
+  sanitizeComposeHtml,
+  validateInlineCidImagesBatch,
+  type InlineCidImageInput,
+} from "@/lib/security/compose-sanitizer";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import { decryptSecret } from "@/lib/security/crypto";
 import { getValidOAuthAccessToken, OAuthError } from "@/lib/security/oauth";
@@ -27,6 +41,8 @@ export interface OutboundAttachmentInput {
   content: Buffer;
 }
 
+export type OutboundInlineAttachmentInput = InlineCidImageInput;
+
 export interface ForwardAttachmentRef {
   messageId: string;
   attachmentId: string;
@@ -40,9 +56,12 @@ export interface SendMailInput {
   subject: string;
   textBody: string;
   htmlBody?: string;
+  signatureHtml?: string;
+  appendAccountSignatureHtml?: boolean;
   inReplyTo?: string;
   references?: string;
   attachments?: OutboundAttachmentInput[];
+  inlineAttachments?: OutboundInlineAttachmentInput[];
   forwardAttachments?: ForwardAttachmentRef[];
 }
 
@@ -166,6 +185,10 @@ export async function verifySmtpCredentials(
   },
   options: SendMailOptions = {}
 ): Promise<{ ok: boolean }> {
+  if (isDemoMode()) {
+    throw new Error("演示沙箱模式已禁用「验证 SMTP 连接」操作（仅本地模拟数据，严禁发起外部网络连接）。");
+  }
+
   const auth = buildSmtpAuthConfig({
     authType: params.authType,
     email: params.email,
@@ -233,6 +256,10 @@ export async function sendMailViaAccount(
   input: SendMailInput,
   options: SendMailOptions = {}
 ): Promise<SendMailResult> {
+  if (isDemoMode()) {
+    throw new Error("演示沙箱模式已禁用「发送邮件」操作（仅本地模拟数据，严禁发起外部网络连接）。");
+  }
+
   const ctx = getDbContext();
   const account = ctx.db.select().from(accounts).where(eq(accounts.id, input.accountId)).get();
   if (!account) {
@@ -250,6 +277,9 @@ export async function sendMailViaAccount(
   if (input.textBody.length > 2_000_000 || (input.htmlBody && input.htmlBody.length > 2_000_000)) {
     throw new Error("邮件正文大小超出 2MB 限制。");
   }
+  if (input.signatureHtml && input.signatureHtml.length > 200_000) {
+    throw new Error("HTML 签名长度超出 200KB 限制。");
+  }
   if (input.inReplyTo) assertNoHeaderInjection(input.inReplyTo, "In-Reply-To");
   if (input.references) assertNoHeaderInjection(input.references, "References");
 
@@ -263,7 +293,27 @@ export async function sendMailViaAccount(
     throw new Error("单次发送的收件人、抄送或密送地址数量均不得超过 50 个。");
   }
 
-  const rawAttachments: OutboundAttachmentInput[] = [...(input.attachments ?? [])];
+  const referencedCidsInRawHtml = new Set(
+    extractReferencedCids(input.htmlBody ?? "").map((cid) => cid.toLowerCase())
+  );
+
+  const rawAttachments: OutboundAttachmentInput[] = [];
+  const rawInlineInputs: OutboundInlineAttachmentInput[] = [...(input.inlineAttachments ?? [])];
+
+  for (const att of input.attachments ?? []) {
+    const cidMatch = INLINE_CID_FILENAME_PREFIX_RE.exec(att.filename);
+    if (cidMatch && referencedCidsInRawHtml.has(cidMatch[1]!.toLowerCase())) {
+      rawInlineInputs.push({
+        cid: cidMatch[1]!,
+        filename: cidMatch[2]!,
+        mimeType: att.mimeType,
+        content: att.content,
+      });
+    } else {
+      rawAttachments.push(att);
+    }
+  }
+
   for (const fwdRef of input.forwardAttachments ?? []) {
     const fileInfo = getDownloadableAttachment(fwdRef.messageId, fwdRef.attachmentId);
     rawAttachments.push({
@@ -283,6 +333,39 @@ export async function sendMailViaAccount(
   if (!policyCheck.ok) {
     throw new Error(policyCheck.error || "附件安全检查未通过。");
   }
+
+  const regularBytesTotal = rawAttachments.reduce((sum, a) => sum + a.content.length, 0);
+  const remainingInlineBudget = Math.max(0, MAX_TOTAL_ATTACHMENTS_BYTES - regularBytesTotal);
+  const validatedInlineAttachments = validateInlineCidImagesBatch(
+    rawInlineInputs,
+    remainingInlineBudget
+  );
+  const allowedCidsSet = new Set(validatedInlineAttachments.map((item) => item.cid));
+
+  let sanitizedHtmlBody: string | undefined;
+  if (typeof input.htmlBody === "string" && input.htmlBody.trim().length > 0) {
+    const shouldAppendSig = input.appendAccountSignatureHtml !== false;
+    const rawSigHtml = shouldAppendSig
+      ? input.signatureHtml ?? account.signatureHtml ?? ""
+      : "";
+    sanitizedHtmlBody = rawSigHtml.trim()
+      ? appendSanitizedSignatureHtml(input.htmlBody, rawSigHtml, {
+          allowedCids: allowedCidsSet,
+        })
+      : sanitizeComposeHtml(input.htmlBody, {
+          allowedCids: allowedCidsSet,
+        });
+    if (!sanitizedHtmlBody) {
+      sanitizedHtmlBody = undefined;
+    }
+  }
+
+  const effectiveTextBody =
+    input.textBody.trim().length > 0
+      ? input.textBody
+      : sanitizedHtmlBody
+        ? htmlToPlainTextFallback(sanitizedHtmlBody)
+        : input.textBody;
 
   const creds = await resolveSmtpCredentialsForAccount(account);
   const smtpAuth = buildSmtpAuthConfig(creds);
@@ -320,6 +403,16 @@ export async function sendMailViaAccount(
     contentType: policyCheck.items[idx]?.normalizedMime ?? "application/octet-stream",
   }));
 
+  const normalizedInlineParts = validatedInlineAttachments.map((item) => ({
+    filename: item.safeFilename,
+    content: item.content,
+    contentType: item.normalizedMime,
+    cid: item.cid,
+    contentDisposition: "inline" as const,
+  }));
+
+  const nodemailerAttachments = [...normalizedAttachments, ...normalizedInlineParts];
+
   const safeDisplayName = account.displayName.replace(/[\r\n\0\\"]/g, "").trim();
   const localMessageId = crypto.randomUUID();
   const cleanSubject = input.subject.trim() || "(无主题)";
@@ -334,12 +427,12 @@ export async function sendMailViaAccount(
     to: toEntries.map((t) => t.address),
     cc: ccEntries.length > 0 ? ccEntries.map((c) => c.address) : undefined,
     subject: cleanSubject,
-    text: input.textBody,
-    html: input.htmlBody,
+    text: effectiveTextBody,
+    html: sanitizedHtmlBody,
     inReplyTo: input.inReplyTo,
     references: input.references,
     messageId: generatedMessageId,
-    attachments: normalizedAttachments,
+    attachments: nodemailerAttachments,
   };
 
   let info: { messageId?: string };
@@ -364,7 +457,7 @@ export async function sendMailViaAccount(
 
   const now = Date.now();
   const smtpMessageId = (info.messageId || generatedMessageId).trim();
-  const snippet = buildSnippet(input.textBody, input.htmlBody ?? null);
+  const snippet = buildSnippet(effectiveTextBody, sanitizedHtmlBody ?? null);
   const writtenAttachmentIds: string[] = [];
 
   let savedRemoteFolder = "Sent";
@@ -430,8 +523,8 @@ export async function sendMailViaAccount(
         toJson: JSON.stringify(toEntries),
         ccJson: JSON.stringify(ccEntries),
         snippet,
-        textBody: input.textBody,
-        rawHtmlBody: input.htmlBody ?? null,
+        textBody: effectiveTextBody,
+        rawHtmlBody: sanitizedHtmlBody ?? null,
         isRead: true,
         isStarred: false,
         isArchived: false,
@@ -466,6 +559,30 @@ export async function sendMailViaAccount(
         .run();
     }
 
+    for (const inlineAtt of validatedInlineAttachments) {
+      const storageKey = saveOutboundAttachmentFile(inlineAtt.content);
+      const attId = crypto.randomUUID();
+      writtenAttachmentIds.push(attId);
+      ctx.db
+        .insert(attachments)
+        .values({
+          id: attId,
+          messageId: localMessageId,
+          accountId: account.id,
+          filename: inlineAtt.safeFilename,
+          mimeType: inlineAtt.normalizedMime,
+          size: inlineAtt.size,
+          contentId: inlineAtt.cid,
+          isInline: true,
+          isBlocked: false,
+          blockReason: null,
+          storageKey,
+          lastAccessedAt: now,
+          createdAt: now,
+        })
+        .run();
+    }
+
     upsertMessageFts(ctx, {
       messageId: localMessageId,
       accountId: account.id,
@@ -473,7 +590,7 @@ export async function sendMailViaAccount(
       subject: cleanSubject,
       sender: `${account.displayName} ${account.email}`,
       recipients: [...toEntries, ...ccEntries].map((r) => r.address).join(" "),
-      bodyText: input.textBody,
+      bodyText: effectiveTextBody,
       attachmentNames: rawAttachments.map((a) => sanitizeFilename(a.filename)).join(" "),
     });
   })();
@@ -486,6 +603,7 @@ export async function sendMailViaAccount(
     accountId: account.id,
     messageId: localMessageId,
     attachmentCount: rawAttachments.length,
+    inlineAttachmentCount: validatedInlineAttachments.length,
   });
 
   try {

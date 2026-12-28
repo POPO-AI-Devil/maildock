@@ -1,11 +1,15 @@
 "use client";
 
-import { useEffect, useRef, useState, type ClipboardEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   DANGEROUS_EXTENSIONS,
+  INLINE_RASTER_MIMES,
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_COUNT,
   MAX_TOTAL_ATTACHMENTS_BYTES,
+  isValidRasterImageMagicBytes,
+  normalizeAttachmentMime,
+  sanitizeFilename,
   validateBatchAttachments,
 } from "@/lib/security/attachment-core";
 import {
@@ -17,9 +21,14 @@ import {
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import {
+  queueUndoSendFormApi,
+  type QueuedUndoSendItem,
+} from "@/lib/client/v22-undo-api";
+import {
   buildComposeBodyWithSignature,
   replaceAccountSignatureInBody,
 } from "@/lib/mail/signature";
+import type { UndoSendSeconds } from "@/lib/v22-types";
 import { AccountDot } from "./AccountBadge";
 import {
   AlertTriangleIcon,
@@ -35,6 +44,14 @@ import {
   RecipientChipInput,
   type RecipientChipInputHandle,
 } from "./RecipientChipInput";
+import {
+  RichTextEditor,
+  type InlineEditorImage,
+  type RichTextEditorHandle,
+} from "./RichTextEditor";
+
+const MAX_INLINE_IMAGE_BYTES = 5 * 1024 * 1024;
+const MAX_INLINE_IMAGE_COUNT = 10;
 
 export interface ForwardAttachmentCandidate {
   id: string;
@@ -55,6 +72,7 @@ export interface ComposeInitialData {
   bcc?: string[];
   subject: string;
   textBody: string;
+  htmlBody?: string;
   inReplyTo?: string;
   references?: string;
   forwardAttachments?: ForwardAttachmentCandidate[];
@@ -83,6 +101,38 @@ function mimeToExtension(mime: string): string {
   return "png";
 }
 
+function generateInlineCid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `inline-${crypto.randomUUID().replace(/-/g, "").slice(0, 16)}`;
+  }
+  return `inline-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+const V22_COMPOSE_LABELS = {
+  "zh-CN": {
+    inlineImagesTitle: "行内嵌入图片（随正文 cid: 发送）",
+    inlineImageInserted: "已嵌入行内图片：",
+    inlineImageInvalidType: "行内图片仅支持 PNG、JPEG、WebP 或 GIF 格式。",
+    inlineImageTooLarge: "单张行内图片不能超过 5MB。",
+    inlineImageMaxCount: "最多支持插入 10 张行内图片。",
+    inlineImageBadMagic: "图片文件头校验未通过，已拦截。",
+    signatureHtmlBadge: "发信时将自动附加当前账号的 HTML 签名",
+    undoGraceHintPrefix: "已启用",
+    undoGraceHintSuffix: "秒撤回缓冲",
+  },
+  en: {
+    inlineImagesTitle: "Inline images (sent via cid:)",
+    inlineImageInserted: "Embedded inline image: ",
+    inlineImageInvalidType: "Inline images must be PNG, JPEG, WebP, or GIF.",
+    inlineImageTooLarge: "Each inline image must be 5MB or smaller.",
+    inlineImageMaxCount: "Up to 10 inline images are supported.",
+    inlineImageBadMagic: "Image magic-byte verification failed.",
+    signatureHtmlBadge: "Account HTML signature will be appended on send",
+    undoGraceHintPrefix: "Undo Send enabled:",
+    undoGraceHintSuffix: "s grace window",
+  },
+} as const;
+
 interface ComposeModalProps {
   open: boolean;
   onClose: () => void;
@@ -92,6 +142,12 @@ interface ComposeModalProps {
   onSent: () => Promise<void>;
   onScheduled?: () => Promise<void>;
   onDraftSaved: () => Promise<void>;
+  /**
+   * Optional v2.2.0 Undo Send grace window (0 | 30 | 60 | 120 seconds).
+   * When omitted or 0 (or without onQueuedUndoSend), sends immediately as before.
+   */
+  undoSendSeconds?: UndoSendSeconds;
+  onQueuedUndoSend?: (item: QueuedUndoSendItem) => void;
 }
 
 export function ComposeModal(props: ComposeModalProps) {
@@ -110,14 +166,17 @@ function ComposeModalContent({
   onSent,
   onScheduled,
   onDraftSaved,
+  undoSendSeconds = 0,
+  onQueuedUndoSend,
 }: ComposeModalProps) {
   const { locale } = useMaildockPreferences();
   const tr = getTranslator(locale);
+  const v22t = V22_COMPOSE_LABELS[locale];
 
   const initialAccId = initialData?.accountId || accounts[0]?.id || "";
   const initialAccount = accounts.find((a) => a.id === initialAccId) ?? accounts[0];
   const computedInitialBody =
-    initialData?.mode === "new" && !initialData.textBody
+    initialData?.mode === "new" && !initialData.textBody && !initialData.htmlBody
       ? buildComposeBodyWithSignature("", initialAccount?.signatureText)
       : initialData?.textBody ?? "";
 
@@ -128,14 +187,32 @@ function ComposeModalContent({
   const [ccList, setCcList] = useState<string[]>(initialData?.cc ?? []);
   const [bccList, setBccList] = useState<string[]>(initialData?.bcc ?? []);
   const [showCcBcc, setShowCcBcc] = useState(
-    Boolean((initialData?.cc && initialData.cc.length > 0) || (initialData?.bcc && initialData.bcc.length > 0))
+    Boolean(
+      (initialData?.cc && initialData.cc.length > 0) ||
+        (initialData?.bcc && initialData.bcc.length > 0)
+    )
   );
   const [subject, setSubject] = useState(initialData?.subject ?? "");
   const [textBody, setTextBody] = useState(computedInitialBody);
+  const [htmlBody, setHtmlBody] = useState<string>(initialData?.htmlBody ?? "");
   const [initialBodySnapshot] = useState(computedInitialBody);
   const [inReplyTo] = useState<string | undefined>(initialData?.inReplyTo);
   const [references] = useState<string | undefined>(initialData?.references);
   const [files, setFiles] = useState<File[]>([]);
+  const [inlineImages, setInlineImages] = useState<InlineEditorImage[]>([]);
+  const inlineImagesRef = useRef<InlineEditorImage[]>([]);
+
+  useEffect(() => {
+    inlineImagesRef.current = inlineImages;
+  }, [inlineImages]);
+
+  useEffect(() => {
+    return () => {
+      for (const img of inlineImagesRef.current) {
+        URL.revokeObjectURL(img.previewUrl);
+      }
+    };
+  }, []);
 
   const forwardableOriginals = (initialData?.forwardAttachments ?? []).filter((a) => !a.isBlocked);
   const [selectedForwardIds, setSelectedForwardIds] = useState<Set<string>>(
@@ -170,6 +247,7 @@ function ComposeModalContent({
   const [savingDraft, setSavingDraft] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<RichTextEditorHandle>(null);
   const toChipRef = useRef<RecipientChipInputHandle>(null);
   const ccChipRef = useRef<RecipientChipInputHandle>(null);
   const bccChipRef = useRef<RecipientChipInputHandle>(null);
@@ -180,9 +258,15 @@ function ComposeModalContent({
   const handleSenderAccountChange = (nextAccountId: string) => {
     const prevAcc = accounts.find((a) => a.id === sigSourceAccountId);
     const nextAcc = accounts.find((a) => a.id === nextAccountId);
-    setTextBody((current) =>
-      replaceAccountSignatureInBody(current, prevAcc?.signatureText, nextAcc?.signatureText)
+    const updatedText = replaceAccountSignatureInBody(
+      textBody,
+      prevAcc?.signatureText,
+      nextAcc?.signatureText
     );
+    if (updatedText !== textBody) {
+      setTextBody(updatedText);
+      editorRef.current?.replacePlainText(updatedText);
+    }
     setAccountId(nextAccountId);
     setSigSourceAccountId(nextAccountId);
   };
@@ -262,6 +346,7 @@ function ComposeModalContent({
     setPastedNotice(null);
     const next = [...files];
     const forwardBytes = selectedForwardsList.reduce((acc, f) => acc + f.size, 0);
+    const inlineBytes = inlineImagesRef.current.reduce((acc, img) => acc + img.size, 0);
 
     for (const file of candidates) {
       if (next.length + selectedForwardsList.length >= MAX_ATTACHMENT_COUNT) {
@@ -300,7 +385,8 @@ function ComposeModalContent({
         continue;
       }
 
-      const total = next.reduce((acc, f) => acc + f.size, 0) + forwardBytes + file.size;
+      const total =
+        next.reduce((acc, f) => acc + f.size, 0) + forwardBytes + inlineBytes + file.size;
       if (total > MAX_TOTAL_ATTACHMENTS_BYTES) {
         setError(tr("compose.errMaxTotal"));
         break;
@@ -312,40 +398,83 @@ function ComposeModalContent({
     return next.length - files.length;
   };
 
+  const handleAddInlineImages = useCallback(
+    async (candidates: File[]): Promise<InlineEditorImage[]> => {
+      setError(null);
+      setPastedNotice(null);
+
+      const currentInline = inlineImagesRef.current;
+      const forwardBytes = forwardableOriginals
+        .filter((a) => selectedForwardIds.has(a.id))
+        .reduce((acc, f) => acc + f.size, 0);
+      const regularBytes = files.reduce((acc, f) => acc + f.size, 0);
+      let runningBytes =
+        forwardBytes + regularBytes + currentInline.reduce((acc, i) => acc + i.size, 0);
+
+      const added: InlineEditorImage[] = [];
+
+      for (const rawFile of candidates) {
+        if (currentInline.length + added.length >= MAX_INLINE_IMAGE_COUNT) {
+          setError(v22t.inlineImageMaxCount);
+          break;
+        }
+        const normalizedMime = normalizeAttachmentMime(rawFile.type);
+        if (!INLINE_RASTER_MIMES.has(normalizedMime)) {
+          setError(v22t.inlineImageInvalidType);
+          continue;
+        }
+        if (rawFile.size <= 0 || rawFile.size > MAX_INLINE_IMAGE_BYTES) {
+          setError(v22t.inlineImageTooLarge);
+          continue;
+        }
+        if (runningBytes + rawFile.size > MAX_TOTAL_ATTACHMENTS_BYTES) {
+          setError(tr("compose.errMaxTotal"));
+          break;
+        }
+
+        const bytes = new Uint8Array(await rawFile.arrayBuffer());
+        if (!isValidRasterImageMagicBytes(normalizedMime, bytes)) {
+          setError(v22t.inlineImageBadMagic);
+          continue;
+        }
+
+        const ext = mimeToExtension(normalizedMime);
+        const rawName =
+          rawFile.name && rawFile.name !== "image.png"
+            ? rawFile.name
+            : `inline-${Date.now()}-${added.length + 1}.${ext}`;
+        const safeName = sanitizeFilename(rawName);
+        const normalizedFile = new File([bytes], safeName, { type: normalizedMime });
+        const cid = generateInlineCid();
+        const previewUrl = URL.createObjectURL(normalizedFile);
+
+        added.push({
+          cid,
+          filename: safeName,
+          mimeType: normalizedMime,
+          size: bytes.length,
+          file: normalizedFile,
+          previewUrl,
+        });
+        runningBytes += bytes.length;
+      }
+
+      if (added.length > 0) {
+        setInlineImages((prev) => [...prev, ...added]);
+        setPastedNotice(
+          `${v22t.inlineImageInserted}${added.map((a) => a.filename).join(", ")}`
+        );
+      }
+
+      return added;
+    },
+    [files, forwardableOriginals, selectedForwardIds, tr, v22t]
+  );
+
   const handleFilePick = (fileList: FileList | null) => {
     if (!fileList) return;
     void validateNewAttachments(Array.from(fileList));
     if (fileInputRef.current) fileInputRef.current.value = "";
-  };
-
-  const handleBodyPaste = async (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = Array.from(e.clipboardData?.items ?? []);
-    const imageFiles: File[] = [];
-
-    for (const item of items) {
-      if (item.kind === "file" && item.type.startsWith("image/")) {
-        const blobFile = item.getAsFile();
-        if (!blobFile) continue;
-        const ext = mimeToExtension(blobFile.type || item.type);
-        const rawName =
-          blobFile.name && blobFile.name !== "image.png"
-            ? blobFile.name
-            : `screenshot-${Date.now()}-${imageFiles.length + 1}.${ext}`;
-        imageFiles.push(
-          new File([blobFile], rawName, {
-            type: blobFile.type || item.type || "image/png",
-          })
-        );
-      }
-    }
-
-    if (imageFiles.length === 0) return;
-
-    e.preventDefault();
-    const added = await validateNewAttachments(imageFiles);
-    if (added > 0) {
-      setPastedNotice(`${tr("compose.pastedImagePrefix")}${imageFiles.map((f) => f.name).join(", ")}`);
-    }
   };
 
   const handleSend = async () => {
@@ -366,6 +495,20 @@ function ComposeModalContent({
       return;
     }
 
+    const latestOutput = editorRef.current?.getOutput();
+    const finalHtml = latestOutput?.html ?? htmlBody;
+    const finalText = latestOutput?.text ?? textBody;
+
+    // Only attach inline images that are still referenced in the final HTML
+    const activeInlineImages = inlineImages.filter((img) =>
+      finalHtml.includes(`cid:${img.cid}`)
+    );
+
+    const useUndoGrace =
+      scheduledAtMs === null &&
+      (undoSendSeconds === 30 || undoSendSeconds === 60 || undoSendSeconds === 120) &&
+      typeof onQueuedUndoSend === "function";
+
     setSending(true);
     setError(null);
     try {
@@ -376,7 +519,10 @@ function ComposeModalContent({
       if (finalCc.length > 0) form.set("cc", finalCc.join(","));
       if (finalBcc.length > 0) form.set("bcc", finalBcc.join(","));
       form.set("subject", subject.trim());
-      form.set("textBody", textBody);
+      form.set("textBody", finalText);
+      if (finalHtml.trim()) {
+        form.set("htmlBody", finalHtml);
+      }
       if (inReplyTo) form.set("inReplyTo", inReplyTo);
       if (references) form.set("references", references);
       if (selectedForwardsList.length > 0) {
@@ -394,15 +540,38 @@ function ComposeModalContent({
         form.append("attachments", f);
       }
 
-      if (scheduledAtMs !== null) {
-        form.set("sendAt", String(scheduledAtMs));
-        await createScheduledSendFormApi(form);
-        if (onScheduled) {
-          await onScheduled();
-        } else {
-          await onSent();
+      if (scheduledAtMs !== null || useUndoGrace) {
+        if (activeInlineImages.length > 0) {
+          form.set(
+            "inlineAttachmentCids",
+            JSON.stringify(activeInlineImages.map((img) => img.cid))
+          );
+          for (const img of activeInlineImages) {
+            form.append("inlineAttachments", img.file, img.filename);
+          }
+        }
+
+        if (scheduledAtMs !== null) {
+          form.set("kind", "scheduled");
+          form.set("sendAt", String(scheduledAtMs));
+          await createScheduledSendFormApi(form);
+          if (onScheduled) {
+            await onScheduled();
+          } else {
+            await onSent();
+          }
+        } else if (useUndoGrace && onQueuedUndoSend) {
+          form.set("kind", "undo_grace");
+          form.set("delaySeconds", String(undoSendSeconds));
+          const queued = await queueUndoSendFormApi(form, undoSendSeconds);
+          onQueuedUndoSend(queued.item);
         }
       } else {
+        // Direct immediate send via /api/messages/send
+        for (const img of activeInlineImages) {
+          const encodedName = `__maildock_cid__${img.cid}__${img.filename}`;
+          form.append("attachments", img.file, encodedName);
+        }
         await sendMessageFormApi(form);
         await onSent();
       }
@@ -432,10 +601,15 @@ function ComposeModalContent({
     initialData?.mode === "reply" || initialData?.mode === "replyAll"
       ? tr("compose.titleReply")
       : initialData?.mode === "forward"
-      ? tr("compose.titleForward")
-      : initialData?.mode === "draft"
-      ? tr("compose.titleDraft")
-      : tr("compose.titleNew");
+        ? tr("compose.titleForward")
+        : initialData?.mode === "draft"
+          ? tr("compose.titleDraft")
+          : tr("compose.titleNew");
+
+  const undoGraceActive =
+    scheduledAtMs === null &&
+    (undoSendSeconds === 30 || undoSendSeconds === 60 || undoSendSeconds === 120) &&
+    typeof onQueuedUndoSend === "function";
 
   return (
     <div
@@ -459,7 +633,10 @@ function ComposeModalContent({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            <h2 id="compose-modal-title" className="shrink-0 text-[0.9375rem] font-semibold tracking-apple">
+            <h2
+              id="compose-modal-title"
+              className="shrink-0 text-[0.9375rem] font-semibold tracking-apple"
+            >
               {titleText}
             </h2>
             {draftStatus && (
@@ -481,7 +658,7 @@ function ComposeModalContent({
         <div className="flex-1 space-y-2.5 overflow-y-auto px-5 py-3.5">
           {/* Sender Account Selector */}
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--md-border-soft)] pb-2.5">
-            <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+            <span className="w-16 shrink-0 text-[0.75rem] text-[var(--md-text-3)]">
               {tr("compose.from")}
             </span>
             {selectedAccount && (
@@ -490,7 +667,7 @@ function ComposeModalContent({
             <select
               value={accountId}
               onChange={(e) => handleSenderAccountChange(e.target.value)}
-              className="min-w-[220px] flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+              className="min-w-[220px] flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
             >
               {accounts.map((acc) => (
                 <option key={acc.id} value={acc.id}>
@@ -504,7 +681,7 @@ function ComposeModalContent({
                   backgroundColor: "var(--md-ok-bg)",
                   color: "var(--md-ok-text)",
                 }}
-                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium"
+                className="inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-[0.6875rem] font-medium"
               >
                 <LockIcon className="h-3 w-3" />
                 {tr("compose.replyLocked")}
@@ -514,7 +691,7 @@ function ComposeModalContent({
 
           {/* To (Chip Input) */}
           <div className="flex items-start gap-2 border-b border-[var(--md-border-soft)] pb-2">
-            <span className="w-16 shrink-0 pt-2 text-[12px] text-[var(--md-text-3)]">
+            <span className="w-16 shrink-0 pt-2 text-[0.75rem] text-[var(--md-text-3)]">
               {tr("compose.to")}
             </span>
             <RecipientChipInput
@@ -527,7 +704,7 @@ function ComposeModalContent({
             <button
               type="button"
               onClick={() => setShowCcBcc((v) => !v)}
-              className="shrink-0 pt-2 text-[12px] font-medium text-[var(--md-accent)] hover:underline"
+              className="shrink-0 pt-2 text-[0.75rem] font-medium text-[var(--md-accent)] hover:underline"
             >
               {showCcBcc ? tr("compose.toggleCcBccHide") : tr("compose.toggleCcBccShow")}
             </button>
@@ -536,7 +713,7 @@ function ComposeModalContent({
           {showCcBcc && (
             <>
               <div className="flex items-start gap-2 border-b border-[var(--md-border-soft)] pb-2">
-                <span className="w-16 shrink-0 pt-2 text-[12px] text-[var(--md-text-3)]">
+                <span className="w-16 shrink-0 pt-2 text-[0.75rem] text-[var(--md-text-3)]">
                   {tr("compose.cc")}
                 </span>
                 <RecipientChipInput
@@ -548,7 +725,7 @@ function ComposeModalContent({
                 />
               </div>
               <div className="flex items-start gap-2 border-b border-[var(--md-border-soft)] pb-2">
-                <span className="w-16 shrink-0 pt-2 text-[12px] text-[var(--md-text-3)]">
+                <span className="w-16 shrink-0 pt-2 text-[0.75rem] text-[var(--md-text-3)]">
                   {tr("compose.bcc")}
                 </span>
                 <RecipientChipInput
@@ -564,7 +741,7 @@ function ComposeModalContent({
 
           {/* Subject */}
           <div className="flex items-center gap-2 border-b border-[var(--md-border-soft)] pb-2">
-            <span className="w-16 shrink-0 text-[12px] text-[var(--md-text-3)]">
+            <span className="w-16 shrink-0 text-[0.75rem] text-[var(--md-text-3)]">
               {tr("compose.subject")}
             </span>
             <input
@@ -572,28 +749,79 @@ function ComposeModalContent({
               value={subject}
               onChange={(e) => setSubject(e.target.value)}
               placeholder={tr("compose.subjectPlaceholder")}
-              className="flex-1 bg-transparent py-1 text-[13px] font-medium text-[var(--md-text)] outline-none"
+              className="flex-1 bg-transparent py-1 text-[0.8125rem] font-medium text-[var(--md-text)] outline-none"
             />
           </div>
 
-          {/* Body (supports Ctrl/Cmd+V image screenshot paste) */}
-          <textarea
-            value={textBody}
-            onChange={(e) => setTextBody(e.target.value)}
-            onPaste={(e) => void handleBodyPaste(e)}
-            rows={9}
+          {/* TipTap Rich Text + Markdown Dual-Mode Editor */}
+          <RichTextEditor
+            ref={editorRef}
+            initialHtml={initialData?.htmlBody}
+            initialText={computedInitialBody}
             placeholder={tr("compose.bodyPlaceholder")}
-            className="w-full resize-none rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3 text-[13px] leading-relaxed text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+            locale={locale}
+            inlineImages={inlineImages}
+            onAddInlineImages={handleAddInlineImages}
+            onChange={({ html, text }) => {
+              setHtmlBody(html);
+              setTextBody(text);
+            }}
+            onError={setError}
           />
+
+          {/* Account HTML Signature indicator */}
+          {selectedAccount?.signatureHtml?.trim() && (
+            <div className="flex items-center justify-between rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-surface-2)]/60 px-3 py-1.5 text-[0.75rem] text-[var(--md-text-2)]">
+              <span>{v22t.signatureHtmlBadge}</span>
+              <span className="truncate font-medium text-[var(--md-text)]">
+                {selectedAccount.displayName}
+              </span>
+            </div>
+          )}
+
+          {/* Inline CID image chips */}
+          {inlineImages.length > 0 && (
+            <div className="space-y-1.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface-2)]/50 p-2.5">
+              <div className="text-[0.75rem] font-medium text-[var(--md-text-2)]">
+                {v22t.inlineImagesTitle}
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {inlineImages.map((img) => (
+                  <div
+                    key={img.cid}
+                    className="flex items-center gap-2 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem]"
+                  >
+                    <span className="max-w-[160px] truncate text-[var(--md-text)]">
+                      {img.filename}
+                    </span>
+                    <span className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
+                      {formatBytes(img.size)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        URL.revokeObjectURL(img.previewUrl);
+                        setInlineImages((prev) => prev.filter((item) => item.cid !== img.cid));
+                      }}
+                      className="md-hit-target inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:bg-[var(--md-danger-bg)] hover:text-[var(--md-danger-text)]"
+                      aria-label={tr("common.delete")}
+                    >
+                      <TrashIcon className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Forwarded original attachments toggle */}
           {forwardableOriginals.length > 0 && (
             <div className="space-y-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface-2)]/60 p-3">
-              <div className="flex items-center justify-between text-[12px]">
+              <div className="flex items-center justify-between text-[0.75rem]">
                 <span className="font-medium text-[var(--md-text)]">
                   {tr("compose.forwardAttachmentsTitle")}
                 </span>
-                <span className="text-[11px] text-[var(--md-text-3)]">
+                <span className="text-[0.6875rem] text-[var(--md-text-3)]">
                   {selectedForwardsList.length} / {forwardableOriginals.length}{" "}
                   {tr("compose.forwardAttachmentsKeep")}
                 </span>
@@ -604,7 +832,7 @@ function ComposeModalContent({
                   return (
                     <label
                       key={att.id}
-                      className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1 text-[12px] transition ${
+                      className={`inline-flex cursor-pointer items-center gap-2 rounded-lg border px-2.5 py-1 text-[0.75rem] transition ${
                         checked
                           ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] text-[var(--md-text)]"
                           : "border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)]"
@@ -624,7 +852,7 @@ function ComposeModalContent({
                         className="accent-[var(--md-accent)]"
                       />
                       <span className="max-w-[180px] truncate">{att.filename}</span>
-                      <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
+                      <span className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                         {formatBytes(att.size)}
                       </span>
                     </label>
@@ -634,7 +862,7 @@ function ComposeModalContent({
             </div>
           )}
 
-          {/* Attachments */}
+          {/* Regular Attachments */}
           <div className="space-y-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -648,12 +876,12 @@ function ComposeModalContent({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
                 >
                   <PaperclipIcon className="h-3.5 w-3.5" />
                   <span>{tr("compose.addAttachment")}</span>
                 </button>
-                <span className="text-[11px] text-[var(--md-text-3)]">
+                <span className="text-[0.6875rem] text-[var(--md-text-3)]">
                   {tr("compose.attachmentPolicy")}
                 </span>
               </div>
@@ -664,10 +892,10 @@ function ComposeModalContent({
                 {files.map((file, idx) => (
                   <div
                     key={`${file.name}-${idx}`}
-                    className="flex items-center gap-2 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px]"
+                    className="flex items-center gap-2 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem]"
                   >
                     <span className="max-w-[180px] truncate">{file.name}</span>
-                    <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
+                    <span className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                       {formatBytes(file.size)}
                     </span>
                     <button
@@ -691,7 +919,7 @@ function ComposeModalContent({
                 backgroundColor: "var(--md-ok-bg)",
                 color: "var(--md-ok-text)",
               }}
-              className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px]"
+              className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[0.75rem]"
             >
               <CheckCircleIcon className="h-4 w-4 shrink-0" />
               <span>{pastedNotice}</span>
@@ -705,7 +933,7 @@ function ComposeModalContent({
                 backgroundColor: "var(--md-danger-bg)",
                 color: "var(--md-danger-text)",
               }}
-              className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[12px]"
+              className="flex items-center gap-2 rounded-xl border px-3 py-2 text-[0.75rem]"
             >
               <AlertTriangleIcon className="h-4 w-4 shrink-0" />
               <span>{error}</span>
@@ -713,7 +941,7 @@ function ComposeModalContent({
           )}
         </div>
 
-        {/* Footer with Scheduled Send Controls */}
+        {/* Footer with Scheduled Send Controls & Undo Send indicator */}
         <div className="relative flex flex-wrap items-center justify-between gap-2 border-t border-[var(--md-border)] px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -745,10 +973,17 @@ function ComposeModalContent({
               <button
                 type="button"
                 onClick={() => setScheduledAtMs(null)}
-                className="text-[11.5px] text-[var(--md-text-3)] hover:text-[var(--md-danger-text)]"
+                className="text-[0.75rem] text-[var(--md-text-3)] hover:text-[var(--md-danger-text)]"
               >
                 {tr("compose.scheduleClear")}
               </button>
+            )}
+
+            {undoGraceActive && (
+              <span className="tabular-nums text-[0.75rem] text-[var(--md-text-3)]">
+                {v22t.undoGraceHintPrefix} {undoSendSeconds}
+                {v22t.undoGraceHintSuffix}
+              </span>
             )}
           </div>
 
@@ -757,27 +992,27 @@ function ComposeModalContent({
               style={{ boxShadow: "var(--md-shadow-popover)" }}
               className="md-glass-panel absolute bottom-14 left-5 z-40 w-72 space-y-2.5 rounded-xl border border-[var(--md-border)] p-3"
             >
-              <div className="text-[12px] font-semibold text-[var(--md-text)]">
+              <div className="text-[0.75rem] font-semibold text-[var(--md-text)]">
                 {tr("compose.scheduleLabel")}
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <button
                   type="button"
                   onClick={() => applyPresetSchedule(Date.now() + 60 * 60 * 1000)}
-                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[0.75rem] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
                 >
                   {tr("compose.schedule1h")}
                 </button>
                 <button
                   type="button"
                   onClick={() => applyPresetSchedule(tomorrowNine())}
-                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[11.5px] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1.5 text-[0.75rem] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
                 >
                   {tr("compose.scheduleTomorrow9")}
                 </button>
               </div>
               <div className="space-y-1.5 border-t border-[var(--md-border-soft)] pt-2">
-                <label className="block text-[11px] text-[var(--md-text-3)]">
+                <label className="block text-[0.6875rem] text-[var(--md-text-3)]">
                   {tr("compose.scheduleCustom")}
                 </label>
                 <div className="flex items-center gap-1.5">
@@ -785,7 +1020,7 @@ function ComposeModalContent({
                     type="datetime-local"
                     value={customScheduleInput}
                     onChange={(e) => setCustomScheduleInput(e.target.value)}
-                    className="flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2 py-1 text-[11.5px] text-[var(--md-text)]"
+                    className="flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2 py-1 text-[0.75rem] text-[var(--md-text)]"
                   />
                   <button
                     type="button"
@@ -797,7 +1032,7 @@ function ComposeModalContent({
                       }
                       applyPresetSchedule(ts);
                     }}
-                    className="rounded-lg bg-[var(--md-primary)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--md-primary-fg)]"
+                    className="rounded-lg bg-[var(--md-primary)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-primary-fg)]"
                   >
                     {tr("reader.snoozeApply")}
                   </button>
@@ -811,7 +1046,7 @@ function ComposeModalContent({
               type="button"
               disabled={sending || savingDraft}
               onClick={() => void handleSaveDraftAndClose()}
-              className="rounded-lg border border-[var(--md-border)] px-3.5 py-1.5 text-[13px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50"
+              className="min-h-[44px] rounded-[10px] border border-[var(--md-border)] px-3.5 py-1.5 text-[0.8125rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 md:min-h-[34px]"
             >
               {savingDraft ? tr("compose.savingDraft") : tr("compose.saveDraftAndClose")}
             </button>
@@ -820,7 +1055,7 @@ function ComposeModalContent({
               title={tr("compose.shortcutTip")}
               disabled={sending || accounts.length === 0}
               onClick={() => void handleSend()}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-4 py-1.5 text-[13px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-4 py-1.5 text-[0.8125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:min-h-[34px]"
             >
               {scheduledAtMs ? (
                 <ClockIcon className="h-3.5 w-3.5" />
@@ -831,8 +1066,8 @@ function ComposeModalContent({
                 {sending
                   ? tr("compose.sending")
                   : scheduledAtMs
-                  ? tr("compose.scheduleSubmit")
-                  : tr("compose.sendEmail")}
+                    ? tr("compose.scheduleSubmit")
+                    : tr("compose.sendEmail")}
               </span>
             </button>
           </div>
