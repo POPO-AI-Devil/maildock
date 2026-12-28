@@ -631,71 +631,82 @@ export function cancelScheduledSend(id: string): {
   const payload = safeParsePayload(existing.payloadJson, existing.accountId);
   const inlineMetas = safeParseInlineAttachments(existing.inlineAttachmentsJson);
 
-  // Safely read staged binary attachments & inline images within a 4 MiB memory budget
-  // BEFORE deleting the staged files from disk; anything exceeding the budget or missing
-  // is explicitly reported via droppedAttachments / droppedInlineImagesCount (never silent loss).
-  const { attachmentsDir } = getStoragePaths();
-  let restoredBytesBudget = 0;
+  // Only undo_grace cancellations need binary attachment/inline restoration for ComposeModal.
+  // Check file size via fs.statSync BEFORE reading bytes to avoid buffering oversized files.
   const restoredInlineImages: RestoredUndoInlineImagePayload[] = [];
-  let droppedInlineImagesCount = 0;
-
-  for (const meta of inlineMetas) {
-    const key = meta.storageKey?.trim();
-    if (!key || !key.startsWith("sched-")) {
-      droppedInlineImagesCount += 1;
-      continue;
-    }
-    const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
-    if (!resolved.ok) {
-      droppedInlineImagesCount += 1;
-      continue;
-    }
-    try {
-      const buf = fs.readFileSync(resolved.filePath);
-      if (buf.length > 0 && restoredBytesBudget + buf.length <= MAX_UNDO_RESTORE_TOTAL_BYTES) {
-        restoredBytesBudget += buf.length;
-        restoredInlineImages.push({
-          cid: meta.cid,
-          filename: meta.filename,
-          mimeType: meta.mimeType,
-          contentBase64: buf.toString("base64"),
-        });
-      } else {
-        droppedInlineImagesCount += 1;
-      }
-    } catch {
-      droppedInlineImagesCount += 1;
-    }
-  }
-
   const restoredAttachments: RestoredUndoAttachmentPayload[] = [];
   const droppedAttachments: string[] = [];
+  let droppedInlineImagesCount = 0;
 
-  for (const att of payload.attachments ?? []) {
-    const key = att.storageKey?.trim();
-    if (!key || !key.startsWith("sched-")) {
-      droppedAttachments.push(att.filename);
-      continue;
+  if (kind === "undo_grace") {
+    const { attachmentsDir } = getStoragePaths();
+    let restoredBytesBudget = 0;
+
+    for (const meta of inlineMetas) {
+      const key = meta.storageKey?.trim();
+      if (!key || !key.startsWith("sched-")) {
+        droppedInlineImagesCount += 1;
+        continue;
+      }
+      const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
+      if (!resolved.ok) {
+        droppedInlineImagesCount += 1;
+        continue;
+      }
+      try {
+        const stat = fs.statSync(resolved.filePath);
+        if (stat.size <= 0 || restoredBytesBudget + stat.size > MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          droppedInlineImagesCount += 1;
+          continue;
+        }
+        const buf = fs.readFileSync(resolved.filePath);
+        if (buf.length > 0 && restoredBytesBudget + buf.length <= MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          restoredBytesBudget += buf.length;
+          restoredInlineImages.push({
+            cid: meta.cid,
+            filename: meta.filename,
+            mimeType: meta.mimeType,
+            contentBase64: buf.toString("base64"),
+          });
+        } else {
+          droppedInlineImagesCount += 1;
+        }
+      } catch {
+        droppedInlineImagesCount += 1;
+      }
     }
-    const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
-    if (!resolved.ok) {
-      droppedAttachments.push(att.filename);
-      continue;
-    }
-    try {
-      const buf = fs.readFileSync(resolved.filePath);
-      if (restoredBytesBudget + buf.length <= MAX_UNDO_RESTORE_TOTAL_BYTES) {
-        restoredBytesBudget += buf.length;
-        restoredAttachments.push({
-          filename: att.filename,
-          mimeType: att.mimeType,
-          contentBase64: buf.toString("base64"),
-        });
-      } else {
+
+    for (const att of payload.attachments ?? []) {
+      const key = att.storageKey?.trim();
+      if (!key || !key.startsWith("sched-")) {
+        droppedAttachments.push(att.filename);
+        continue;
+      }
+      const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
+      if (!resolved.ok) {
+        droppedAttachments.push(att.filename);
+        continue;
+      }
+      try {
+        const stat = fs.statSync(resolved.filePath);
+        if (restoredBytesBudget + stat.size > MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          droppedAttachments.push(att.filename);
+          continue;
+        }
+        const buf = fs.readFileSync(resolved.filePath);
+        if (restoredBytesBudget + buf.length <= MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          restoredBytesBudget += buf.length;
+          restoredAttachments.push({
+            filename: att.filename,
+            mimeType: att.mimeType,
+            contentBase64: buf.toString("base64"),
+          });
+        } else {
+          droppedAttachments.push(att.filename);
+        }
+      } catch {
         droppedAttachments.push(att.filename);
       }
-    } catch {
-      droppedAttachments.push(att.filename);
     }
   }
 

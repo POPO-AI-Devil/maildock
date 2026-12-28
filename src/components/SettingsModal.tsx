@@ -190,7 +190,7 @@ function SettingsModalContent({
   };
 
   const handleUndoRadioKeyDown = (e: React.KeyboardEvent, idx: number) => {
-    if (e.nativeEvent.isComposing) return;
+    if (e.nativeEvent.isComposing || savingUndo) return;
     const count = UNDO_SEND_OPTIONS.length;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       e.preventDefault();
@@ -689,11 +689,11 @@ function SettingsModalContent({
                             type="button"
                             role="radio"
                             aria-checked={active}
+                            aria-disabled={savingUndo}
                             tabIndex={active ? 0 : -1}
-                            disabled={savingUndo}
                             onClick={() => void handleUndoSendChange(sec)}
                             onKeyDown={(e) => handleUndoRadioKeyDown(e, idx)}
-                            className={`flex min-h-[44px] items-center justify-center rounded-[10px] border px-2.5 py-2 text-center text-[0.78125rem] font-medium tabular-nums transition md:min-h-[36px] ${
+                            className={`flex min-h-[44px] items-center justify-center rounded-[10px] border px-2.5 py-2 text-center text-[0.78125rem] font-medium tabular-nums transition aria-disabled:opacity-60 md:min-h-[36px] ${
                               active
                                 ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
                                 : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"

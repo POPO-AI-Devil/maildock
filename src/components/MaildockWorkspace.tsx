@@ -332,6 +332,7 @@ export function MaildockWorkspace({
   const sidebarFolderTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const activeDesktopRowTriggerRef = useRef<HTMLElement | null>(null);
   const draggingMessageIdsRef = useRef<string[]>([]);
+  const undoEnqueuedAtRef = useRef<Map<string, number>>(new Map());
   const oauthHandledRef = useRef(false);
   const paginationCoordinatorRef = useRef(createPaginationRequestCoordinator());
   const accountMenuOpen = activePopover === "account";
@@ -379,20 +380,28 @@ export function MaildockWorkspace({
     return result;
   }, [accounts, activeAccountId, customFolders]);
 
+  const effectiveRemoteFolder = useMemo(
+    () =>
+      activeRemoteFolder && activeAccountId === activeRemoteFolder.accountId
+        ? activeRemoteFolder
+        : null,
+    [activeAccountId, activeRemoteFolder]
+  );
+
   const effectiveSidebarSections = useMemo(
     () =>
       computeEffectiveSidebarSections(sidebarSections, {
         activeFolder,
-        activeCustomFolder: activeCustomFolder ?? activeRemoteFolder?.path ?? null,
+        activeCustomFolder: activeCustomFolder ?? effectiveRemoteFolder?.path ?? null,
         customFoldersCount: customFolders.length + remoteCustomFolders.length,
         creatingFolder,
       }),
     [
       activeCustomFolder,
       activeFolder,
-      activeRemoteFolder,
       creatingFolder,
       customFolders.length,
+      effectiveRemoteFolder,
       remoteCustomFolders.length,
       sidebarSections,
     ]
@@ -489,13 +498,19 @@ export function MaildockWorkspace({
   }, [loadAccountsAndPresets, showToast, tr]);
 
   const loadPendingScheduled = useCallback(async () => {
+    const requestedAt = Date.now();
     try {
       const list = await fetchScheduledSendsApi("pending");
       setPendingScheduled(list);
       const pendingIds = new Set(list.map((item) => item.id));
       setUndoQueue((prev) => {
         if (prev.length === 0) return prev;
-        const filtered = prev.filter((item) => pendingIds.has(item.id));
+        const filtered = prev.filter((item) => {
+          if (pendingIds.has(item.id)) return true;
+          const enqueuedAt = undoEnqueuedAtRef.current.get(item.id) ?? 0;
+          // Preserve newly enqueued undo items created after this pending request started
+          return enqueuedAt >= requestedAt;
+        });
         return filtered.length === prev.length ? prev : filtered;
       });
     } catch {
@@ -509,16 +524,16 @@ export function MaildockWorkspace({
       return {
         q: debouncedQuery || undefined,
         accountId:
-          !hasQuery && activeRemoteFolder
-            ? activeRemoteFolder.accountId
+          !hasQuery && effectiveRemoteFolder
+            ? effectiveRemoteFolder.accountId
             : activeAccountId || undefined,
         folder: hasQuery
           ? "all"
-          : activeCustomFolder || activeRemoteFolder
+          : activeCustomFolder || effectiveRemoteFolder
             ? undefined
             : activeFolder,
         customFolder: hasQuery ? undefined : activeCustomFolder || undefined,
-        remoteFolder: hasQuery ? undefined : activeRemoteFolder?.path || undefined,
+        remoteFolder: hasQuery ? undefined : effectiveRemoteFolder?.path || undefined,
         unreadOnly: quickFilter === "unread",
         hasAttachments: quickFilter === "attachments",
         groupBy: groupMode,
@@ -530,8 +545,8 @@ export function MaildockWorkspace({
       activeAccountId,
       activeCustomFolder,
       activeFolder,
-      activeRemoteFolder,
       debouncedQuery,
+      effectiveRemoteFolder,
       groupMode,
       quickFilter,
     ]
@@ -1424,6 +1439,7 @@ export function MaildockWorkspace({
   ) => {
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
+    let shouldBumpStorage = false;
     try {
       const res = await batchMessagesApi(ids, action);
       if (
@@ -1438,9 +1454,8 @@ export function MaildockWorkspace({
         setSelectedId(null);
         setMobilePane("list");
       }
-      await Promise.all([loadMessages(), loadAccountsAndPresets()]);
       if (res.updated > 0 && (action === "archive" || action === "moveToTrash")) {
-        setStorageRefreshToken((v) => v + 1);
+        shouldBumpStorage = true;
       }
       if (!res.ok || res.failed > 0) {
         if (res.updated === 0) {
@@ -1458,6 +1473,11 @@ export function MaildockWorkspace({
       }
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr("workspace.toastBatchFail"), "err");
+    } finally {
+      await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+      if (shouldBumpStorage) {
+        setStorageRefreshToken((v) => v + 1);
+      }
     }
   };
 
@@ -1669,6 +1689,7 @@ export function MaildockWorkspace({
 
   const handleUndoRestored = useCallback(
     (id: string, draft: RestoredUndoDraftPayload) => {
+      undoEnqueuedAtRef.current.delete(id);
       setUndoQueue((prev) => prev.filter((item) => item.id !== id));
       setComposeInitial({
         mode: draft.draftMessageId ? "draft" : draft.inReplyTo ? "reply" : "new",
@@ -1700,6 +1721,7 @@ export function MaildockWorkspace({
 
   const handleUndoSentNow = useCallback(
     (id: string) => {
+      undoEnqueuedAtRef.current.delete(id);
       setUndoQueue((prev) => prev.filter((item) => item.id !== id));
       showToast(tr("workspace.undoSentNow"));
       void Promise.all([loadMessages(), loadAccountsAndPresets(), loadPendingScheduled()]);
@@ -1847,6 +1869,7 @@ export function MaildockWorkspace({
         const acc = accounts[Number(e.key) - 1];
         if (acc) {
           e.preventDefault();
+          setActiveRemoteFolder(null);
           setActiveAccountId(acc.id);
         }
       }
@@ -1877,8 +1900,8 @@ export function MaildockWorkspace({
     if (debouncedQuery.trim()) {
       return `${tr("workspace.searchResultPrefix")}${debouncedQuery.trim()}`;
     }
-    if (activeRemoteFolder) {
-      return activeRemoteFolder.name;
+    if (effectiveRemoteFolder) {
+      return effectiveRemoteFolder.name;
     }
     if (activeCustomFolder) {
       return activeCustomFolder;
@@ -1895,8 +1918,8 @@ export function MaildockWorkspace({
     activeAccountId,
     activeCustomFolder,
     activeFolder,
-    activeRemoteFolder,
     debouncedQuery,
+    effectiveRemoteFolder,
     tr,
   ]);
 
@@ -2920,6 +2943,7 @@ export function MaildockWorkspace({
                               aria-pressed={selected}
                               onClick={() => {
                                 setActivePopover(null);
+                                setActiveRemoteFolder(null);
                                 setActiveAccountId(selected ? null : acc.id);
                               }}
                               style={{
@@ -3160,6 +3184,7 @@ export function MaildockWorkspace({
           }
           onClearAccountFilter={() => {
             setActivePopover(null);
+            setActiveRemoteFolder(null);
             setActiveAccountId(null);
           }}
           onOpenWizard={() => {
@@ -3287,7 +3312,7 @@ export function MaildockWorkspace({
         }}
         activeFolder={activeFolder}
         activeCustomFolder={activeCustomFolder}
-        activeRemoteFolderPath={activeRemoteFolder?.path ?? null}
+        activeRemoteFolderPath={effectiveRemoteFolder?.path ?? null}
         activeAccountId={activeAccountId}
         hasSearchQuery={Boolean(debouncedQuery.trim())}
         folderItems={FOLDER_ITEMS}
@@ -3347,6 +3372,7 @@ export function MaildockWorkspace({
         }}
         onSelectAccount={(accountId) => {
           setActivePopover(null);
+          setActiveRemoteFolder(null);
           setActiveAccountId(accountId);
           setMobilePane("list");
         }}
@@ -3398,6 +3424,7 @@ export function MaildockWorkspace({
             onDismiss={() => {
               const headId = undoQueue[0]?.id;
               if (headId) {
+                undoEnqueuedAtRef.current.delete(headId);
                 setUndoQueue((prev) => prev.filter((item) => item.id !== headId));
               }
             }}
@@ -3428,6 +3455,7 @@ export function MaildockWorkspace({
         isDark={isDark}
         undoSendSeconds={undoSendSeconds}
         onQueuedUndoSend={(item) => {
+          undoEnqueuedAtRef.current.set(item.id, Date.now());
           setUndoQueue((prev) => mergeUndoQueue(prev, [item]));
           showToast(
             `${tr("workspace.undoQueuedPrefix")}${item.delaySeconds}${tr("workspace.undoQueuedSuffix")}`

@@ -160,7 +160,7 @@ const V22_COMPOSE_LABELS = {
     signatureHtmlBadge: "发信时将自动附加当前账号的 HTML 签名",
     undoGraceHintPrefix: "已启用",
     undoGraceHintSuffix: "秒撤回缓冲",
-    undoDroppedWarningPrefix: "以下附件/行内图超过 4MB 内存恢复上限或已清理，发送前请重新添加：",
+    undoDroppedWarningPrefix: "以下附件/行内图超过合计 4MB 内存恢复上限或已清理，发送前请重新添加：",
     undoDroppedInlineUnit: "张行内图片",
   },
   en: {
@@ -173,7 +173,7 @@ const V22_COMPOSE_LABELS = {
     signatureHtmlBadge: "Account HTML signature will be appended on send",
     undoGraceHintPrefix: "Undo Send enabled:",
     undoGraceHintSuffix: "s grace window",
-    undoDroppedWarningPrefix: "Some files exceeded the 4MB undo restore cap and must be re-attached before sending:",
+    undoDroppedWarningPrefix: "Some files exceeded the 4MB total undo restore cap and must be re-attached before sending:",
     undoDroppedInlineUnit: "inline image(s)",
   },
 } as const;
@@ -320,20 +320,6 @@ function ComposeModalContent({
   const [customScheduleInput, setCustomScheduleInput] = useState(() =>
     toDatetimeLocalValue(Date.now() + 60 * 60 * 1000)
   );
-
-  useEffect(() => {
-    if (!schedulePickerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setSchedulePickerOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [schedulePickerOpen]);
 
   const [draftStatus, setDraftStatus] = useState<string | null>(null);
   const [pastedNotice, setPastedNotice] = useState<string | null>(null);
@@ -866,7 +852,7 @@ function ComposeModalContent({
           {/* TipTap Rich Text + Markdown Dual-Mode Editor */}
           <RichTextEditor
             ref={editorRef}
-            initialHtml={initialData?.htmlBody}
+            initialHtml={restoredState.hydratedHtml || initialData?.htmlBody}
             initialText={computedInitialBody}
             placeholder={tr("compose.bodyPlaceholder")}
             locale={locale}

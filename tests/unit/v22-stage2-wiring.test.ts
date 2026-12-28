@@ -95,12 +95,14 @@ describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
       expect(settingsSrc).toContain("updatePreferencesApi({ glassStyle: next })");
     });
 
-    it("wires 0/30/60/120s Undo Send selector with roving tabIndex, arrow key navigation, and rollback on non-403 error", () => {
+    it("wires 0/30/60/120s Undo Send selector with roving tabIndex, arrow key navigation, aria-disabled focus retention, and rollback on non-403 error", () => {
       expect(UNDO_SEND_OPTIONS).toEqual([0, 30, 60, 120]);
       expect(settingsSrc).toContain("UNDO_SEND_OPTIONS");
       expect(settingsSrc).toContain("tabIndex={active ? 0 : -1}");
+      expect(settingsSrc).toContain("aria-disabled={savingUndo}");
+      expect(settingsSrc).not.toMatch(/\sdisabled=\{savingUndo\}/);
       expect(settingsSrc).toContain("handleUndoRadioKeyDown");
-      expect(settingsSrc).toContain("e.nativeEvent.isComposing");
+      expect(settingsSrc).toContain("e.nativeEvent.isComposing || savingUndo");
       expect(settingsSrc).toContain("setGlassStyle(prev)");
       expect(settingsSrc).toContain("setUndoSendSeconds(prev)");
     });
@@ -128,6 +130,12 @@ describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
       expect(composeSrc).toContain("bg-[var(--md-surface)]");
       expect(composeSrc).toContain("<AnchoredPopover");
       expect(composeSrc).not.toContain("md-glass-panel");
+      // N1: RichTextEditor receives hydrated blob preview HTML on undo restore
+      expect(composeSrc).toContain(
+        "initialHtml={restoredState.hydratedHtml || initialData?.htmlBody}"
+      );
+      // Lean: duplicate schedulePickerOpen Escape listener removed (AnchoredPopover owns Escape)
+      expect(composeSrc).not.toContain('window.addEventListener("keydown", onKeyDown, true)');
 
       expect(wizardSrc).toContain("bg-[var(--md-surface)]");
       expect(wizardSrc).not.toContain("md-glass-panel");
@@ -199,9 +207,24 @@ describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
       expect(removeSearchChip(raw, chips[1]!)).toBe("from:alice@example.com is:unread invoice");
     });
 
-    it("separates remoteFolder navigation in both MaildockWorkspace and MobileDrawer", () => {
+    it("separates remoteFolder navigation, clears activeRemoteFolder on account switch, guards pending undo races, and refreshes batch errors in finally", () => {
       expect(workspaceSrc).toContain("activeRemoteFolder");
-      expect(workspaceSrc).toContain("remoteFolder: hasQuery ? undefined : activeRemoteFolder?.path || undefined");
+      expect(workspaceSrc).toContain("effectiveRemoteFolder");
+      expect(workspaceSrc).toContain(
+        "remoteFolder: hasQuery ? undefined : effectiveRemoteFolder?.path || undefined"
+      );
+      // N2: account switch/clear paths reset activeRemoteFolder
+      expect(workspaceSrc).toMatch(/setActiveRemoteFolder\(null\);\s*setActiveAccountId\(acc\.id\)/);
+      expect(workspaceSrc).toMatch(
+        /setActiveRemoteFolder\(null\);\s*setActiveAccountId\(selected \? null : acc\.id\)/
+      );
+      expect(workspaceSrc).toMatch(/setActiveRemoteFolder\(null\);\s*setActiveAccountId\(null\)/);
+      expect(workspaceSrc).toMatch(/setActiveRemoteFolder\(null\);\s*setActiveAccountId\(accountId\)/);
+      // N4: stale pending poll never evicts newly enqueued undo items
+      expect(workspaceSrc).toContain("const requestedAt = Date.now()");
+      expect(workspaceSrc).toContain("enqueuedAt >= requestedAt");
+      // N9: handleBatchAction refreshes list in finally even on partial chunk failure
+      expect(workspaceSrc).toContain("let shouldBumpStorage = false;");
       expect(drawerSrc).toContain("activeRemoteFolderPath");
     });
 
@@ -450,6 +473,36 @@ describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
       expect(undoneLarge.ok).toBe(true);
       expect(undoneLarge.draftPayload?.restoredAttachments).toBeUndefined();
       expect(undoneLarge.draftPayload?.droppedAttachments).toEqual(["huge-deck.pdf"]);
+
+      // [N5] Regular kind="scheduled" cancellation skips binary restore & uses statSync pre-check
+      const scheduledJob = createScheduledSend({
+        accountId: acc.id,
+        kind: "scheduled",
+        sendAt: Date.now() + 3_600_000,
+        to: ["peer@example.com"],
+        subject: "Future Scheduled Mail",
+        textBody: "Later",
+        attachments: [
+          {
+            filename: "plan.txt",
+            mimeType: "text/plain",
+            content: Buffer.from("future attachment"),
+          },
+        ],
+      });
+      const canceledScheduled = cancelScheduledSend(scheduledJob.id);
+      expect(canceledScheduled.ok).toBe(true);
+      expect(canceledScheduled.draftPayload?.kind).toBe("scheduled");
+      expect(canceledScheduled.draftPayload?.restoredAttachments).toBeUndefined();
+      expect(canceledScheduled.draftPayload?.restoredInlineImages).toBeUndefined();
+      expect(canceledScheduled.draftPayload?.droppedAttachments).toBeUndefined();
+
+      const scheduledSvcSrc = fs.readFileSync(
+        path.resolve(process.cwd(), "src/lib/mail/scheduled-send-service.ts"),
+        "utf8"
+      );
+      expect(scheduledSvcSrc).toContain('if (kind === "undo_grace")');
+      expect(scheduledSvcSrc).toContain("fs.statSync(resolved.filePath)");
     });
 
     it("[H3] supports moveToJunk, clears custom_folder on moveToInbox, and surfaces partial/failed batch results honestly", async () => {
@@ -646,11 +699,13 @@ describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
       expect(loaded.glassStyle).toBe("mica");
       expect(loaded.sseEnabled).toBe(true);
 
-      // Symmetrical zh-CN / en i18n keys and unused quickThemeLabel removed (L5)
+      // Symmetrical zh-CN / en i18n keys, unused quickThemeLabel removed (L5), and total 4MB wording (N6)
       const zhKeys = Object.keys(I18N_DICTIONARY["zh-CN"]).sort();
       const enKeys = Object.keys(I18N_DICTIONARY.en).sort();
       expect(zhKeys).toEqual(enKeys);
       expect(zhKeys).not.toContain("settings.appearance.quickThemeLabel");
+      expect(I18N_DICTIONARY["zh-CN"]["settings.reading.undoSendDesc"]).toContain("合计 4MB 以内");
+      expect(I18N_DICTIONARY.en["settings.reading.undoSendDesc"]).toContain("up to 4MB in total");
     });
   });
 });
