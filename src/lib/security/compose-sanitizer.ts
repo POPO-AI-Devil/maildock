@@ -298,7 +298,7 @@ export function appendSanitizedSignatureHtml(
   options: SanitizeComposeHtmlOptions = {}
 ): string {
   const safeBody = sanitizeComposeHtml(rawBodyHtml, options);
-  const safeSig = rawSignatureHtml ? sanitizeComposeHtml(rawSignatureHtml) : "";
+  const safeSig = rawSignatureHtml ? sanitizeComposeHtml(rawSignatureHtml, options) : "";
   if (!safeSig) return safeBody;
   if (!safeBody) return safeSig;
 
@@ -388,14 +388,4 @@ export function validateInlineCidImagesBatch(
   }
 
   return validated;
-}
-
-/**
- * Encodes an inline image filename for multipart upload fallback via `/api/messages/send`.
- */
-export function encodeInlineCidUploadFilename(cid: string, filename: string): string {
-  const safeCid = normalizeAndValidateCid(cid);
-  const safeName = sanitizeFilename(filename);
-  if (!safeCid) return safeName;
-  return `__maildock_cid__${safeCid}__${safeName}`;
 }

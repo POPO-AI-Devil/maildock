@@ -876,7 +876,7 @@ function ComposeModalContent({
                 <button
                   type="button"
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
                 >
                   <PaperclipIcon className="h-3.5 w-3.5" />
                   <span>{tr("compose.addAttachment")}</span>

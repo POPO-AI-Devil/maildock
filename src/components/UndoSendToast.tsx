@@ -27,6 +27,7 @@ const TEXT = {
     undoing: "正在撤回…",
     undoEdit: "撤回编辑",
     sendNow: "立即发出",
+    retrySend: "重试发出",
     dismiss: "关闭提示",
     noSubject: "(无主题)",
     sendFailed: "立即发送失败，请检查发件设置。",
@@ -38,6 +39,7 @@ const TEXT = {
     undoing: "Undoing…",
     undoEdit: "Undo & Edit",
     sendNow: "Send Now",
+    retrySend: "Retry Send",
     dismiss: "Dismiss",
     noSubject: "(No subject)",
     sendFailed: "Failed to send message immediately.",
@@ -65,11 +67,13 @@ function UndoSendToastContent({
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
   const [busyAction, setBusyAction] = useState<"undo" | "send" | null>(null);
   const [localError, setLocalError] = useState<string | null>(null);
-  const dispatchedRef = useRef(false);
+  const [sendFailed, setSendFailed] = useState(false);
+  const [retryExhausted, setRetryExhausted] = useState(false);
+  const inFlightRef = useRef(false);
 
   const executeSendNow = useCallback(async () => {
-    if (dispatchedRef.current) return;
-    dispatchedRef.current = true;
+    if (inFlightRef.current || retryExhausted) return;
+    inFlightRef.current = true;
     setBusyAction("send");
     setLocalError(null);
 
@@ -78,20 +82,31 @@ function UndoSendToastContent({
       onSentNow(item.id, { messageId: res.messageId });
     } catch (err) {
       if (err instanceof ApiRequestError && err.status === 409) {
+        const errMsg = err.message || "";
+        if (errMsg.includes("失败")) {
+          inFlightRef.current = false;
+          setSendFailed(true);
+          setRetryExhausted(true);
+          setLocalError(errMsg);
+          onError?.(errMsg);
+          return;
+        }
         onSentNow(item.id);
         return;
       }
+      inFlightRef.current = false;
+      setSendFailed(true);
       const msg = err instanceof Error ? err.message : t.sendFailed;
       setLocalError(msg);
       onError?.(msg);
     } finally {
       setBusyAction(null);
     }
-  }, [item.id, onError, onSentNow, t.sendFailed]);
+  }, [item.id, onError, onSentNow, retryExhausted, t.sendFailed]);
 
   const handleUndo = useCallback(async () => {
-    if (dispatchedRef.current) return;
-    dispatchedRef.current = true;
+    if (inFlightRef.current) return;
+    inFlightRef.current = true;
     setBusyAction("undo");
     setLocalError(null);
 
@@ -99,7 +114,7 @@ function UndoSendToastContent({
       const res = await undoScheduledSendApi(item.id);
       onUndone(res.draft);
     } catch (err) {
-      dispatchedRef.current = false;
+      inFlightRef.current = false;
       const msg = err instanceof Error ? err.message : t.undoFailed;
       setLocalError(msg);
       onError?.(msg);
@@ -109,15 +124,16 @@ function UndoSendToastContent({
   }, [item.id, onError, onUndone, t.undoFailed]);
 
   useEffect(() => {
+    if (sendFailed) return;
     const interval = setInterval(() => {
       const current = Date.now();
       setNowMs(current);
-      if (current >= item.sendAt && !dispatchedRef.current) {
+      if (current >= item.sendAt && !inFlightRef.current) {
         void executeSendNow();
       }
     }, 250);
     return () => clearInterval(interval);
-  }, [item.sendAt, executeSendNow]);
+  }, [item.sendAt, sendFailed, executeSendNow]);
 
   const remainingMs = Math.max(0, item.sendAt - nowMs);
   const remainingSec = Math.ceil(remainingMs / 1000);
@@ -182,12 +198,12 @@ function UndoSendToastContent({
 
             <button
               type="button"
-              disabled={busyAction !== null}
+              disabled={busyAction !== null || retryExhausted}
               onClick={() => void executeSendNow()}
               className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 text-[0.8125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
             >
               <Send className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-              <span>{t.sendNow}</span>
+              <span>{sendFailed ? t.retrySend : t.sendNow}</span>
             </button>
 
             {localError && (

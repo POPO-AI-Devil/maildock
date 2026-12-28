@@ -265,6 +265,9 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
 
+  const demoBlocked = guardDemoModeMutation("撤回或取消发送任务");
+  if (demoBlocked) return demoBlocked;
+
   const url = new URL(req.url);
   let id = url.searchParams.get("id")?.trim() ?? "";
 

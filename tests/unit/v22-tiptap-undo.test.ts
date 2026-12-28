@@ -10,7 +10,10 @@ import {
   GET as getScheduledByIdRoute,
 } from "@/app/api/scheduled-sends/[id]/route";
 import { POST as sendScheduledNowRoute } from "@/app/api/scheduled-sends/[id]/send-now/route";
-import { POST as createScheduledRoute } from "@/app/api/scheduled-sends/route";
+import {
+  DELETE as deleteScheduledLegacyRoute,
+  POST as createScheduledRoute,
+} from "@/app/api/scheduled-sends/route";
 import {
   GET as getPreferencesRoute,
   PATCH as patchPreferencesRoute,
@@ -24,7 +27,9 @@ import { getDbContext } from "@/db";
 import { attachments, scheduledSends } from "@/db/schema";
 import { createAccount } from "@/lib/mail/account-service";
 import {
+  cancelScheduledSend,
   createScheduledSend,
+  processDueScheduledSends,
   sendScheduledSendNow,
 } from "@/lib/mail/scheduled-send-service";
 import { sendMailViaAccount } from "@/lib/mail/smtp-send";
@@ -699,7 +704,7 @@ describe("Maildock v2.2.0: Compose Sanitizer, CID Inline Images, Preferences & U
       expect(failRes.record?.status).toBe("failed");
       expect(failRes.error).not.toContain("my-raw-secret");
 
-      // Demo mode blocks POST /send-now and DELETE /[id] with HTTP 403
+      // Demo mode blocks POST /send-now, DELETE /[id], and legacy DELETE /api/scheduled-sends with HTTP 403
       const demoJob = createScheduledSend({
         accountId: acc.id,
         kind: "undo_grace",
@@ -707,7 +712,27 @@ describe("Maildock v2.2.0: Compose Sanitizer, CID Inline Images, Preferences & U
         to: ["peer@example.com"],
         subject: "Demo Guard Test",
         textBody: "Hello",
+        htmlBody: '<p>Hi</p><img src="cid:demo-1" />',
+        inlineAttachments: [
+          {
+            cid: "demo-1",
+            filename: "demo.png",
+            mimeType: "image/png",
+            content: VALID_PNG,
+          },
+        ],
       });
+
+      const demoDbBefore = ctx.db
+        .select()
+        .from(scheduledSends)
+        .where(eq(scheduledSends.id, demoJob.id))
+        .get()!;
+      const demoInlineMeta = JSON.parse(demoDbBefore.inlineAttachmentsJson) as Array<{
+        storageKey: string;
+      }>;
+      const demoInlinePath = path.join(getStoragePaths().attachmentsDir, demoInlineMeta[0]!.storageKey);
+      expect(fs.existsSync(demoInlinePath)).toBe(true);
 
       process.env.MAILDOCK_DEMO = "1";
       const demoSendNowRes = await sendScheduledNowRoute(
@@ -723,6 +748,199 @@ describe("Maildock v2.2.0: Compose Sanitizer, CID Inline Images, Preferences & U
       );
       expect(demoDeleteRes.status).toBe(403);
       expect(((await demoDeleteRes.json()) as { demoMode?: boolean }).demoMode).toBe(true);
+
+      const demoLegacyDeleteRes = await deleteScheduledLegacyRoute(
+        buildLocalAuthedRequest(`/api/scheduled-sends?id=${demoJob.id}`, { method: "DELETE" })
+      );
+      expect(demoLegacyDeleteRes.status).toBe(403);
+      expect(((await demoLegacyDeleteRes.json()) as { demoMode?: boolean }).demoMode).toBe(true);
+
+      // Defense-in-depth: direct cancelScheduledSend also blocks in Demo mode and leaves DB + file untouched
+      const demoDirectCancel = cancelScheduledSend(demoJob.id);
+      expect(demoDirectCancel.ok).toBe(false);
+      expect(demoDirectCancel.statusCode).toBe(403);
+      const demoDbAfter = ctx.db
+        .select()
+        .from(scheduledSends)
+        .where(eq(scheduledSends.id, demoJob.id))
+        .get()!;
+      expect(demoDbAfter.status).toBe("pending");
+      expect(fs.existsSync(demoInlinePath)).toBe(true);
+    });
+
+    it("supports retry or undo-to-edit after undo_grace send-now failure, prevents symlink traversal, and blocks send-now vs processDue race", async () => {
+      const ctx = getDbContext();
+      const acc = createAccount({
+        provider: "custom",
+        email: "recover@example.com",
+        displayName: "Recover User",
+        imapHost: "127.0.0.1",
+        imapPort: 9993,
+        imapSecurity: "plain",
+        smtpHost: "127.0.0.1",
+        smtpPort: 2525,
+        smtpSecurity: "plain",
+        username: "recover@example.com",
+        secret: "recover-secret-123",
+      });
+
+      // 1. After a failed send-now on undo_grace, user can retry and succeed
+      const retryJob = createScheduledSend({
+        accountId: acc.id,
+        kind: "undo_grace",
+        delaySeconds: 60,
+        to: ["dest@example.com"],
+        subject: "Retryable Undo Mail",
+        textBody: "Body for retry",
+      });
+
+      const firstAttempt = await sendScheduledSendNow(retryJob.id, {
+        sendMailFn: async () => {
+          throw new Error("Temporary SMTP timeout");
+        },
+      });
+      expect(firstAttempt.ok).toBe(false);
+      expect(firstAttempt.record?.status).toBe("failed");
+
+      const retryAttempt = await sendScheduledSendNow(retryJob.id, {
+        sendMailFn: async () => ({
+          messageId: "msg-retry-ok",
+          smtpMessageId: "<msg-retry-ok@example.com>",
+        }),
+      });
+      expect(retryAttempt.ok).toBe(true);
+      expect(retryAttempt.record?.status).toBe("sent");
+
+      // 2. After a failed send-now on undo_grace, user can undo & recover full draft
+      const undoAfterFailJob = createScheduledSend({
+        accountId: acc.id,
+        kind: "undo_grace",
+        delaySeconds: 60,
+        to: ["dest@example.com"],
+        subject: "Undo After Fail",
+        textBody: "Edit me after failure",
+        htmlBody: "<p>Edit me after failure</p>",
+      });
+
+      const failRes = await sendScheduledSendNow(undoAfterFailJob.id, {
+        sendMailFn: async () => {
+          throw new Error("SMTP rejected");
+        },
+      });
+      expect(failRes.ok).toBe(false);
+      expect(failRes.record?.status).toBe("failed");
+
+      const undoRes = await deleteScheduledByIdRoute(
+        buildLocalAuthedRequest(`/api/scheduled-sends/${undoAfterFailJob.id}`, {
+          method: "DELETE",
+        }),
+        { params: Promise.resolve({ id: undoAfterFailJob.id }) }
+      );
+      expect(undoRes.status).toBe(200);
+      const undoJson = (await undoRes.json()) as {
+        ok: boolean;
+        draft: { subject: string; textBody: string; htmlBody: string };
+      };
+      expect(undoJson.ok).toBe(true);
+      expect(undoJson.draft.subject).toBe("Undo After Fail");
+      expect(undoJson.draft.textBody).toBe("Edit me after failure");
+
+      // 3. Symlink traversal inside attachmentsDir is blocked on read and cleanup
+      const { attachmentsDir } = getStoragePaths();
+      fs.mkdirSync(attachmentsDir, { recursive: true, mode: 0o700 });
+      const outsideSecretPath = path.join(env.rootDir, "outside-secret.txt");
+      fs.writeFileSync(outsideSecretPath, "TOP-SECRET-OUTSIDE-FILE", "utf8");
+      const symlinkKey = "sched-inline-symlink-test.bin";
+      const symlinkPath = path.join(attachmentsDir, symlinkKey);
+      fs.symlinkSync(outsideSecretPath, symlinkPath);
+
+      const symJobId = "sym-test-job-1";
+      const now = Date.now();
+      ctx.db
+        .insert(scheduledSends)
+        .values({
+          id: symJobId,
+          accountId: acc.id,
+          payloadJson: JSON.stringify({
+            accountId: acc.id,
+            to: ["dest@example.com"],
+            subject: "Symlink Attack",
+            textBody: "hi",
+          }),
+          sendAt: now + 60_000,
+          status: "pending",
+          kind: "undo_grace",
+          htmlBody: '<p>Hi</p><img src="cid:sym-1" />',
+          inlineAttachmentsJson: JSON.stringify([
+            {
+              cid: "sym-1",
+              filename: "secret.png",
+              mimeType: "image/png",
+              size: 20,
+              storageKey: symlinkKey,
+            },
+          ]),
+          retryCount: 0,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .run();
+
+      const symRes = await sendScheduledSendNow(symJobId, {
+        sendMailFn: async () => {
+          throw new Error("Should never reach sendMailFn for symlink attachment");
+        },
+      });
+      expect(symRes.ok).toBe(false);
+      expect(symRes.error).toContain("符号链接");
+      // Cleanup/cancel must also never follow/unlink the outside target
+      expect(fs.existsSync(outsideSecretPath)).toBe(true);
+      fs.unlinkSync(symlinkPath);
+
+      // 4. Race between sendScheduledSendNow and processDueScheduledSends sends at most once
+      const smtp = await startMockSmtpServer();
+      try {
+        const raceAcc = createAccount({
+          provider: "custom",
+          email: "race@example.com",
+          displayName: "Race User",
+          imapHost: "127.0.0.1",
+          imapPort: 9993,
+          imapSecurity: "plain",
+          smtpHost: "127.0.0.1",
+          smtpPort: smtp.port,
+          smtpSecurity: "plain",
+          username: "race@example.com",
+          secret: "race-secret",
+        });
+
+        const baseNow = Date.now();
+        const raceJob = createScheduledSend(
+          {
+            accountId: raceAcc.id,
+            kind: "undo_grace",
+            delaySeconds: 30,
+            to: ["dest@example.com"],
+            subject: "Race Single Send",
+            textBody: "Only once",
+          },
+          { nowMs: baseNow }
+        );
+
+        const [nowRes, procRes] = await Promise.all([
+          sendScheduledSendNow(raceJob.id, { sendOptions: { allowLoopbackMock: true } }),
+          processDueScheduledSends({
+            nowMs: baseNow + 31_000,
+            sendOptions: { allowLoopbackMock: true },
+          }),
+        ]);
+
+        const totalSent = (nowRes.ok ? 1 : 0) + procRes.sent;
+        expect(totalSent).toBe(1);
+        expect(smtp.receivedRaw).toHaveLength(1);
+      } finally {
+        await smtp.close();
+      }
     });
   });
 });

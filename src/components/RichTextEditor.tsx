@@ -5,11 +5,12 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useMemo,
   useRef,
   useState,
   type ClipboardEvent,
 } from "react";
-import { EditorContent, useEditor } from "@tiptap/react";
+import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import Link from "@tiptap/extension-link";
 import Image from "@tiptap/extension-image";
@@ -376,6 +377,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
 
     const imageInputRef = useRef<HTMLInputElement>(null);
     const linkInputRef = useRef<HTMLInputElement>(null);
+    const editorInstanceRef = useRef<Editor | null>(null);
     const inlineImagesRef = useRef<InlineEditorImage[]>(inlineImages);
     const onAddInlineImagesRef = useRef(onAddInlineImages);
     const onChangeRef = useRef(onChange);
@@ -397,9 +399,8 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         ? initialHtml
         : plainTextToEditorHtml(initialText ?? "");
 
-    const editor = useEditor({
-      immediatelyRender: false,
-      extensions: [
+    const extensions = useMemo(
+      () => [
         StarterKit.configure({
           link: false,
           heading: { levels: [1, 2, 3] },
@@ -419,13 +420,17 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           allowBase64: false,
         }),
       ],
-      content: initialContent,
-      editorProps: {
+      []
+    );
+
+    const editorProps = useMemo(
+      () => ({
         attributes: {
           "aria-label": t.editorAria,
-          class: "outline-none min-h-[200px] px-3 py-2.5 text-[0.875rem] leading-relaxed text-[var(--md-text)]",
+          class:
+            "outline-none min-h-[200px] px-3 py-2.5 text-[0.875rem] leading-relaxed text-[var(--md-text)]",
         },
-        handlePaste: (_view, event) => {
+        handlePaste: (_view: unknown, event: globalThis.ClipboardEvent) => {
           const items = Array.from(event.clipboardData?.items ?? []);
           const pastedImages: File[] = [];
           for (const item of items) {
@@ -437,9 +442,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           if (pastedImages.length === 0) return false;
           event.preventDefault();
           void onAddInlineImagesRef.current(pastedImages).then((added) => {
-            if (!editor || added.length === 0) return;
+            const activeEditor = editorInstanceRef.current;
+            if (!activeEditor || added.length === 0) return;
             for (const img of added) {
-              editor
+              activeEditor
                 .chain()
                 .focus()
                 .insertContent({
@@ -455,7 +461,15 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
           });
           return true;
         },
-      },
+      }),
+      [t.editorAria]
+    );
+
+    const editor = useEditor({
+      immediatelyRender: false,
+      extensions,
+      content: initialContent,
+      editorProps,
       onUpdate: ({ editor: currentEditor }) => {
         const html = exportComposeHtmlWithCids(
           currentEditor.getHTML(),
@@ -465,6 +479,10 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
         onChangeRef.current({ html, text });
       },
     });
+
+    useEffect(() => {
+      editorInstanceRef.current = editor;
+    }, [editor]);
 
     const insertInlineImageFiles = useCallback(
       async (fileList: File[]) => {
@@ -773,7 +791,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
               type="button"
               aria-pressed={mode === "rich"}
               onClick={() => handleSwitchMode("rich")}
-              className={`min-h-[36px] rounded-[7px] px-2.5 text-[0.75rem] font-medium transition md:min-h-[26px] ${
+              className={`min-h-[44px] min-w-[44px] rounded-[7px] px-2.5 text-[0.75rem] font-medium transition md:min-h-[26px] md:min-w-0 ${
                 mode === "rich"
                   ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
                   : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
@@ -785,7 +803,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
               type="button"
               aria-pressed={mode === "markdown"}
               onClick={() => handleSwitchMode("markdown")}
-              className={`min-h-[36px] rounded-[7px] px-2.5 text-[0.75rem] font-medium transition md:min-h-[26px] ${
+              className={`min-h-[44px] min-w-[44px] rounded-[7px] px-2.5 text-[0.75rem] font-medium transition md:min-h-[26px] md:min-w-0 ${
                 mode === "markdown"
                   ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
                   : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
@@ -828,7 +846,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
             <button
               type="button"
               onClick={handleApplyLink}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-[8px] bg-[var(--md-primary)] px-3 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[30px]"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-[8px] bg-[var(--md-primary)] px-3 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[30px] md:min-w-0"
             >
               <Check className="h-3.5 w-3.5" />
               <span>{t.linkApply}</span>
@@ -839,7 +857,7 @@ export const RichTextEditor = forwardRef<RichTextEditorHandle, RichTextEditorPro
                 setLinkBarOpen(false);
                 setLinkError(null);
               }}
-              className="inline-flex min-h-[36px] items-center gap-1 rounded-[8px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1 rounded-[8px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] md:min-h-[30px] md:min-w-0"
             >
               <X className="h-3.5 w-3.5" />
               <span>{t.linkCancel}</span>

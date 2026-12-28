@@ -41,6 +41,7 @@ import {
   type OutboundInlineAttachmentInput,
   type SendMailOptions,
 } from "./smtp-send";
+import { resolveSafeAttachmentPath } from "./storage-service";
 
 const MAX_SCHEDULE_HORIZON_MS = 365 * 24 * 60 * 60 * 1000;
 const MAX_RETRY_COUNT = 3;
@@ -156,20 +157,17 @@ function saveScheduledBinaryFile(prefix: "sched-" | "sched-inline-", content: Bu
 function removeScheduledStorageKeys(keys: Array<string | undefined>): void {
   if (!keys.length) return;
   const { attachmentsDir } = getStoragePaths();
-  const resolvedDir = path.resolve(attachmentsDir);
 
   for (const rawKey of keys) {
     if (!rawKey) continue;
-    const base = path.basename(rawKey);
-    if (!base.startsWith("sched-")) continue;
-    const target = path.resolve(resolvedDir, base);
-    if (!target.startsWith(`${resolvedDir}${path.sep}`)) continue;
-    if (fs.existsSync(target)) {
-      try {
-        fs.unlinkSync(target);
-      } catch {
-        // Ignore cleanup errors
-      }
+    const trimmed = rawKey.trim();
+    if (!trimmed.startsWith("sched-")) continue;
+    const resolved = resolveSafeAttachmentPath(attachmentsDir, trimmed);
+    if (!resolved.ok) continue;
+    try {
+      fs.unlinkSync(resolved.filePath);
+    } catch {
+      // Ignore cleanup errors
     }
   }
 }
@@ -573,6 +571,14 @@ export function cancelScheduledSend(id: string): {
   record?: ScheduledSendRecordV22;
   draftPayload?: RestoredUndoDraftPayload;
 } {
+  if (isDemoMode()) {
+    return {
+      ok: false,
+      statusCode: 403,
+      error: "演示沙箱模式已禁用「撤回或取消发送任务」操作（仅本地模拟数据，严禁发起外部网络连接）。",
+    };
+  }
+
   const ctx = getDbContext();
   const existing = ctx.db.select().from(scheduledSends).where(eq(scheduledSends.id, id)).get();
   if (!existing) {
@@ -581,14 +587,9 @@ export function cancelScheduledSend(id: string): {
 
   const kind = parseScheduledSendKind(existing.kind);
   const now = Date.now();
-  const cancelStmt =
-    kind === "undo_grace"
-      ? ctx.sqlite.prepare(
-          "UPDATE scheduled_sends SET status = 'canceled', updated_at = ? WHERE id = ? AND status = 'pending'"
-        )
-      : ctx.sqlite.prepare(
-          "UPDATE scheduled_sends SET status = 'canceled', updated_at = ? WHERE id = ? AND status IN ('pending', 'failed')"
-        );
+  const cancelStmt = ctx.sqlite.prepare(
+    "UPDATE scheduled_sends SET status = 'canceled', updated_at = ? WHERE id = ? AND status IN ('pending', 'failed')"
+  );
 
   const res = cancelStmt.run(now, id);
   if (res.changes !== 1) {
@@ -656,22 +657,25 @@ function resolveScheduledAttachments(
 ): OutboundAttachmentInput[] {
   if (!items?.length) return [];
   const { attachmentsDir } = getStoragePaths();
-  const resolvedDir = path.resolve(attachmentsDir);
   const out: OutboundAttachmentInput[] = [];
 
   for (const item of items) {
     if (item.storageKey) {
-      const target = path.resolve(resolvedDir, path.basename(item.storageKey));
-      if (!target.startsWith(`${resolvedDir}${path.sep}`)) {
+      const trimmedKey = item.storageKey.trim();
+      if (!trimmedKey.startsWith("sched-")) {
         throw new Error("非法的定时发送附件路径。");
       }
-      if (!fs.existsSync(target)) {
-        throw new Error(`定时发送附件实体缺失：${item.filename}`);
+      const resolved = resolveSafeAttachmentPath(attachmentsDir, trimmedKey);
+      if (!resolved.ok) {
+        if (resolved.reason === "missing") {
+          throw new Error(`定时发送附件实体缺失：${item.filename}`);
+        }
+        throw new Error("非法的定时发送附件路径（拒绝符号链接或越界路径）。");
       }
       out.push({
         filename: item.filename,
         mimeType: item.mimeType,
-        content: fs.readFileSync(target),
+        content: fs.readFileSync(resolved.filePath),
       });
     } else if (item.contentBase64) {
       out.push({
@@ -689,23 +693,26 @@ function resolveScheduledInlineAttachments(
 ): OutboundInlineAttachmentInput[] {
   if (!items.length) return [];
   const { attachmentsDir } = getStoragePaths();
-  const resolvedDir = path.resolve(attachmentsDir);
   const out: OutboundInlineAttachmentInput[] = [];
 
   for (const item of items) {
     if (!item.storageKey) continue;
-    const target = path.resolve(resolvedDir, path.basename(item.storageKey));
-    if (!target.startsWith(`${resolvedDir}${path.sep}`)) {
+    const trimmedKey = item.storageKey.trim();
+    if (!trimmedKey.startsWith("sched-inline-")) {
       throw new Error("非法的定时发送内联图片路径。");
     }
-    if (!fs.existsSync(target)) {
-      throw new Error(`定时发送内联图片缺失：${item.filename}`);
+    const resolved = resolveSafeAttachmentPath(attachmentsDir, trimmedKey);
+    if (!resolved.ok) {
+      if (resolved.reason === "missing") {
+        throw new Error(`定时发送内联图片缺失：${item.filename}`);
+      }
+      throw new Error("非法的定时发送内联图片路径（拒绝符号链接或越界路径）。");
     }
     out.push({
       cid: item.cid,
       filename: item.filename,
       mimeType: item.mimeType,
-      content: fs.readFileSync(target),
+      content: fs.readFileSync(resolved.filePath),
     });
   }
   return out;
@@ -744,9 +751,9 @@ export async function sendScheduledSendNow(
 
   const ctx = getDbContext();
   const claimStmt = ctx.sqlite.prepare(
-    "UPDATE scheduled_sends SET status = 'sending', updated_at = ? WHERE id = ? AND status = 'pending'"
+    "UPDATE scheduled_sends SET status = 'sending', updated_at = ? WHERE id = ? AND (status = 'pending' OR (status = 'failed' AND kind = 'undo_grace' AND retry_count < ?))"
   );
-  const claimRes = claimStmt.run(Date.now(), id);
+  const claimRes = claimStmt.run(Date.now(), id, MAX_RETRY_COUNT);
 
   if (claimRes.changes !== 1) {
     const existing = ctx.db.select().from(scheduledSends).where(eq(scheduledSends.id, id)).get();
@@ -846,19 +853,24 @@ export async function sendScheduledSendNow(
       0,
       400
     );
+    const nextRetry = claimedRow.retryCount + 1;
     ctx.db
       .update(scheduledSends)
       .set({
         status: "failed",
-        retryCount: claimedRow.retryCount + 1,
+        retryCount: nextRetry,
         errorMessage: safeErr,
         updatedAt: Date.now(),
       })
       .where(eq(scheduledSends.id, id))
       .run();
 
-    removeScheduledAttachmentFiles(payload.attachments);
-    removeScheduledInlineFiles(inlineMetas);
+    const keepForUndoRetry =
+      parseScheduledSendKind(claimedRow.kind) === "undo_grace" && nextRetry < MAX_RETRY_COUNT;
+    if (!keepForUndoRetry) {
+      removeScheduledAttachmentFiles(payload.attachments);
+      removeScheduledInlineFiles(inlineMetas);
+    }
 
     const updated = ctx.db.select().from(scheduledSends).where(eq(scheduledSends.id, id)).get()!;
     return {
