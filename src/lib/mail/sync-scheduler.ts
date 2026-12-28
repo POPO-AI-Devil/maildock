@@ -3,17 +3,28 @@ import { getDbContext } from "@/db";
 import { appSettings } from "@/db/schema";
 import { isDemoMode } from "@/lib/demo-mode";
 import { logger, redactString } from "@/lib/logger";
+import {
+  DEFAULT_EXCLUDED_FOLDER_ROLES,
+  dispatchNewMailNotifications,
+  type DispatchNotificationsOptions,
+  type DispatchNotificationsReport,
+  type NotificationMailItem,
+} from "@/lib/notifications/dispatcher";
+import { publishRealtimeEvent } from "@/lib/realtime/event-bus";
 import { listAccounts } from "./account-service";
 import { formatSafeImapError, syncAccount, type SyncAccountOptions } from "./imap-sync";
 import { processDueScheduledSends } from "./scheduled-send-service";
 import type { SendMailOptions } from "./smtp-send";
 
 export const SYNC_INTERVAL_SETTING_KEY = "sync_interval_minutes";
+export const IMAP_IDLE_SETTING_KEY = "imap_idle_enabled";
 export const ALLOWED_SYNC_INTERVAL_MINUTES = [0, 1, 3, 5, 10] as const;
 export type SyncIntervalMinutes = (typeof ALLOWED_SYNC_INTERVAL_MINUTES)[number];
 export const DEFAULT_SYNC_INTERVAL_MINUTES: SyncIntervalMinutes = 3;
 export const MAX_SYNC_BACKOFF_MS = 60 * 60 * 1000; // 1 hour max backoff
 export const SCHEDULED_SEND_CHECK_INTERVAL_MS = 60_000; // 1 minute lightweight scheduled-send check
+export const IMAP_IDLE_WAKE_INTERVAL_MS = 30_000; // 30s lightweight IDLE wake check
+export const HISTORICAL_NOTIFY_WINDOW_MS = 24 * 60 * 60 * 1000; // Skip historical backfill older than 24h
 
 const ALLOWED_INTERVAL_SET = new Set<number>(ALLOWED_SYNC_INTERVAL_MINUTES);
 
@@ -28,6 +39,16 @@ export interface SyncSchedulerStatus {
   lastSuccessAt: number | null;
   lastError: string | null;
   backoffMs: number;
+  imapIdleEnabled: boolean;
+  imapIdleActive: boolean;
+}
+
+export interface ImapIdleAccountWakeState {
+  accountId: string;
+  consecutiveFailures: number;
+  nextWakeAt: number;
+  lastWakeAt: number | null;
+  inFlight: boolean;
 }
 
 export interface SyncTickAccountResult {
@@ -54,8 +75,10 @@ export interface SyncTickReport {
 interface SchedulerInternalState {
   timer: ReturnType<typeof setTimeout> | null;
   scheduledSendTimer: ReturnType<typeof setTimeout> | null;
+  imapIdleTimer: ReturnType<typeof setTimeout> | null;
   running: boolean;
   scheduledSendRunning: boolean;
+  imapIdleActive: boolean;
   inFlightTick: Promise<SyncTickReport> | null;
   inFlightScheduledSendTick: Promise<ScheduledSendTickReport> | null;
   consecutiveFailures: number;
@@ -65,6 +88,8 @@ interface SchedulerInternalState {
   lastError: string | null;
   backoffMs: number;
   accountFailures: Map<string, number>;
+  idleAccountStates: Map<string, ImapIdleAccountWakeState>;
+  inFlightIdleAccounts: Set<string>;
 }
 
 const GLOBAL_KEY = "__maildockSyncSchedulerState";
@@ -75,8 +100,10 @@ function getSchedulerState(): SchedulerInternalState {
     g[GLOBAL_KEY] = {
       timer: null,
       scheduledSendTimer: null,
+      imapIdleTimer: null,
       running: false,
       scheduledSendRunning: false,
+      imapIdleActive: false,
       inFlightTick: null,
       inFlightScheduledSendTick: null,
       consecutiveFailures: 0,
@@ -86,6 +113,8 @@ function getSchedulerState(): SchedulerInternalState {
       lastError: null,
       backoffMs: 0,
       accountFailures: new Map(),
+      idleAccountStates: new Map(),
+      inFlightIdleAccounts: new Set(),
     };
   }
   return g[GLOBAL_KEY]!;
@@ -195,9 +224,333 @@ function scheduleNextTimer(state: SchedulerInternalState, interval: SyncInterval
   state.timer = timer;
 }
 
+export function parseImapIdleSettingJson(valueJson: string): boolean {
+  try {
+    const parsed = JSON.parse(valueJson) as unknown;
+    if (typeof parsed === "boolean") return parsed;
+    if (parsed === "true" || parsed === 1) return true;
+    if (parsed && typeof parsed === "object") {
+      const obj = parsed as Record<string, unknown>;
+      if (typeof obj.enabled === "boolean") return obj.enabled;
+      if (typeof obj.imapIdleEnabled === "boolean") return obj.imapIdleEnabled;
+      if (typeof obj.imap_idle_enabled === "boolean") return obj.imap_idle_enabled;
+    }
+  } catch {
+    // Fallback to false
+  }
+  return false;
+}
+
+export function getImapIdleEnabled(): boolean {
+  const ctx = getDbContext();
+  const row = ctx.db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, IMAP_IDLE_SETTING_KEY))
+    .get();
+  if (row) {
+    return parseImapIdleSettingJson(row.valueJson);
+  }
+  // Fallback to preferences JSON if Stage 2 stores it under app_settings.preferences
+  const prefRow = ctx.db
+    .select()
+    .from(appSettings)
+    .where(eq(appSettings.key, "preferences"))
+    .get();
+  if (prefRow) {
+    return parseImapIdleSettingJson(prefRow.valueJson);
+  }
+  return false;
+}
+
+export function isImapIdleAllowedInRuntime(): boolean {
+  if (isDemoMode()) return false;
+  if (process.env.NODE_ENV === "test" || Boolean(process.env.VITEST)) return false;
+  return true;
+}
+
+export function computeImapIdleAccountBackoffMs(consecutiveFailures: number): number {
+  if (consecutiveFailures <= 0) return IMAP_IDLE_WAKE_INTERVAL_MS;
+  const exponent = Math.min(consecutiveFailures, 6);
+  return Math.min(IMAP_IDLE_WAKE_INTERVAL_MS * Math.pow(2, exponent), MAX_SYNC_BACKOFF_MS);
+}
+
+export function getImapIdleAccountStates(): ImapIdleAccountWakeState[] {
+  return Array.from(getSchedulerState().idleAccountStates.values()).map((s) => ({ ...s }));
+}
+
+function clearImapIdleTimer(state: SchedulerInternalState): void {
+  if (state.imapIdleTimer) {
+    clearTimeout(state.imapIdleTimer);
+    state.imapIdleTimer = null;
+  }
+}
+
+function scheduleNextImapIdleTimer(state: SchedulerInternalState): void {
+  clearImapIdleTimer(state);
+  if (!state.imapIdleActive || !isImapIdleAllowedInRuntime() || !getImapIdleEnabled()) {
+    state.imapIdleActive = false;
+    return;
+  }
+
+  const timer = setTimeout(() => {
+    void runImapIdleWakeCycle().finally(() => {
+      const latest = getSchedulerState();
+      if (latest.imapIdleActive && isImapIdleAllowedInRuntime() && getImapIdleEnabled()) {
+        scheduleNextImapIdleTimer(latest);
+      } else {
+        latest.imapIdleActive = false;
+      }
+    });
+  }, IMAP_IDLE_WAKE_INTERVAL_MS);
+
+  timer.unref?.();
+  state.imapIdleTimer = timer;
+}
+
+export function setImapIdleEnabled(
+  enabled: boolean,
+  options: { applySchedule?: boolean } = {}
+): SyncSchedulerStatus {
+  const ctx = getDbContext();
+  const now = Date.now();
+  const valueJson = JSON.stringify(Boolean(enabled));
+
+  ctx.sqlite
+    .prepare(
+      `INSERT INTO app_settings (key, value_json, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value_json = excluded.value_json,
+         updated_at = excluded.updated_at`
+    )
+    .run(IMAP_IDLE_SETTING_KEY, valueJson, now);
+
+  const state = getSchedulerState();
+  if (!enabled || !isImapIdleAllowedInRuntime()) {
+    clearImapIdleTimer(state);
+    state.imapIdleActive = false;
+  } else if (options.applySchedule !== false) {
+    state.imapIdleActive = true;
+    scheduleNextImapIdleTimer(state);
+  }
+
+  return getSyncSchedulerStatus();
+}
+
+interface NewlyInsertedMessageRow {
+  id: string;
+  account_id: string;
+  folder_role: string;
+  from_name: string;
+  from_address: string;
+  subject: string;
+  date_ms: number;
+  is_read: number;
+  is_starred: number;
+}
+
+function getMaxMessageRowIdForAccount(accountId: string): number {
+  const ctx = getDbContext();
+  const row = ctx.sqlite
+    .prepare("SELECT COALESCE(MAX(rowid), 0) AS maxRowId FROM messages WHERE account_id = ?")
+    .get(accountId) as { maxRowId?: number } | undefined;
+  return typeof row?.maxRowId === "number" ? row.maxRowId : 0;
+}
+
+function queryNewlyInsertedMessages(
+  accountId: string,
+  afterRowId: number
+): NewlyInsertedMessageRow[] {
+  const ctx = getDbContext();
+  return ctx.sqlite
+    .prepare(
+      `SELECT id, account_id, folder_role, from_name, from_address, subject, date_ms, is_read, is_starred
+       FROM messages
+       WHERE account_id = ? AND rowid > ?
+       ORDER BY date_ms DESC
+       LIMIT 50`
+    )
+    .all(accountId, afterRowId) as NewlyInsertedMessageRow[];
+}
+
+function extractReportedSyncedCount(value: unknown): number {
+  if (
+    value &&
+    typeof value === "object" &&
+    "syncedMessages" in value &&
+    typeof (value as { syncedMessages: unknown }).syncedMessages === "number" &&
+    Number.isFinite((value as { syncedMessages: number }).syncedMessages)
+  ) {
+    return Math.max(0, Math.trunc((value as { syncedMessages: number }).syncedMessages));
+  }
+  return 0;
+}
+
+function buildNotifiableItemsFromRows(
+  rows: NewlyInsertedMessageRow[],
+  accountEmail: string,
+  nowMs: number,
+  historicalWindowMs: number = HISTORICAL_NOTIFY_WINDOW_MS
+): NotificationMailItem[] {
+  const cutoffMs = nowMs - Math.max(0, historicalWindowMs);
+  const out: NotificationMailItem[] = [];
+
+  for (const row of rows) {
+    const role = (row.folder_role || "inbox").toLowerCase();
+    if (role === "junk" || DEFAULT_EXCLUDED_FOLDER_ROLES.has(role)) {
+      continue;
+    }
+    // Skip historical backfill messages older than cutoff window
+    if (typeof row.date_ms === "number" && row.date_ms < cutoffMs) {
+      continue;
+    }
+    out.push({
+      messageId: row.id,
+      accountId: row.account_id,
+      accountEmail,
+      folderRole: role,
+      senderName: row.from_name || "",
+      senderAddress: row.from_address || "",
+      subject: row.subject || "(无主题)",
+      receivedAt: row.date_ms,
+      isRead: Boolean(row.is_read),
+      isStarred: Boolean(row.is_starred),
+    });
+  }
+
+  return out;
+}
+
+/**
+ * Lightweight single-account IDLE wake coordinator with per-account backoff.
+ * Strictly no-ops in Demo mode or test environment unless an explicit syncAccountFn is injected.
+ */
+export async function wakeAccountWithBackoff(
+  accountId: string,
+  options: {
+    syncAccountFn?: (accountId: string, syncOpts?: SyncAccountOptions) => Promise<unknown>;
+    syncOptions?: SyncAccountOptions;
+    nowMs?: number;
+    notifyFn?: (
+      items: NotificationMailItem[],
+      opts?: DispatchNotificationsOptions
+    ) => Promise<DispatchNotificationsReport>;
+    historicalWindowMs?: number;
+  } = {}
+): Promise<{ ok: boolean; skipped: boolean; reason?: string; backoffMs: number }> {
+  if (isDemoMode()) {
+    return { ok: false, skipped: true, reason: "demo_mode", backoffMs: 0 };
+  }
+  if (!options.syncAccountFn && !isImapIdleAllowedInRuntime()) {
+    return { ok: false, skipped: true, reason: "test_runtime_blocked", backoffMs: 0 };
+  }
+
+  const state = getSchedulerState();
+  const nowMs = options.nowMs ?? Date.now();
+  const existing = state.idleAccountStates.get(accountId);
+  if (existing && existing.nextWakeAt > nowMs) {
+    return {
+      ok: false,
+      skipped: true,
+      reason: "backoff_active",
+      backoffMs: existing.nextWakeAt - nowMs,
+    };
+  }
+  if (state.inFlightIdleAccounts.has(accountId)) {
+    return { ok: false, skipped: true, reason: "in_flight", backoffMs: 0 };
+  }
+
+  const account = listAccounts().find((a) => a.id === accountId && a.enabled);
+  if (!account) {
+    return { ok: false, skipped: true, reason: "account_not_found_or_disabled", backoffMs: 0 };
+  }
+
+  state.inFlightIdleAccounts.add(accountId);
+  const prevRowId = getMaxMessageRowIdForAccount(accountId);
+  const syncFn = options.syncAccountFn ?? syncAccount;
+
+  try {
+    const syncRes = await syncFn(accountId, options.syncOptions);
+    const newRows = queryNewlyInsertedMessages(accountId, prevRowId);
+    const delta = Math.max(extractReportedSyncedCount(syncRes), newRows.length);
+
+    state.idleAccountStates.set(accountId, {
+      accountId,
+      consecutiveFailures: 0,
+      nextWakeAt: nowMs + IMAP_IDLE_WAKE_INTERVAL_MS,
+      lastWakeAt: nowMs,
+      inFlight: false,
+    });
+
+    if (delta > 0) {
+      publishRealtimeEvent({
+        type: "sync",
+        accountId,
+        delta,
+        ts: Date.now(),
+      });
+    }
+
+    if (!options.syncOptions?.loadOlder && newRows.length > 0) {
+      const notifyItems = buildNotifiableItemsFromRows(
+        newRows,
+        account.email,
+        Date.now(),
+        options.historicalWindowMs
+      );
+      if (notifyItems.length > 0) {
+        const dispatch = options.notifyFn ?? dispatchNewMailNotifications;
+        try {
+          await dispatch(notifyItems);
+        } catch (notifyErr) {
+          logger.warn("IDLE wake notification dispatch failed", {
+            accountId,
+            error: redactString(notifyErr instanceof Error ? notifyErr.message : String(notifyErr)),
+          });
+        }
+      }
+    }
+
+    return { ok: true, skipped: false, backoffMs: 0 };
+  } catch (err) {
+    const prevFailures = existing?.consecutiveFailures ?? 0;
+    const nextFailures = prevFailures + 1;
+    const backoffMs = computeImapIdleAccountBackoffMs(nextFailures);
+    state.idleAccountStates.set(accountId, {
+      accountId,
+      consecutiveFailures: nextFailures,
+      nextWakeAt: nowMs + backoffMs,
+      lastWakeAt: nowMs,
+      inFlight: false,
+    });
+    logger.warn("IMAP IDLE lightweight wake failed; backing off account", {
+      accountId,
+      consecutiveFailures: nextFailures,
+      backoffMs,
+      error: formatSafeImapError(err),
+    });
+    return { ok: false, skipped: false, backoffMs };
+  } finally {
+    state.inFlightIdleAccounts.delete(accountId);
+  }
+}
+
+export async function runImapIdleWakeCycle(): Promise<void> {
+  if (!isImapIdleAllowedInRuntime() || !getImapIdleEnabled()) {
+    return;
+  }
+  const enabledAccounts = listAccounts().filter((a) => a.enabled);
+  const nowMs = Date.now();
+  await Promise.allSettled(
+    enabledAccounts.map((acc) => wakeAccountWithBackoff(acc.id, { nowMs }))
+  );
+}
+
 export function getSyncSchedulerStatus(): SyncSchedulerStatus {
   const state = getSchedulerState();
   const syncIntervalMinutes = getSyncIntervalMinutes();
+  const imapIdleEnabled = getImapIdleEnabled();
   return {
     syncIntervalMinutes,
     enabled: syncIntervalMinutes > 0,
@@ -209,6 +562,8 @@ export function getSyncSchedulerStatus(): SyncSchedulerStatus {
     lastSuccessAt: state.lastSuccessAt,
     lastError: state.lastError,
     backoffMs: state.backoffMs,
+    imapIdleEnabled,
+    imapIdleActive: state.imapIdleActive && imapIdleEnabled && isImapIdleAllowedInRuntime(),
   };
 }
 
@@ -287,6 +642,13 @@ export async function runScheduledSendTick(options: {
           failed: res.failed,
         });
       }
+      if (res.sent > 0) {
+        publishRealtimeEvent({
+          type: "send",
+          delta: res.sent,
+          ts: Date.now(),
+        });
+      }
       return {
         processed: res.processed,
         sent: res.sent,
@@ -312,6 +674,11 @@ export async function runScheduledSyncTick(options: {
   processScheduledSends?: boolean;
   processScheduledSendsFn?: typeof processDueScheduledSends;
   sendOptions?: SendMailOptions;
+  notifyFn?: (
+    items: NotificationMailItem[],
+    opts?: DispatchNotificationsOptions
+  ) => Promise<DispatchNotificationsReport>;
+  historicalWindowMs?: number;
 } = {}): Promise<SyncTickReport> {
   const state = getSchedulerState();
   if (isDemoMode()) {
@@ -356,13 +723,24 @@ export async function runScheduledSyncTick(options: {
       };
     }
 
+    const beforeRowIds = new Map<string, number>();
+    const priorFailureSet = new Set<string>();
+    for (const acc of enabledAccounts) {
+      beforeRowIds.set(acc.id, getMaxMessageRowIdForAccount(acc.id));
+      if ((state.accountFailures.get(acc.id) ?? 0) > 0) {
+        priorFailureSet.add(acc.id);
+      }
+    }
+
     const settled = await Promise.allSettled(
       enabledAccounts.map((acc) => syncFn(acc.id, options.syncOptions))
     );
 
     const results: SyncTickAccountResult[] = [];
+    const batchNotifyItems: NotificationMailItem[] = [];
     let successCount = 0;
     let firstError: string | null = null;
+    const postSyncNowMs = Date.now();
 
     for (let i = 0; i < settled.length; i++) {
       const acc = enabledAccounts[i]!;
@@ -371,11 +749,49 @@ export async function runScheduledSyncTick(options: {
         successCount += 1;
         state.accountFailures.delete(acc.id);
         results.push({ accountId: acc.id, email: acc.email, ok: true });
+
+        const prevRowId = beforeRowIds.get(acc.id) ?? 0;
+        const newRows = queryNewlyInsertedMessages(acc.id, prevRowId);
+        const reportedDelta = extractReportedSyncedCount(outcome.value);
+        const delta = Math.max(reportedDelta, newRows.length);
+
+        if (delta > 0 || priorFailureSet.has(acc.id)) {
+          publishRealtimeEvent({
+            type: "sync",
+            accountId: acc.id,
+            delta,
+            ts: postSyncNowMs,
+          });
+        }
+
+        if (!options.syncOptions?.loadOlder && newRows.length > 0) {
+          const eligible = buildNotifiableItemsFromRows(
+            newRows,
+            acc.email,
+            postSyncNowMs,
+            options.historicalWindowMs
+          );
+          if (eligible.length > 0) {
+            batchNotifyItems.push(...eligible);
+          }
+        }
       } else {
         const safeErr = formatSafeImapError(outcome.reason);
         if (!firstError) firstError = `${acc.email}: ${safeErr}`;
         state.accountFailures.set(acc.id, (state.accountFailures.get(acc.id) ?? 0) + 1);
         results.push({ accountId: acc.id, email: acc.email, ok: false, error: safeErr });
+      }
+    }
+
+    if (batchNotifyItems.length > 0 && !isDemoMode()) {
+      const dispatch = options.notifyFn ?? dispatchNewMailNotifications;
+      try {
+        await dispatch(batchNotifyItems);
+      } catch (notifyErr) {
+        logger.warn("Scheduled sync notification dispatch failed", {
+          count: batchNotifyItems.length,
+          error: redactString(notifyErr instanceof Error ? notifyErr.message : String(notifyErr)),
+        });
       }
     }
 
@@ -426,8 +842,10 @@ export function startSyncScheduler(options: { forceStartInTest?: boolean } = {})
   if (isDemoMode()) {
     clearTimer(state);
     clearScheduledSendTimer(state);
+    clearImapIdleTimer(state);
     state.running = false;
     state.scheduledSendRunning = false;
+    state.imapIdleActive = false;
     state.nextRunAt = null;
     return getSyncSchedulerStatus();
   }
@@ -438,6 +856,17 @@ export function startSyncScheduler(options: { forceStartInTest?: boolean } = {})
     if (!state.scheduledSendTimer) {
       scheduleNextScheduledSendTimer(state);
     }
+  }
+
+  // Optional lightweight IMAP IDLE wake coordinator: strictly disabled in test/Demo mode
+  if (isImapIdleAllowedInRuntime() && getImapIdleEnabled()) {
+    state.imapIdleActive = true;
+    if (!state.imapIdleTimer) {
+      scheduleNextImapIdleTimer(state);
+    }
+  } else {
+    clearImapIdleTimer(state);
+    state.imapIdleActive = false;
   }
 
   const interval = getSyncIntervalMinutes();
@@ -461,8 +890,10 @@ export function stopSyncScheduler(): void {
   const state = getSchedulerState();
   clearTimer(state);
   clearScheduledSendTimer(state);
+  clearImapIdleTimer(state);
   state.running = false;
   state.scheduledSendRunning = false;
+  state.imapIdleActive = false;
   state.nextRunAt = null;
 }
 
@@ -470,8 +901,10 @@ export function resetSyncSchedulerForTest(): void {
   const state = getSchedulerState();
   clearTimer(state);
   clearScheduledSendTimer(state);
+  clearImapIdleTimer(state);
   state.running = false;
   state.scheduledSendRunning = false;
+  state.imapIdleActive = false;
   state.inFlightTick = null;
   state.inFlightScheduledSendTick = null;
   state.consecutiveFailures = 0;
@@ -481,4 +914,6 @@ export function resetSyncSchedulerForTest(): void {
   state.lastError = null;
   state.backoffMs = 0;
   state.accountFailures.clear();
+  state.idleAccountStates.clear();
+  state.inFlightIdleAccounts.clear();
 }
