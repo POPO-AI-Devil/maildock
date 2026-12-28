@@ -352,6 +352,36 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     );
     expect(loginSrc).toContain("<ThemePicker");
   });
+
+  it("omits comma kbd badge on sidebar settings button while keeping comma shortcuts and ShortcutsModal help", () => {
+    const workspaceSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MaildockWorkspace.tsx"),
+      "utf8"
+    );
+    const mobileDrawerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MobileDrawer.tsx"),
+      "utf8"
+    );
+    const shortcutsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/ShortcutsModal.tsx"),
+      "utf8"
+    );
+
+    const sidebarSettingsBtnMatch = workspaceSrc.match(
+      /<button(?:(?!<button|<\/button>)[\s\S])*?<span>\{tr\("workspace\.settings"\)\}<\/span>(?:(?!<\/button>)[\s\S])*?<\/button>/
+    );
+    expect(sidebarSettingsBtnMatch).not.toBeNull();
+    expect(sidebarSettingsBtnMatch?.[0]).not.toContain("<kbd");
+    expect(workspaceSrc).not.toMatch(/<kbd[^>]*>\s*,\s*<\/kbd>/);
+    expect(mobileDrawerSrc).not.toContain("<kbd");
+
+    // Preserve Cmd/Ctrl + , and plain , shortcuts in workspace and documentation in ShortcutsModal
+    expect(workspaceSrc).toContain(
+      '(e.metaKey || e.ctrlKey) && !e.altKey && !e.isComposing && e.key === ","'
+    );
+    expect(workspaceSrc).toContain('if (e.key === ",")');
+    expect(shortcutsSrc).toContain('keys: [","], labelKey: "shortcuts.item.comma"');
+  });
 });
 
 describe("API /api/messages/[id]/body?theme=... Allowlist Security", () => {
