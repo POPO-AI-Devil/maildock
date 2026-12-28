@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import {
   ACCOUNT_BADGE_PALETTE,
+  MAIL_PROVIDER_LIST,
   type AccountBadgeColorKey,
   type MailProviderId,
   type MailProviderPreset,
@@ -64,8 +65,10 @@ function AccountWizardContent({
   const { locale } = useMaildockPreferences();
   const tr = getTranslator(locale);
 
+  const effectivePresets = presets.length > 0 ? presets : MAIL_PROVIDER_LIST;
   const initialPreset =
-    presets.find((p) => p.id === (initialEditAccount?.provider ?? "163")) ?? presets[0];
+    effectivePresets.find((p) => p.id === (initialEditAccount?.provider ?? "163")) ??
+    effectivePresets[0];
 
   const [editingId, setEditingId] = useState<string | null>(initialEditAccount?.id ?? null);
   const [provider, setProvider] = useState<MailProviderId>(initialEditAccount?.provider ?? "163");
@@ -122,7 +125,7 @@ function AccountWizardContent({
     };
   }, []);
 
-  const activePreset = presets.find((p) => p.id === provider) ?? presets[0];
+  const activePreset = effectivePresets.find((p) => p.id === provider) ?? effectivePresets[0];
   const isOAuthProvider = provider === "gmail" || provider === "outlook";
   const activeOAuthStatus = isOAuthProvider
     ? oauthProviders?.find((p) => p.provider === provider) ?? null
@@ -132,7 +135,7 @@ function AccountWizardContent({
     : null;
 
   const applyPreset = (id: MailProviderId) => {
-    const p = presets.find((item) => item.id === id);
+    const p = effectivePresets.find((item) => item.id === id);
     setProvider(id);
     if (!p) return;
     setBadgeColor(p.defaultColorKey);
@@ -142,7 +145,7 @@ function AccountWizardContent({
     setSmtpHost(p.smtpHost);
     setSmtpPort(p.smtpPort);
     setSmtpSecurity(p.smtpSecurity);
-    if (id === "custom") setShowAdvanced(true);
+    if (id === "custom" || id === "proton_bridge") setShowAdvanced(true);
   };
 
   const resetForCreate = () => {
@@ -379,27 +382,27 @@ function AccountWizardContent({
               <div className="mb-2 text-[12px] font-medium text-[var(--md-text-2)]">
                 {tr("wizard.step1Title")}
               </div>
-              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-                {presets.map((p) => {
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-5">
+                {effectivePresets.map((p) => {
                   const active = provider === p.id;
                   return (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => applyPreset(p.id)}
-                      className={`flex flex-col items-start gap-1 rounded-xl border px-3 py-2.5 text-left transition ${
+                      className={`flex min-h-[44px] flex-col items-start gap-1 rounded-xl border px-3 py-2 text-left transition ${
                         active
                           ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
                           : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
                       }`}
                     >
-                      <div className="flex w-full items-center justify-between">
-                        <span className="text-[13px] font-semibold text-[var(--md-text)]">
+                      <div className="flex w-full items-center justify-between gap-1">
+                        <span className="truncate text-[0.78125rem] font-semibold text-[var(--md-text)]">
                           {p.label}
                         </span>
                         <AccountDot colorKey={p.defaultColorKey} isDark={isDark} size={8} />
                       </div>
-                      <span className="line-clamp-1 text-[11px] text-[var(--md-text-3)]">
+                      <span className="line-clamp-1 text-[0.6875rem] text-[var(--md-text-3)]">
                         {p.imapHost || tr("wizard.manualHost")}
                       </span>
                     </button>

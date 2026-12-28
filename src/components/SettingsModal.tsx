@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { exportBackupApi, type ClientAccount } from "@/lib/client/api";
+import { useEffect, useState } from "react";
+import { ApiRequestError, exportBackupApi, type ClientAccount } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import {
@@ -10,9 +10,20 @@ import {
   useMaildockTheme,
   type ThemeDefinition,
 } from "@/lib/client/theme";
-import type { Density, Locale } from "@/lib/themes";
-import { BrandLogo } from "./BrandLogo";
 import {
+  fetchPreferencesApi,
+  updatePreferencesApi,
+} from "@/lib/client/v22-undo-api";
+import type { Density, GlassStyle, Locale } from "@/lib/themes";
+import {
+  DEFAULT_UNDO_SEND_SECONDS,
+  UNDO_SEND_OPTIONS,
+  type UndoSendSeconds,
+} from "@/lib/v22-types";
+import { BrandLogo } from "./BrandLogo";
+import { GlassStylePicker, useMaildockGlassStyle } from "./GlassStylePicker";
+import {
+  BellIcon,
   CheckCircleIcon,
   CheckIcon,
   CloseIcon,
@@ -30,14 +41,17 @@ import {
   ShieldCheckIcon,
   SlidersIcon,
 } from "./Icons";
+import { NotificationSettingsPanel } from "./NotificationSettingsPanel";
 import { RulesSettingsPanel } from "./RulesSettingsPanel";
 import { SecurityCenterPanel } from "./SecurityCenterPanel";
 import { StorageSettingsPanel } from "./StorageSettingsPanel";
+import { ThemePicker } from "./ThemePicker";
 
 export type SettingsTab =
   | "appearance"
   | "language"
   | "reading"
+  | "notifications"
   | "rules"
   | "storage"
   | "security"
@@ -49,6 +63,9 @@ interface SettingsModalProps {
   authMode: "local" | "online";
   username: string | null;
   accounts?: ClientAccount[];
+  demoMode?: boolean;
+  undoSendSeconds?: UndoSendSeconds;
+  onUndoSendSecondsChange?: (next: UndoSendSeconds) => void;
   initialTab?: SettingsTab;
   onOpenAccounts: () => void;
   onOpenShortcuts: () => void;
@@ -65,6 +82,9 @@ function SettingsModalContent({
   authMode,
   username,
   accounts,
+  demoMode = false,
+  undoSendSeconds: propUndoSendSeconds,
+  onUndoSendSecondsChange,
   initialTab = "appearance",
   onOpenAccounts,
   onOpenShortcuts,
@@ -75,7 +95,16 @@ function SettingsModalContent({
   const [backupNotice, setBackupNotice] = useState<{ type: "ok" | "err"; text: string } | null>(
     null
   );
+  const [undoSendSeconds, setUndoSendSeconds] = useState<UndoSendSeconds>(
+    propUndoSendSeconds ?? DEFAULT_UNDO_SEND_SECONDS
+  );
+  const [savingUndo, setSavingUndo] = useState(false);
+  const [undoNotice, setUndoNotice] = useState<{ type: "ok" | "warn" | "err"; text: string } | null>(
+    null
+  );
+  const [glassNotice, setGlassNotice] = useState<string | null>(null);
   const { themeId, setTheme } = useMaildockTheme();
+  const { glassStyle, setGlassStyle } = useMaildockGlassStyle();
   const {
     locale,
     setLocale,
@@ -89,10 +118,70 @@ function SettingsModalContent({
 
   const tr = getTranslator(locale);
 
+  useEffect(() => {
+    let active = true;
+    fetchPreferencesApi()
+      .then((prefs) => {
+        if (!active) return;
+        setUndoSendSeconds(prefs.undoSendSeconds);
+        onUndoSendSecondsChange?.(prefs.undoSendSeconds);
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [onUndoSendSecondsChange]);
+
+  const handleGlassStyleChange = async (next: GlassStyle) => {
+    setGlassStyle(next);
+    setGlassNotice(null);
+    if (demoMode) {
+      setGlassNotice(tr("settings.appearance.glassDemoLocalOnly"));
+      return;
+    }
+    try {
+      await updatePreferencesApi({ glassStyle: next });
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        setGlassNotice(tr("settings.appearance.glassDemoLocalOnly"));
+      }
+    }
+  };
+
+  const handleUndoSendChange = async (next: UndoSendSeconds) => {
+    if (savingUndo) return;
+    setUndoSendSeconds(next);
+    onUndoSendSecondsChange?.(next);
+    setUndoNotice(null);
+    if (demoMode) {
+      setUndoNotice({ type: "warn", text: tr("settings.reading.undoDemoHint") });
+      return;
+    }
+    setSavingUndo(true);
+    try {
+      const updated = await updatePreferencesApi({ undoSendSeconds: next });
+      setUndoSendSeconds(updated.undoSendSeconds);
+      onUndoSendSecondsChange?.(updated.undoSendSeconds);
+      setUndoNotice({ type: "ok", text: tr("settings.reading.undoSaved") });
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        setUndoNotice({ type: "warn", text: tr("settings.reading.undoDemoHint") });
+      } else {
+        setUndoNotice({
+          type: "err",
+          text: err instanceof Error ? err.message : tr("workspace.toastActionFail"),
+        });
+      }
+    } finally {
+      setSavingUndo(false);
+    }
+  };
+
   const tabs: Array<{ id: SettingsTab; label: string; icon: typeof PaletteIcon }> = [
     { id: "appearance", label: tr("settings.tab.appearance"), icon: PaletteIcon },
     { id: "language", label: tr("settings.tab.language"), icon: GlobeIcon },
     { id: "reading", label: tr("settings.tab.reading"), icon: SlidersIcon },
+    { id: "notifications", label: tr("settings.tab.notifications"), icon: BellIcon },
     { id: "rules", label: tr("settings.tab.rules"), icon: FilterIcon },
     { id: "storage", label: tr("settings.tab.storage"), icon: HardDriveIcon },
     { id: "security", label: tr("settings.tab.security"), icon: ShieldCheckIcon },
@@ -288,7 +377,7 @@ function SettingsModalContent({
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex h-[580px] max-h-[86vh] w-[740px] max-w-[94vw] flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
+        className="flex h-[580px] max-h-[86vh] w-[740px] max-w-[94vw] flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)] bg-[var(--md-surface)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -357,8 +446,11 @@ function SettingsModalContent({
             {activeTab === "appearance" && (
               <div className="space-y-5">
                 <div>
-                  <div className="md-inset-section-title">
-                    {tr("settings.appearance.themeHeading")}
+                  <div className="flex items-center justify-between gap-2 pb-1">
+                    <div className="md-inset-section-title pb-0">
+                      {tr("settings.appearance.themeHeading")}
+                    </div>
+                    <ThemePicker compact />
                   </div>
                   <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
                     {tr("settings.appearance.themeDesc")}
@@ -367,6 +459,31 @@ function SettingsModalContent({
                     {renderThemeGrid(tr("settings.appearance.lightSection"), LIGHT_THEMES)}
                     <div className="mx-3.5 border-t border-[var(--md-separator)]" />
                     {renderThemeGrid(tr("settings.appearance.darkSection"), DARK_THEMES)}
+                  </div>
+                </div>
+
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.appearance.glassHeading")}
+                  </div>
+                  <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
+                    {tr("settings.appearance.glassDesc")}
+                  </p>
+                  <div className="md-inset-group p-3.5">
+                    <GlassStylePicker
+                      value={glassStyle}
+                      onChange={(next) => void handleGlassStyleChange(next)}
+                      locale={locale}
+                    />
+                    {glassNotice && (
+                      <p
+                        role="status"
+                        style={{ color: "var(--md-warn-text)" }}
+                        className="mt-2.5 text-[0.75rem] font-medium"
+                      >
+                        {glassNotice}
+                      </p>
+                    )}
                   </div>
                 </div>
 
@@ -509,6 +626,68 @@ function SettingsModalContent({
                   </div>
                 </div>
 
+                {/* Undo Send Grace Window (0 / 30 / 60 / 120s) */}
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.reading.undoSendHeading")}
+                  </div>
+                  <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
+                    {tr("settings.reading.undoSendDesc")}
+                  </p>
+                  <div className="md-inset-group p-3.5">
+                    <div
+                      role="radiogroup"
+                      aria-label={tr("settings.reading.undoSendHeading")}
+                      className="grid grid-cols-2 gap-2 sm:grid-cols-4"
+                    >
+                      {UNDO_SEND_OPTIONS.map((sec) => {
+                        const active = undoSendSeconds === sec;
+                        const label =
+                          sec === 0
+                            ? tr("settings.reading.undoOption0")
+                            : sec === 30
+                              ? tr("settings.reading.undoOption30")
+                              : sec === 60
+                                ? tr("settings.reading.undoOption60")
+                                : tr("settings.reading.undoOption120");
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            role="radio"
+                            aria-checked={active}
+                            disabled={savingUndo}
+                            onClick={() => void handleUndoSendChange(sec)}
+                            className={`flex min-h-[44px] items-center justify-center rounded-[10px] border px-2.5 py-2 text-center text-[0.78125rem] font-medium tabular-nums transition md:min-h-[36px] ${
+                              active
+                                ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                    {undoNotice && (
+                      <p
+                        role="status"
+                        style={{
+                          color:
+                            undoNotice.type === "err"
+                              ? "var(--md-danger-text)"
+                              : undoNotice.type === "warn"
+                                ? "var(--md-warn-text)"
+                                : "var(--md-ok-text)",
+                        }}
+                        className="mt-2.5 text-[0.75rem] font-medium"
+                      >
+                        {undoNotice.text}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
                 {/* Privacy & Shortcuts grouped card */}
                 <div className="md-inset-group">
                   <div className="md-inset-row flex-col items-stretch gap-2">
@@ -560,6 +739,14 @@ function SettingsModalContent({
                   </div>
                 </div>
               </div>
+            )}
+
+            {activeTab === "notifications" && (
+              <NotificationSettingsPanel
+                locale={locale}
+                accounts={accounts}
+                demoMode={demoMode}
+              />
             )}
 
             {activeTab === "rules" && (

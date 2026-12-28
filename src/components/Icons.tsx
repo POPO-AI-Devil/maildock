@@ -486,6 +486,15 @@ export function FilterIcon(props: IconProps) {
   );
 }
 
+export function BellIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <path d="M5.5 8.5C5.5 6 7.5 4 10 4C12.5 4 14.5 6 14.5 8.5V12.5L16.25 14.5H3.75L5.5 12.5V8.5Z" />
+      <path d="M8.5 15.5C8.85 16.3 9.4 16.75 10 16.75C10.6 16.75 11.15 16.3 11.5 15.5" />
+    </svg>
+  );
+}
+
 export function BellOffIcon(props: IconProps) {
   return (
     <svg {...baseProps(props)}>

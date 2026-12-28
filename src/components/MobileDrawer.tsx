@@ -57,6 +57,7 @@ export function MobileDrawer({
   folderItems,
   getFolderCount,
   customFolders,
+  remoteCustomFolders = [],
   creatingFolder,
   newFolderName,
   onChangeNewFolderName,
@@ -64,6 +65,7 @@ export function MobileDrawer({
   onCancelCreateFolder,
   onCreateCustomFolder,
   onSelectCustomFolder,
+  onSelectRemoteFolder,
   onDeleteCustomFolder,
   accounts,
   isDark,
@@ -93,6 +95,12 @@ export function MobileDrawer({
   folderItems: Array<{ id: DrawerFolderId; labelKey: I18nKey; icon: typeof InboxIcon }>;
   getFolderCount: (id: DrawerFolderId) => number;
   customFolders: CustomFolderSummary[];
+  remoteCustomFolders?: Array<{
+    accountId: string;
+    accountLabel: string;
+    name: string;
+    path: string;
+  }>;
   creatingFolder: boolean;
   newFolderName: string;
   onChangeNewFolderName: (value: string) => void;
@@ -100,6 +108,7 @@ export function MobileDrawer({
   onCancelCreateFolder: () => void;
   onCreateCustomFolder: () => void;
   onSelectCustomFolder: (name: string) => void;
+  onSelectRemoteFolder?: (folder: { accountId: string; path: string }) => void;
   onDeleteCustomFolder: (name: string) => void;
   accounts: ClientAccount[];
   isDark: boolean;
@@ -440,6 +449,53 @@ export function MobileDrawer({
                     </div>
                   );
                 })}
+
+                {remoteCustomFolders.length > 0 && (
+                  <div className="space-y-0.5 pt-1">
+                    <div className="px-3 pb-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)]">
+                      {tr("workspace.remoteFoldersTitle")}
+                    </div>
+                    {remoteCustomFolders.map((rf) => {
+                      const active =
+                        activeCustomFolder === rf.path &&
+                        (!activeAccountId || activeAccountId === rf.accountId) &&
+                        !hasSearchQuery;
+                      return (
+                        <button
+                          key={`${rf.accountId}:${rf.path}`}
+                          type="button"
+                          aria-current={active ? "page" : undefined}
+                          onClick={() => {
+                            onRowPopoverChange(null);
+                            if (onSelectRemoteFolder) {
+                              onSelectRemoteFolder({ accountId: rf.accountId, path: rf.path });
+                            } else {
+                              onSelectCustomFolder(rf.path);
+                            }
+                            onClose();
+                          }}
+                          className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-3 py-2 text-left text-[0.8125rem] transition ${
+                            active
+                              ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                              : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <FolderIcon
+                              className={`h-4 w-4 shrink-0 ${
+                                active ? "text-[var(--md-selected-bar)]" : ""
+                              }`}
+                            />
+                            <span className="truncate">{rf.name}</span>
+                          </span>
+                          <span className="max-w-[96px] shrink-0 truncate text-[0.6875rem] text-[var(--md-text-3)]">
+                            {rf.accountLabel}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
               </div>
             )}
           </div>

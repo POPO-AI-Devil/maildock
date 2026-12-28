@@ -10,20 +10,28 @@ import {
   readBoundedJsonBody,
 } from "@/lib/security/http-guard";
 import {
+  DEFAULT_GLASS_STYLE,
   DEFAULT_UNDO_SEND_SECONDS,
+  GLASS_STYLES,
   UNDO_SEND_OPTIONS,
+  parseGlassStyle,
   parseUndoSendSeconds,
+  type GlassStyle,
   type UndoSendSeconds,
 } from "@/lib/v22-types";
 
 const PREF_KEY_UNDO_SEND_SECONDS = "undo_send_seconds";
 const PREF_KEY_IMAP_IDLE_ENABLED = "imap_idle_enabled";
 const PREF_KEY_BROWSER_NOTIFICATIONS_ENABLED = "browser_notifications_enabled";
+const PREF_KEY_GLASS_STYLE = "glass_style";
+const PREF_KEY_SSE_ENABLED = "sse_enabled";
 
 const DEFAULT_IMAP_IDLE_ENABLED = true;
 const DEFAULT_BROWSER_NOTIFICATIONS_ENABLED = false;
+const DEFAULT_SSE_ENABLED = true;
 
 const UNDO_SEND_SET = new Set<number>(UNDO_SEND_OPTIONS);
+const GLASS_STYLE_SET = new Set<string>(GLASS_STYLES);
 
 const patchPreferencesSchema = z
   .object({
@@ -40,8 +48,15 @@ const patchPreferencesSchema = z
         }
       )
       .optional(),
+    glassStyle: z
+      .string()
+      .refine((val): val is GlassStyle => GLASS_STYLE_SET.has(val), {
+        message: "玻璃材质风格仅支持 solid、liquid 或 mica",
+      })
+      .optional(),
     imapIdleEnabled: z.boolean().optional(),
     browserNotificationsEnabled: z.boolean().optional(),
+    sseEnabled: z.boolean().optional(),
   })
   .strict();
 
@@ -69,12 +84,17 @@ function writeSettingJson(key: string, value: unknown, nowMs: number): void {
 
 function readAllPreferences(): {
   undoSendSeconds: UndoSendSeconds;
+  glassStyle: GlassStyle;
   imapIdleEnabled: boolean;
   browserNotificationsEnabled: boolean;
+  sseEnabled: boolean;
 } {
   const rawUndo = readSettingJson(PREF_KEY_UNDO_SEND_SECONDS);
   const undoSendSeconds =
     rawUndo === undefined ? DEFAULT_UNDO_SEND_SECONDS : parseUndoSendSeconds(rawUndo);
+
+  const rawGlass = readSettingJson(PREF_KEY_GLASS_STYLE);
+  const glassStyle = rawGlass === undefined ? DEFAULT_GLASS_STYLE : parseGlassStyle(rawGlass);
 
   const rawIdle = readSettingJson(PREF_KEY_IMAP_IDLE_ENABLED);
   const imapIdleEnabled = typeof rawIdle === "boolean" ? rawIdle : DEFAULT_IMAP_IDLE_ENABLED;
@@ -85,10 +105,15 @@ function readAllPreferences(): {
       ? rawBrowserNotif
       : DEFAULT_BROWSER_NOTIFICATIONS_ENABLED;
 
+  const rawSse = readSettingJson(PREF_KEY_SSE_ENABLED);
+  const sseEnabled = typeof rawSse === "boolean" ? rawSse : DEFAULT_SSE_ENABLED;
+
   return {
     undoSendSeconds,
+    glassStyle,
     imapIdleEnabled,
     browserNotificationsEnabled,
+    sseEnabled,
   };
 }
 
@@ -123,6 +148,9 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     if (parsed.undoSendSeconds !== undefined) {
       writeSettingJson(PREF_KEY_UNDO_SEND_SECONDS, parsed.undoSendSeconds, now);
     }
+    if (parsed.glassStyle !== undefined) {
+      writeSettingJson(PREF_KEY_GLASS_STYLE, parsed.glassStyle, now);
+    }
     if (parsed.imapIdleEnabled !== undefined) {
       writeSettingJson(PREF_KEY_IMAP_IDLE_ENABLED, parsed.imapIdleEnabled, now);
     }
@@ -132,6 +160,9 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
         parsed.browserNotificationsEnabled,
         now
       );
+    }
+    if (parsed.sseEnabled !== undefined) {
+      writeSettingJson(PREF_KEY_SSE_ENABLED, parsed.sseEnabled, now);
     }
 
     const updated = readAllPreferences();

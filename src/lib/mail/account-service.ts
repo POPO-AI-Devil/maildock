@@ -16,6 +16,7 @@ import { getStoragePaths } from "@/lib/security/config-isolation";
 import { encryptSecret } from "@/lib/security/crypto";
 import { sanitizeEmailHtml } from "@/lib/security/email-sanitizer";
 import { assertSafeHostLiteral, validateMailPort } from "@/lib/security/ssrf";
+import type { RemoteFolderMeta } from "@/lib/v22-types";
 import { resolveAccountConfigFromPreset } from "./providers";
 
 const securityModeSchema = z.enum(["tls", "starttls", "plain"]);
@@ -105,9 +106,39 @@ export interface PublicAccountDto {
   syncWindowDays: number;
   signatureText: string;
   signatureHtml: string;
+  remoteFolders: RemoteFolderMeta[];
   unreadCount: number;
   createdAt: number;
   updatedAt: number;
+}
+
+function parseRemoteFoldersJson(raw: string | null | undefined): RemoteFolderMeta[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    const out: RemoteFolderMeta[] = [];
+    for (const item of parsed) {
+      if (
+        item &&
+        typeof item === "object" &&
+        typeof (item as RemoteFolderMeta).path === "string" &&
+        typeof (item as RemoteFolderMeta).name === "string"
+      ) {
+        out.push({
+          path: (item as RemoteFolderMeta).path,
+          name: (item as RemoteFolderMeta).name,
+          role: typeof (item as RemoteFolderMeta).role === "string" ? (item as RemoteFolderMeta).role : null,
+          ...(typeof (item as RemoteFolderMeta).delimiter === "string"
+            ? { delimiter: (item as RemoteFolderMeta).delimiter }
+            : {}),
+        });
+      }
+    }
+    return out;
+  } catch {
+    return [];
+  }
 }
 
 function assertEncryptedTransportUnlessMock(
@@ -144,6 +175,7 @@ export function toPublicAccountDto(row: AccountRow, unreadCount = 0): PublicAcco
     syncWindowDays: row.syncWindowDays ?? 90,
     signatureText: row.signatureText ?? "",
     signatureHtml: row.signatureHtml ?? "",
+    remoteFolders: parseRemoteFoldersJson(row.remoteFoldersJson),
     unreadCount,
     createdAt: row.createdAt,
     updatedAt: row.updatedAt,

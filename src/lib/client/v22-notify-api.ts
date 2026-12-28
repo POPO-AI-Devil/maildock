@@ -41,6 +41,7 @@ export const DEFAULT_REALTIME_NOTIFICATION_PREFERENCES: RealtimeNotificationPref
 };
 
 const LOCAL_PREFS_STORAGE_KEY = "maildock_v22_notify_prefs";
+export const NOTIFY_PREFS_CHANGE_EVENT = "maildock-notify-prefs-change";
 
 function readLocalNotifyPrefs(): RealtimeNotificationPreferences {
   if (typeof window === "undefined") {
@@ -70,6 +71,7 @@ function writeLocalNotifyPrefs(prefs: RealtimeNotificationPreferences): void {
   } catch {
     // Ignore localStorage quota/privacy errors
   }
+  window.dispatchEvent(new CustomEvent(NOTIFY_PREFS_CHANGE_EVENT, { detail: prefs }));
 }
 
 function normalizeServerPrefsResponse(
@@ -206,7 +208,6 @@ export async function updateRealtimeNotificationPreferencesApi(
         browserNotificationsEnabled: next.browserNotificationsEnabled,
         sseEnabled: next.sseEnabled,
         imapIdleEnabled: next.imapIdleEnabled,
-        imap_idle_enabled: next.imapIdleEnabled,
       }),
     });
     const merged = normalizeServerPrefsResponse(raw, next);

@@ -14,6 +14,7 @@ import type {
   SecurityCenterStatus,
   ThreadSummary,
 } from "@/lib/v2-types";
+import type { RemoteFolderMeta } from "@/lib/v22-types";
 
 export interface ClientAccount {
   id: string;
@@ -36,6 +37,7 @@ export interface ClientAccount {
   syncWindowDays: number;
   signatureText: string;
   signatureHtml: string;
+  remoteFolders?: RemoteFolderMeta[];
   unreadCount: number;
 }
 
@@ -613,7 +615,15 @@ export async function deleteMessageApi(id: string): Promise<void> {
 
 export async function batchMessagesApi(
   messageIds: string[],
-  action: "markRead" | "markUnread" | "archive" | "moveToTrash" | "star" | "unstar"
+  action:
+    | "markRead"
+    | "markUnread"
+    | "archive"
+    | "moveToTrash"
+    | "star"
+    | "unstar"
+    | "markNotJunk"
+    | "moveToInbox"
 ): Promise<void> {
   await apiRequest("/api/messages/batch", {
     method: "POST",

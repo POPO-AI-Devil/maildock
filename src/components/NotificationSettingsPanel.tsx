@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
-import { fetchAccounts, type ClientAccount } from "@/lib/client/api";
+import { ApiRequestError, fetchAccounts, type ClientAccount } from "@/lib/client/api";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import {
   DEFAULT_REALTIME_NOTIFICATION_PREFERENCES,
@@ -274,11 +274,13 @@ function readBrowserPermission(): BrowserPermissionState {
 export interface NotificationSettingsPanelProps {
   locale?: Locale;
   accounts?: ClientAccount[];
+  demoMode?: boolean;
 }
 
 export function NotificationSettingsPanel({
   locale: propLocale,
   accounts: propAccounts,
+  demoMode = false,
 }: NotificationSettingsPanelProps = {}) {
   const { locale: prefLocale } = useMaildockPreferences();
   const locale: Locale = propLocale ?? prefLocale;
@@ -322,7 +324,17 @@ export function NotificationSettingsPanel({
   const [togglingId, setTogglingId] = useState<string | null>(null);
 
   const [notice, setNotice] = useState<string | null>(null);
+  const [demoNotice, setDemoNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const handleMutationError = (err: unknown) => {
+    const message = err instanceof Error ? err.message : t.errActionFail;
+    if (demoMode || (err instanceof ApiRequestError && err.status === 403)) {
+      setDemoNotice(message);
+      return;
+    }
+    setError(message);
+  };
 
   useEffect(() => {
     let active = true;
@@ -391,6 +403,7 @@ export function NotificationSettingsPanel({
   const updatePrefToggle = async (patch: Partial<RealtimeNotificationPreferences>) => {
     if (savingPrefs) return;
     setError(null);
+    setDemoNotice(null);
     setNotice(null);
     setSavingPrefs(true);
     try {
@@ -398,7 +411,7 @@ export function NotificationSettingsPanel({
       setPrefs(updated);
       setNotice(t.prefsSaved);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.errActionFail);
+      handleMutationError(err);
     } finally {
       setSavingPrefs(false);
     }
@@ -487,6 +500,7 @@ export function NotificationSettingsPanel({
     e.preventDefault();
     if (!addingProvider || savingChannel) return;
     setError(null);
+    setDemoNotice(null);
     setNotice(null);
     setSavingChannel(true);
     try {
@@ -511,7 +525,7 @@ export function NotificationSettingsPanel({
       resetFormFields();
       setNotice(t.createdOk);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.errActionFail);
+      handleMutationError(err);
     } finally {
       setSavingChannel(false);
     }
@@ -520,13 +534,14 @@ export function NotificationSettingsPanel({
   const handleToggleChannel = async (ch: NotificationChannelPublicDto) => {
     if (togglingId) return;
     setError(null);
+    setDemoNotice(null);
     setNotice(null);
     setTogglingId(ch.id);
     try {
       const updated = await updateNotificationChannelApi(ch.id, { enabled: !ch.enabled });
       setChannels((prev) => prev.map((item) => (item.id === ch.id ? updated : item)));
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.errActionFail);
+      handleMutationError(err);
     } finally {
       setTogglingId(null);
     }
@@ -535,6 +550,7 @@ export function NotificationSettingsPanel({
   const handleTestChannel = async (ch: NotificationChannelPublicDto) => {
     if (testingId) return;
     setError(null);
+    setDemoNotice(null);
     setNotice(null);
     setTestingId(ch.id);
     try {
@@ -548,7 +564,7 @@ export function NotificationSettingsPanel({
         setError(res.error || t.errActionFail);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.errActionFail);
+      handleMutationError(err);
       // Refresh channel status in case lastError was persisted
       fetchNotificationChannelsApi()
         .then((latest) => setChannels(latest))
@@ -561,6 +577,7 @@ export function NotificationSettingsPanel({
   const handleDeleteChannel = async (id: string) => {
     if (deletingId) return;
     setError(null);
+    setDemoNotice(null);
     setNotice(null);
     setDeletingId(id);
     try {
@@ -569,7 +586,7 @@ export function NotificationSettingsPanel({
       setConfirmDeleteId(null);
       setNotice(t.deletedOk);
     } catch (err) {
-      setError(err instanceof Error ? err.message : t.errActionFail);
+      handleMutationError(err);
     } finally {
       setDeletingId(null);
     }
@@ -629,6 +646,21 @@ export function NotificationSettingsPanel({
 
   return (
     <div className="space-y-6">
+      {demoNotice && (
+        <div
+          role="status"
+          style={{
+            borderColor: "var(--md-warn-border)",
+            backgroundColor: "var(--md-warn-bg)",
+            color: "var(--md-warn-text)",
+          }}
+          className="flex items-start gap-2 rounded-[14px] border px-3.5 py-2.5 text-[0.75rem]"
+        >
+          <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+          <span className="min-w-0 flex-1 break-words">{demoNotice}</span>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"

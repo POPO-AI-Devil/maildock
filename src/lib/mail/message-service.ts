@@ -430,7 +430,9 @@ function buildRawSqlWhere(
     bindParams.accountId = params.accountId;
   }
   if (validatedCustomFolder) {
-    clauses.push("m.custom_folder = @customFolder");
+    clauses.push(
+      "(m.custom_folder = @customFolder OR (m.folder_role = 'custom' AND m.remote_folder = @customFolder))"
+    );
     clauses.push("m.folder_role NOT IN ('trash', 'junk')");
     bindParams.customFolder = validatedCustomFolder;
   } else if (isSnoozedView) {
