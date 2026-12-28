@@ -65,6 +65,19 @@ export interface ScheduledSendRecordV22 extends ScheduledSendRecord {
   inlineAttachments: InlineAttachmentMeta[];
 }
 
+export interface RestoredUndoAttachmentPayload {
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+}
+
+export interface RestoredUndoInlineImagePayload {
+  cid: string;
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+}
+
 export interface RestoredUndoDraftPayload {
   accountId: string;
   to: string[];
@@ -76,8 +89,14 @@ export interface RestoredUndoDraftPayload {
   inReplyTo?: string;
   references?: string;
   draftMessageId?: string;
+  restoredAttachments?: RestoredUndoAttachmentPayload[];
+  restoredInlineImages?: RestoredUndoInlineImagePayload[];
+  droppedAttachments?: string[];
+  droppedInlineImagesCount?: number;
   kind: ScheduledSendKind;
 }
+
+const MAX_UNDO_RESTORE_TOTAL_BYTES = 4 * 1024 * 1024; // 4 MiB total binary restore budget per undo
 
 export const createScheduledSendSchema = z.object({
   accountId: z.string().trim().min(1, "请选择发件账号").max(128),
@@ -611,6 +630,86 @@ export function cancelScheduledSend(id: string): {
 
   const payload = safeParsePayload(existing.payloadJson, existing.accountId);
   const inlineMetas = safeParseInlineAttachments(existing.inlineAttachmentsJson);
+
+  // Only undo_grace cancellations need binary attachment/inline restoration for ComposeModal.
+  // Check file size via fs.statSync BEFORE reading bytes to avoid buffering oversized files.
+  const restoredInlineImages: RestoredUndoInlineImagePayload[] = [];
+  const restoredAttachments: RestoredUndoAttachmentPayload[] = [];
+  const droppedAttachments: string[] = [];
+  let droppedInlineImagesCount = 0;
+
+  if (kind === "undo_grace") {
+    const { attachmentsDir } = getStoragePaths();
+    let restoredBytesBudget = 0;
+
+    for (const meta of inlineMetas) {
+      const key = meta.storageKey?.trim();
+      if (!key || !key.startsWith("sched-")) {
+        droppedInlineImagesCount += 1;
+        continue;
+      }
+      const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
+      if (!resolved.ok) {
+        droppedInlineImagesCount += 1;
+        continue;
+      }
+      try {
+        const stat = fs.statSync(resolved.filePath);
+        if (stat.size <= 0 || restoredBytesBudget + stat.size > MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          droppedInlineImagesCount += 1;
+          continue;
+        }
+        const buf = fs.readFileSync(resolved.filePath);
+        if (buf.length > 0 && restoredBytesBudget + buf.length <= MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          restoredBytesBudget += buf.length;
+          restoredInlineImages.push({
+            cid: meta.cid,
+            filename: meta.filename,
+            mimeType: meta.mimeType,
+            contentBase64: buf.toString("base64"),
+          });
+        } else {
+          droppedInlineImagesCount += 1;
+        }
+      } catch {
+        droppedInlineImagesCount += 1;
+      }
+    }
+
+    for (const att of payload.attachments ?? []) {
+      const key = att.storageKey?.trim();
+      if (!key || !key.startsWith("sched-")) {
+        droppedAttachments.push(att.filename);
+        continue;
+      }
+      const resolved = resolveSafeAttachmentPath(attachmentsDir, key);
+      if (!resolved.ok) {
+        droppedAttachments.push(att.filename);
+        continue;
+      }
+      try {
+        const stat = fs.statSync(resolved.filePath);
+        if (restoredBytesBudget + stat.size > MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          droppedAttachments.push(att.filename);
+          continue;
+        }
+        const buf = fs.readFileSync(resolved.filePath);
+        if (restoredBytesBudget + buf.length <= MAX_UNDO_RESTORE_TOTAL_BYTES) {
+          restoredBytesBudget += buf.length;
+          restoredAttachments.push({
+            filename: att.filename,
+            mimeType: att.mimeType,
+            contentBase64: buf.toString("base64"),
+          });
+        } else {
+          droppedAttachments.push(att.filename);
+        }
+      } catch {
+        droppedAttachments.push(att.filename);
+      }
+    }
+  }
+
   removeScheduledAttachmentFiles(payload.attachments);
   removeScheduledInlineFiles(inlineMetas);
 
@@ -628,6 +727,10 @@ export function cancelScheduledSend(id: string): {
     ...(payload.inReplyTo ? { inReplyTo: payload.inReplyTo } : {}),
     ...(payload.references ? { references: payload.references } : {}),
     ...(payload.draftMessageId ? { draftMessageId: payload.draftMessageId } : {}),
+    ...(restoredAttachments.length > 0 ? { restoredAttachments } : {}),
+    ...(restoredInlineImages.length > 0 ? { restoredInlineImages } : {}),
+    ...(droppedAttachments.length > 0 ? { droppedAttachments } : {}),
+    ...(droppedInlineImagesCount > 0 ? { droppedInlineImagesCount } : {}),
     kind,
   };
 

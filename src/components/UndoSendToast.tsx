@@ -13,8 +13,10 @@ import {
 
 export interface UndoSendToastProps {
   item: QueuedUndoSendItem | null;
+  queueCount?: number;
+  embedded?: boolean;
   locale?: "zh-CN" | "en";
-  onUndone: (draft: RestoredUndoDraftPayload) => void;
+  onUndone: (id: string, draft: RestoredUndoDraftPayload) => void;
   onSentNow: (id: string, result?: { messageId?: string }) => void;
   onDismiss: () => void;
   onError?: (message: string) => void;
@@ -54,6 +56,8 @@ export function UndoSendToast(props: UndoSendToastProps) {
 
 function UndoSendToastContent({
   item,
+  queueCount = 1,
+  embedded = false,
   locale: localeProp,
   onUndone,
   onSentNow,
@@ -112,7 +116,7 @@ function UndoSendToastContent({
 
     try {
       const res = await undoScheduledSendApi(item.id);
-      onUndone(res.draft);
+      onUndone(item.id, res.draft);
     } catch (err) {
       inFlightRef.current = false;
       const msg = err instanceof Error ? err.message : t.undoFailed;
@@ -141,84 +145,95 @@ function UndoSendToastContent({
   const progressPct = Math.min(100, Math.max(0, (remainingMs / totalMs) * 100));
   const displaySubject = item.subject.trim() || t.noSubject;
 
-  return (
+  const card = (
     <div
       role="status"
       aria-live="polite"
-      className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-50 flex justify-center px-3 md:bottom-6"
+      style={{ boxShadow: "var(--md-shadow-popover)" }}
+      className="md-glass-panel pointer-events-auto w-full max-w-lg overflow-hidden rounded-[16px] border border-[var(--md-border)]"
     >
-      <div
-        style={{ boxShadow: "var(--md-shadow-popover)" }}
-        className="md-glass-panel pointer-events-auto w-full max-w-lg overflow-hidden rounded-[16px] border border-[var(--md-border)]"
-      >
-        {/* Countdown progress indicator */}
-        <div className="h-[2.5px] w-full bg-[var(--md-border-soft)]">
-          <div
-            className="h-full bg-[var(--md-accent)] transition-[width] duration-200 ease-linear"
-            style={{ width: `${progressPct}%` }}
-          />
+      {/* Countdown progress indicator */}
+      <div className="h-[2.5px] w-full bg-[var(--md-border-soft)]">
+        <div
+          className="h-full bg-[var(--md-accent)] transition-[width] duration-200 ease-linear"
+          style={{ width: `${progressPct}%` }}
+        />
+      </div>
+
+      <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
+              {busyAction === "send"
+                ? t.sendingNow
+                : busyAction === "undo"
+                  ? t.undoing
+                  : t.sendingIn}
+            </span>
+            {!busyAction && (
+              <span className="inline-flex items-center rounded-full bg-[var(--md-selected)] px-2 py-0.5 tabular-nums text-[0.75rem] font-semibold text-[var(--md-accent)]">
+                {remainingSec}s
+              </span>
+            )}
+            {queueCount > 1 && (
+              <span className="inline-flex items-center rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-0.5 tabular-nums text-[0.6875rem] font-medium text-[var(--md-text-2)]">
+                1/{queueCount}
+              </span>
+            )}
+          </div>
+          <p className="mt-0.5 truncate text-[0.75rem] text-[var(--md-text-2)]">
+            {displaySubject}
+          </p>
+          {localError && (
+            <p className="mt-1 text-[0.75rem] font-medium text-[var(--md-danger-text)]">
+              {localError}
+            </p>
+          )}
         </div>
 
-        <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-2">
-              <span className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
-                {busyAction === "send"
-                  ? t.sendingNow
-                  : busyAction === "undo"
-                    ? t.undoing
-                    : t.sendingIn}
-              </span>
-              {!busyAction && (
-                <span className="inline-flex items-center rounded-full bg-[var(--md-selected)] px-2 py-0.5 tabular-nums text-[0.75rem] font-semibold text-[var(--md-accent)]">
-                  {remainingSec}s
-                </span>
-              )}
-            </div>
-            <p className="mt-0.5 truncate text-[0.75rem] text-[var(--md-text-2)]">
-              {displaySubject}
-            </p>
-            {localError && (
-              <p className="mt-1 text-[0.75rem] font-medium text-[var(--md-danger-text)]">
-                {localError}
-              </p>
-            )}
-          </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={busyAction !== null}
+            onClick={() => void handleUndo()}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 text-[0.8125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
+          >
+            <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+            <span>{t.undoEdit}</span>
+          </button>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            disabled={busyAction !== null || retryExhausted}
+            onClick={() => void executeSendNow()}
+            className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 text-[0.8125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
+          >
+            <Send className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+            <span>{sendFailed ? t.retrySend : t.sendNow}</span>
+          </button>
+
+          {localError && (
             <button
               type="button"
-              disabled={busyAction !== null}
-              onClick={() => void handleUndo()}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 text-[0.8125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
+              aria-label={t.dismiss}
+              onClick={onDismiss}
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[34px] md:min-w-[34px]"
             >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-              <span>{t.undoEdit}</span>
+              <X className="h-4 w-4" />
             </button>
-
-            <button
-              type="button"
-              disabled={busyAction !== null || retryExhausted}
-              onClick={() => void executeSendNow()}
-              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 text-[0.8125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
-            >
-              <Send className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
-              <span>{sendFailed ? t.retrySend : t.sendNow}</span>
-            </button>
-
-            {localError && (
-              <button
-                type="button"
-                aria-label={t.dismiss}
-                onClick={onDismiss}
-                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[34px] md:min-w-[34px]"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            )}
-          </div>
+          )}
         </div>
       </div>
+    </div>
+  );
+
+  if (embedded) {
+    return card;
+  }
+
+  return (
+    <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-50 flex justify-center px-3 md:bottom-6">
+      {card}
     </div>
   );
 }

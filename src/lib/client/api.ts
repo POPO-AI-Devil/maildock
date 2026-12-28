@@ -14,6 +14,7 @@ import type {
   SecurityCenterStatus,
   ThreadSummary,
 } from "@/lib/v2-types";
+import type { RemoteFolderMeta } from "@/lib/v22-types";
 
 export interface ClientAccount {
   id: string;
@@ -36,6 +37,7 @@ export interface ClientAccount {
   syncWindowDays: number;
   signatureText: string;
   signatureHtml: string;
+  remoteFolders?: RemoteFolderMeta[];
   unreadCount: number;
 }
 
@@ -509,6 +511,7 @@ export async function fetchMessagesApi(
     dateFrom?: string | number;
     dateTo?: string | number;
     customFolder?: string;
+    remoteFolder?: string;
     limit?: number;
     offset?: number;
   },
@@ -533,6 +536,7 @@ export async function fetchMessagesApi(
   if (params.dateFrom !== undefined && params.dateFrom !== "") qs.set("dateFrom", String(params.dateFrom));
   if (params.dateTo !== undefined && params.dateTo !== "") qs.set("dateTo", String(params.dateTo));
   if (params.customFolder?.trim()) qs.set("customFolder", params.customFolder.trim());
+  if (params.remoteFolder?.trim()) qs.set("remoteFolder", params.remoteFolder.trim());
   const limit = Math.min(Math.max(Math.trunc(params.limit ?? DEFAULT_MESSAGES_PAGE_SIZE), 1), 100);
   const offset = Math.max(Math.trunc(params.offset ?? 0), 0);
   qs.set("limit", String(limit));
@@ -611,15 +615,74 @@ export async function deleteMessageApi(id: string): Promise<void> {
   await apiRequest(`/api/messages/${id}`, { method: "DELETE" });
 }
 
+export interface BatchMessagesErrorItem {
+  accountId?: string;
+  remoteFolder?: string;
+  messageIds: string[];
+  error: string;
+}
+
+export interface BatchMessagesResult {
+  ok: boolean;
+  processed: number;
+  updated: number;
+  failed: number;
+  errors: BatchMessagesErrorItem[];
+}
+
+export type BatchMessagesAction =
+  | "markRead"
+  | "markUnread"
+  | "archive"
+  | "moveToTrash"
+  | "moveToJunk"
+  | "star"
+  | "unstar"
+  | "markNotJunk"
+  | "moveToInbox";
+
+const BATCH_API_CHUNK_SIZE = 100;
+
 export async function batchMessagesApi(
   messageIds: string[],
-  action: "markRead" | "markUnread" | "archive" | "moveToTrash" | "star" | "unstar"
-): Promise<void> {
-  await apiRequest("/api/messages/batch", {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ messageIds, action }),
-  });
+  action: BatchMessagesAction
+): Promise<BatchMessagesResult> {
+  const uniqueIds = Array.from(new Set(messageIds.map((id) => id.trim()).filter(Boolean)));
+  if (uniqueIds.length === 0) {
+    return { ok: true, processed: 0, updated: 0, failed: 0, errors: [] };
+  }
+
+  let updated = 0;
+  let failed = 0;
+  let ok = true;
+  const errors: BatchMessagesErrorItem[] = [];
+
+  for (let i = 0; i < uniqueIds.length; i += BATCH_API_CHUNK_SIZE) {
+    const chunk = uniqueIds.slice(i, i + BATCH_API_CHUNK_SIZE);
+    const res = await apiRequest<Partial<BatchMessagesResult>>("/api/messages/batch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ messageIds: chunk, action }),
+    });
+    const chunkUpdated = typeof res.updated === "number" ? res.updated : res.processed ?? 0;
+    const chunkFailed = typeof res.failed === "number" ? res.failed : 0;
+    updated += chunkUpdated;
+    failed += chunkFailed;
+    if (res.ok === false || chunkFailed > 0) {
+      ok = false;
+    }
+    if (Array.isArray(res.errors)) {
+      errors.push(...res.errors);
+    }
+  }
+
+  return {
+    ok: ok && failed === 0,
+    processed: updated,
+    updated,
+    failed,
+    errors,
+  };
 }
 
 export async function saveDraftApi(payload: {

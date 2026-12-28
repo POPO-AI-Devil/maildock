@@ -36,6 +36,7 @@ import {
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
 import { createPaginationRequestCoordinator } from "@/lib/client/pagination-coordinator";
 import { useMaildockPreferences } from "@/lib/client/preferences";
+import { extractSearchChips, removeSearchChip } from "@/lib/client/search-query";
 import {
   MORE_FOLDER_IDS,
   PRIMARY_FOLDER_IDS,
@@ -46,16 +47,34 @@ import {
 } from "@/lib/client/sidebar-sections";
 import { useMaildockTheme } from "@/lib/client/theme";
 import {
+  NOTIFY_PREFS_CHANGE_EVENT,
+  type RealtimeNotificationPreferences,
+} from "@/lib/client/v22-notify-api";
+import {
+  fetchPendingUndoSendsApi,
+  fetchPreferencesApi,
+  type QueuedUndoSendItem,
+  type RestoredUndoDraftPayload,
+} from "@/lib/client/v22-undo-api";
+import {
   buildComposeBodyWithSignature,
   buildReplyRecipients,
 } from "@/lib/mail/signature";
 import type { MailProviderPreset } from "@/lib/presets";
 import type { ScheduledSendRecord } from "@/lib/v2-types";
+import {
+  DEFAULT_UNDO_SEND_SECONDS,
+  type RealtimeEventPayload,
+  type UndoSendSeconds,
+} from "@/lib/v22-types";
+import { GLASS_STYLE_STORAGE_KEY } from "@/lib/themes";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
+import { AmbientBackdrop } from "./AmbientBackdrop";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { BrandLogo } from "./BrandLogo";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
+import { useMaildockGlassStyle } from "./GlassStylePicker";
 import {
   AlertTriangleIcon,
   ArchiveIcon,
@@ -64,6 +83,7 @@ import {
   CloseIcon,
   ComposeIcon,
   FileTextIcon,
+  FilterIcon,
   FolderIcon,
   InboxIcon,
   InfoCircleIcon,
@@ -83,15 +103,76 @@ import {
   TrashIcon,
   UserIcon,
 } from "./Icons";
-import { MessageListPane, type ListGroupMode, type ListQuickFilter } from "./MessageListPane";
+import {
+  MAILDOCK_DRAG_MIME,
+  MessageListPane,
+  parseDraggedMessageIds,
+  type ListGroupMode,
+  type ListQuickFilter,
+} from "./MessageListPane";
 import { MessageReaderPane } from "./MessageReaderPane";
 import { MobileBottomBar } from "./MobileBottomBar";
 import { MobileDrawer, type DrawerRowPopover } from "./MobileDrawer";
 import { SettingsModal, type SettingsTab } from "./SettingsModal";
 import { ShortcutsModal } from "./ShortcutsModal";
 import { StorageMeterCard } from "./StorageMeterCard";
+import { UndoSendToast } from "./UndoSendToast";
 
 type ViewFolder = SidebarFolderId;
+
+const DROPPABLE_SYSTEM_FOLDERS = new Set<ViewFolder>([
+  "inbox",
+  "starred",
+  "archive",
+  "junk",
+  "trash",
+]);
+
+function mergeUndoQueue(
+  prev: QueuedUndoSendItem[],
+  incoming: QueuedUndoSendItem[]
+): QueuedUndoSendItem[] {
+  const byId = new Map<string, QueuedUndoSendItem>();
+  for (const item of prev) byId.set(item.id, item);
+  for (const item of incoming) byId.set(item.id, item);
+  return Array.from(byId.values()).sort((a, b) => a.sendAt - b.sendAt);
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let nextIdx = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIdx < items.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      try {
+        const value = await worker(items[idx]!);
+        results[idx] = { status: "fulfilled", value };
+      } catch (reason) {
+        results[idx] = { status: "rejected", reason };
+      }
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    () => runWorker()
+  );
+  await Promise.all(workers);
+  return results;
+}
+
+function formatYmdLocal(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, "0");
+  const d = String(date.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
 
 type SidebarRowPopover =
   | {
@@ -109,6 +190,7 @@ type SidebarRowPopover =
 
 type WorkspacePopover =
   | "account" | "list-filter" | "reader-more" | null
+  | "search-syntax"
   | SidebarRowPopover;
 
 const FOLDER_ITEMS: Array<{
@@ -135,14 +217,29 @@ export function MaildockWorkspace({
 } = {}) {
   const router = useRouter();
   const { isDark, themeId } = useMaildockTheme();
+  const { setGlassStyle } = useMaildockGlassStyle();
   const { locale, shortcutsEnabled } = useMaildockPreferences();
   const tr = getTranslator(locale);
 
   const [loggingOut, setLoggingOut] = useState(false);
 
+  // v2.2.0 preferences & realtime state
+  const [undoSendSeconds, setUndoSendSeconds] = useState<UndoSendSeconds>(
+    DEFAULT_UNDO_SEND_SECONDS
+  );
+  const [undoQueue, setUndoQueue] = useState<QueuedUndoSendItem[]>([]);
+  const [sseEnabled, setSseEnabled] = useState(true);
+  const [browserNotificationsEnabled, setBrowserNotificationsEnabled] = useState(false);
+  const [dragOverTarget, setDragOverTarget] = useState<string | null>(null);
+
   // Navigation & filter state
   const [activeFolder, setActiveFolder] = useState<ViewFolder>("inbox");
   const [activeCustomFolder, setActiveCustomFolder] = useState<string | null>(null);
+  const [activeRemoteFolder, setActiveRemoteFolder] = useState<{
+    accountId: string;
+    path: string;
+    name: string;
+  } | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<ListQuickFilter>("all");
   const [groupMode, setGroupMode] = useState<ListGroupMode>("thread");
@@ -228,31 +325,86 @@ export function MaildockWorkspace({
   } = useSidebarSections();
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchSyntaxTriggerRef = useRef<HTMLButtonElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
   const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const sidebarAccountTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const sidebarFolderTriggerRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const activeDesktopRowTriggerRef = useRef<HTMLElement | null>(null);
+  const draggingMessageIdsRef = useRef<string[]>([]);
+  const undoEnqueuedAtRef = useRef<Map<string, number>>(new Map());
   const oauthHandledRef = useRef(false);
   const paginationCoordinatorRef = useRef(createPaginationRequestCoordinator());
   const accountMenuOpen = activePopover === "account";
+  const searchSyntaxOpen = activePopover === "search-syntax";
   const closeAccountMenu = useCallback(() => {
     setActivePopover((prev) => (prev === "account" ? null : prev));
+  }, []);
+  const closeSearchSyntaxMenu = useCallback(() => {
+    setActivePopover((prev) => (prev === "search-syntax" ? null : prev));
   }, []);
   const closeDesktopRowPopover = useCallback(() => {
     setActivePopover((prev) =>
       prev && typeof prev === "object" && prev.surface === "desktop" ? null : prev
     );
   }, []);
+
+  const searchChips = useMemo(() => extractSearchChips(searchInput), [searchInput]);
+
+  const remoteCustomFolders = useMemo(() => {
+    const localNames = new Set(customFolders.map((f) => f.name.toLowerCase()));
+    const result: Array<{
+      accountId: string;
+      accountLabel: string;
+      name: string;
+      path: string;
+    }> = [];
+    const seen = new Set<string>();
+    const scopedAccounts = activeAccountId
+      ? accounts.filter((a) => a.id === activeAccountId)
+      : accounts;
+    for (const acc of scopedAccounts) {
+      for (const rf of acc.remoteFolders ?? []) {
+        const key = `${acc.id}:${rf.path}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (localNames.has(rf.name.toLowerCase())) continue;
+        result.push({
+          accountId: acc.id,
+          accountLabel: acc.displayName || acc.email,
+          name: rf.name,
+          path: rf.path,
+        });
+      }
+    }
+    return result;
+  }, [accounts, activeAccountId, customFolders]);
+
+  const effectiveRemoteFolder = useMemo(
+    () =>
+      activeRemoteFolder && activeAccountId === activeRemoteFolder.accountId
+        ? activeRemoteFolder
+        : null,
+    [activeAccountId, activeRemoteFolder]
+  );
+
   const effectiveSidebarSections = useMemo(
     () =>
       computeEffectiveSidebarSections(sidebarSections, {
         activeFolder,
-        activeCustomFolder,
-        customFoldersCount: customFolders.length,
+        activeCustomFolder: activeCustomFolder ?? effectiveRemoteFolder?.path ?? null,
+        customFoldersCount: customFolders.length + remoteCustomFolders.length,
         creatingFolder,
       }),
-    [activeCustomFolder, activeFolder, creatingFolder, customFolders.length, sidebarSections]
+    [
+      activeCustomFolder,
+      activeFolder,
+      creatingFolder,
+      customFolders.length,
+      effectiveRemoteFolder,
+      remoteCustomFolders.length,
+      sidebarSections,
+    ]
   );
 
   const showToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
@@ -346,28 +498,64 @@ export function MaildockWorkspace({
   }, [loadAccountsAndPresets, showToast, tr]);
 
   const loadPendingScheduled = useCallback(async () => {
+    const requestedAt = Date.now();
     try {
       const list = await fetchScheduledSendsApi("pending");
       setPendingScheduled(list);
+      const pendingIds = new Set(list.map((item) => item.id));
+      setUndoQueue((prev) => {
+        if (prev.length === 0) return prev;
+        const filtered = prev.filter((item) => {
+          if (pendingIds.has(item.id)) return true;
+          const enqueuedAt = undoEnqueuedAtRef.current.get(item.id) ?? 0;
+          // Preserve newly enqueued undo items created after this pending request started
+          return enqueuedAt >= requestedAt;
+        });
+        return filtered.length === prev.length ? prev : filtered;
+      });
     } catch {
       // Non-blocking
     }
   }, []);
 
   const buildMessageQueryParams = useCallback(
-    (nextOffset: number) => ({
-      q: debouncedQuery || undefined,
-      accountId: activeAccountId || undefined,
-      folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
-      customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
-      unreadOnly: quickFilter === "unread",
-      hasAttachments: quickFilter === "attachments",
-      groupBy: groupMode,
-      limit: DEFAULT_MESSAGES_PAGE_SIZE,
-      offset: nextOffset,
-    }),
-    [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter]
+    (nextOffset: number, limitOverride?: number) => {
+      const hasQuery = Boolean(debouncedQuery.trim());
+      return {
+        q: debouncedQuery || undefined,
+        accountId:
+          !hasQuery && effectiveRemoteFolder
+            ? effectiveRemoteFolder.accountId
+            : activeAccountId || undefined,
+        folder: hasQuery
+          ? "all"
+          : activeCustomFolder || effectiveRemoteFolder
+            ? undefined
+            : activeFolder,
+        customFolder: hasQuery ? undefined : activeCustomFolder || undefined,
+        remoteFolder: hasQuery ? undefined : effectiveRemoteFolder?.path || undefined,
+        unreadOnly: quickFilter === "unread",
+        hasAttachments: quickFilter === "attachments",
+        groupBy: groupMode,
+        limit: limitOverride ?? DEFAULT_MESSAGES_PAGE_SIZE,
+        offset: nextOffset,
+      };
+    },
+    [
+      activeAccountId,
+      activeCustomFolder,
+      activeFolder,
+      debouncedQuery,
+      effectiveRemoteFolder,
+      groupMode,
+      quickFilter,
+    ]
   );
+
+  const loadedMessagesCountRef = useRef(0);
+  useEffect(() => {
+    loadedMessagesCountRef.current = messages.length;
+  }, [messages.length]);
 
   const loadMessages = useCallback(async () => {
     const req = paginationCoordinatorRef.current.beginRefresh();
@@ -396,6 +584,47 @@ export function MaildockWorkspace({
       }
     }
   }, [buildMessageQueryParams, showToast, tr]);
+
+  const refreshMessagesPreservingWindow = useCallback(async () => {
+    const req = paginationCoordinatorRef.current.beginRefresh();
+    setLoadingMore(false);
+    const windowLimit = Math.min(
+      100,
+      Math.max(DEFAULT_MESSAGES_PAGE_SIZE, loadedMessagesCountRef.current)
+    );
+    try {
+      const data = await fetchMessagesApi(buildMessageQueryParams(0, windowLimit), {
+        signal: req.signal,
+      });
+      if (!req.isCurrent()) return;
+      const nextOffset = data.messages.length;
+      setMessages(data.messages);
+      setTotalMessages(data.total);
+      setOffset(nextOffset);
+      setHasMore(data.messages.length > 0 && nextOffset < data.total);
+      setFolderCounts(data.folderCounts);
+      setCustomFolders(data.customFolders ?? []);
+      // Retain user's checked selection for messages still present in the refreshed list
+      setCheckedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const nextIds = new Set(data.messages.map((m) => m.id));
+        const retained = new Set<string>();
+        for (const id of prev) {
+          if (nextIds.has(id)) retained.add(id);
+        }
+        return retained;
+      });
+    } catch {
+      // Background SSE refresh errors are non-blocking
+    } finally {
+      const stillCurrent = req.isCurrent();
+      req.finish();
+      if (stillCurrent) {
+        setListLoading(false);
+        setLoadingMore(false);
+      }
+    }
+  }, [buildMessageQueryParams]);
 
   const handleLoadMore = useCallback(async () => {
     if (listLoading || !hasMore) return;
@@ -432,13 +661,44 @@ export function MaildockWorkspace({
       fetchAccounts(),
       fetchScheduledSendsApi("pending"),
       fetchDemoStatusApi().catch(() => ({ demoMode: false })),
+      fetchPreferencesApi().catch(() => null),
     ])
-      .then(([presetList, accList, schedList, demoStatus]) => {
+      .then(([presetList, accList, schedList, demoStatus, prefs]) => {
         if (!active) return;
+        const isDemo = Boolean(demoStatus.demoMode);
         setPresets(presetList);
         setAccounts(accList);
         setPendingScheduled(schedList);
-        setDemoMode(Boolean(demoStatus.demoMode));
+        setDemoMode(isDemo);
+        if (prefs) {
+          setUndoSendSeconds(prefs.undoSendSeconds);
+          setBrowserNotificationsEnabled(Boolean(prefs.browserNotificationsEnabled));
+          if (typeof prefs.sseEnabled === "boolean") {
+            setSseEnabled(prefs.sseEnabled);
+          }
+          if (!isDemo && prefs.glassStyle) {
+            let hasLocalGlass = false;
+            try {
+              hasLocalGlass = Boolean(window.localStorage.getItem(GLASS_STYLE_STORAGE_KEY));
+            } catch {
+              hasLocalGlass = false;
+            }
+            if (!hasLocalGlass) {
+              setGlassStyle(prefs.glassStyle);
+            }
+          }
+        }
+        if (!isDemo) {
+          void fetchPendingUndoSendsApi()
+            .then((pendingUndo) => {
+              if (!active) return;
+              const stillActive = pendingUndo.filter((item) => item.sendAt > Date.now());
+              if (stillActive.length > 0) {
+                setUndoQueue((prev) => mergeUndoQueue(prev, stillActive));
+              }
+            })
+            .catch(() => undefined);
+        }
       })
       .catch((err) => {
         if (active)
@@ -447,7 +707,176 @@ export function MaildockWorkspace({
     return () => {
       active = false;
     };
-  }, [showToast, tr]);
+  }, [setGlassStyle, showToast, tr]);
+
+  // Keep realtime/browser notification settings synchronized when changed inside SettingsModal
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onNotifyPrefsChange = (e: Event) => {
+      const detail = (e as CustomEvent<RealtimeNotificationPreferences>).detail;
+      if (!detail || typeof detail !== "object") return;
+      if (typeof detail.sseEnabled === "boolean") {
+        setSseEnabled(detail.sseEnabled);
+      }
+      if (typeof detail.browserNotificationsEnabled === "boolean") {
+        setBrowserNotificationsEnabled(detail.browserNotificationsEnabled);
+      }
+    };
+    window.addEventListener(NOTIFY_PREFS_CHANGE_EVENT, onNotifyPrefsChange);
+    return () => window.removeEventListener(NOTIFY_PREFS_CHANGE_EVENT, onNotifyPrefsChange);
+  }, []);
+
+  // Stable refs for SSE realtime handler so changing filters/folders never tears down EventSource
+  const sseCallbacksRef = useRef({
+    refreshMessagesPreservingWindow,
+    loadAccountsAndPresets,
+    loadPendingScheduled,
+    browserNotificationsEnabled,
+    tr,
+  });
+  useEffect(() => {
+    sseCallbacksRef.current = {
+      refreshMessagesPreservingWindow,
+      loadAccountsAndPresets,
+      loadPendingScheduled,
+      browserNotificationsEnabled,
+      tr,
+    };
+  }, [
+    browserNotificationsEnabled,
+    loadAccountsAndPresets,
+    loadPendingScheduled,
+    refreshMessagesPreservingWindow,
+    tr,
+  ]);
+
+  // SSE Realtime Event Stream (/api/events) with exponential backoff + jitter and 401/403 circuit-breaker
+  useEffect(() => {
+    if (demoMode || !sseEnabled) return;
+    if (typeof window === "undefined" || typeof EventSource === "undefined") return;
+
+    let disposed = false;
+    let es: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+    let refreshDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+    let attempt = 0;
+
+    const scheduleDebouncedRefresh = () => {
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+      refreshDebounceTimer = setTimeout(() => {
+        if (disposed) return;
+        const cbs = sseCallbacksRef.current;
+        void cbs.refreshMessagesPreservingWindow();
+        void cbs.loadAccountsAndPresets();
+        void cbs.loadPendingScheduled();
+      }, 450);
+    };
+
+    const handleRealtimeEvent = (evt: MessageEvent) => {
+      if (disposed) return;
+      let payload: RealtimeEventPayload | null = null;
+      try {
+        const parsed = JSON.parse(String(evt.data)) as RealtimeEventPayload;
+        if (parsed && typeof parsed.type === "string" && typeof parsed.ts === "number") {
+          payload = parsed;
+        }
+      } catch {
+        return;
+      }
+      if (!payload) return;
+
+      scheduleDebouncedRefresh();
+
+      const hasNewMailSignal =
+        payload.type === "notification" ||
+        (payload.type === "sync" && typeof payload.delta === "number" && payload.delta > 0);
+      if (
+        hasNewMailSignal &&
+        sseCallbacksRef.current.browserNotificationsEnabled &&
+        typeof Notification !== "undefined" &&
+        Notification.permission === "granted" &&
+        typeof document !== "undefined" &&
+        document.hidden
+      ) {
+        try {
+          const notif = new Notification(sseCallbacksRef.current.tr("workspace.browserNotifyTitle"), {
+            body: sseCallbacksRef.current.tr("workspace.browserNotifyBody"),
+            tag: "maildock-new-mail",
+          });
+          notif.onclick = () => {
+            window.focus();
+            notif.close();
+          };
+        } catch {
+          // Ignore Notification constructor errors in restricted browsers
+        }
+      }
+    };
+
+    const closeStream = () => {
+      if (!es) return;
+      es.removeEventListener("sync", handleRealtimeEvent as EventListener);
+      es.removeEventListener("send", handleRealtimeEvent as EventListener);
+      es.removeEventListener("unread", handleRealtimeEvent as EventListener);
+      es.removeEventListener("notification", handleRealtimeEvent as EventListener);
+      es.close();
+      es = null;
+    };
+
+    const connect = () => {
+      if (disposed) return;
+      closeStream();
+      const source = new EventSource("/api/events", { withCredentials: true });
+      es = source;
+
+      source.addEventListener("sync", handleRealtimeEvent as EventListener);
+      source.addEventListener("send", handleRealtimeEvent as EventListener);
+      source.addEventListener("unread", handleRealtimeEvent as EventListener);
+      source.addEventListener("notification", handleRealtimeEvent as EventListener);
+
+      source.onopen = () => {
+        attempt = 0;
+      };
+
+      source.onerror = () => {
+        if (disposed) return;
+        closeStream();
+
+        // Probe session auth before retrying so 401/403 stops reconnect loops immediately
+        void fetch("/api/auth/session", { credentials: "same-origin" })
+          .then(async (res) => {
+            if (disposed) return;
+            if (res.status === 401 || res.status === 403) {
+              return;
+            }
+            const data = (await res.json().catch(() => null)) as { authenticated?: boolean } | null;
+            if (data && data.authenticated === false) {
+              return;
+            }
+            const baseDelay = Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5));
+            const jitter = Math.floor(Math.random() * 500);
+            attempt += 1;
+            reconnectTimer = setTimeout(connect, baseDelay + jitter);
+          })
+          .catch(() => {
+            if (disposed) return;
+            const baseDelay = Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5));
+            const jitter = Math.floor(Math.random() * 500);
+            attempt += 1;
+            reconnectTimer = setTimeout(connect, baseDelay + jitter);
+          });
+      };
+    };
+
+    connect();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      if (refreshDebounceTimer) clearTimeout(refreshDebounceTimer);
+      closeStream();
+    };
+  }, [demoMode, sseEnabled]);
 
   // Periodically check due scheduled sends
   useEffect(() => {
@@ -823,7 +1252,7 @@ export function MaildockWorkspace({
   };
 
   const handleToggleFoldersSection = () => {
-    if (customFolders.length === 0) {
+    if (customFolders.length === 0 && remoteCustomFolders.length === 0) {
       if (creatingFolder) {
         setCreatingFolder(false);
       } else {
@@ -1010,24 +1439,45 @@ export function MaildockWorkspace({
   ) => {
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
+    let shouldBumpStorage = false;
     try {
-      await batchMessagesApi(ids, action);
-      if (detail && ids.includes(detail.id) && (action === "archive" || action === "moveToTrash")) {
+      const res = await batchMessagesApi(ids, action);
+      if (
+        detail &&
+        ids.includes(detail.id) &&
+        res.updated > 0 &&
+        (action === "archive" || action === "moveToTrash")
+      ) {
         setActivePopover(null);
         setDetail(null);
         setThreadDetail(null);
         setSelectedId(null);
         setMobilePane("list");
       }
-      await Promise.all([loadMessages(), loadAccountsAndPresets()]);
-      if (action === "archive" || action === "moveToTrash") {
-        setStorageRefreshToken((v) => v + 1);
+      if (res.updated > 0 && (action === "archive" || action === "moveToTrash")) {
+        shouldBumpStorage = true;
       }
-      showToast(
-        `${tr("workspace.toastBatchDonePrefix")} ${ids.length} ${tr("workspace.toastBatchDoneSuffix")}`
-      );
+      if (!res.ok || res.failed > 0) {
+        if (res.updated === 0) {
+          showToast(res.errors[0]?.error || tr("workspace.toastBatchFail"), "err");
+        } else {
+          showToast(
+            `${tr("workspace.dndPartialFailPrefix")}${res.updated}${tr("workspace.dndPartialFailMid")}${res.failed}${tr("workspace.dndPartialFailSuffix")}`,
+            "err"
+          );
+        }
+      } else {
+        showToast(
+          `${tr("workspace.toastBatchDonePrefix")} ${res.updated} ${tr("workspace.toastBatchDoneSuffix")}`
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr("workspace.toastBatchFail"), "err");
+    } finally {
+      await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+      if (shouldBumpStorage) {
+        setStorageRefreshToken((v) => v + 1);
+      }
     }
   };
 
@@ -1044,6 +1494,240 @@ export function MaildockWorkspace({
       showToast(err instanceof Error ? err.message : tr("workspace.toastStarFail"), "err");
     }
   };
+
+  const insertSearchSyntaxToken = useCallback((token: string) => {
+    setActivePopover(null);
+    setSearchInput((prev) => {
+      const trimmed = prev.trimEnd();
+      if (!trimmed) return token;
+      return `${trimmed} ${token}`;
+    });
+    requestAnimationFrame(() => {
+      const el = searchInputRef.current;
+      if (el) {
+        el.focus();
+        const len = el.value.length;
+        el.setSelectionRange(len, len);
+      }
+    });
+  }, []);
+
+  const resolveDroppedMessageIds = useCallback((e: React.DragEvent): string[] => {
+    const raw = e.dataTransfer?.getData(MAILDOCK_DRAG_MIME);
+    const parsed = parseDraggedMessageIds(raw);
+    if (parsed.length > 0) return parsed;
+    return draggingMessageIdsRef.current;
+  }, []);
+
+  const handleDropOnSystemFolder = useCallback(
+    async (targetFolder: ViewFolder, e: React.DragEvent) => {
+      e.preventDefault();
+      setDragOverTarget(null);
+      if (!DROPPABLE_SYSTEM_FOLDERS.has(targetFolder)) {
+        showToast(tr("workspace.dndUnsupportedTarget"), "err");
+        return;
+      }
+
+      const ids = resolveDroppedMessageIds(e);
+      if (ids.length === 0) return;
+
+      // Silently ignore drops onto the exact folder currently being browsed
+      if (
+        !activeCustomFolder &&
+        !activeRemoteFolder &&
+        !debouncedQuery.trim() &&
+        activeFolder === targetFolder
+      ) {
+        return;
+      }
+
+      try {
+        const actionMap: Record<
+          "inbox" | "starred" | "archive" | "junk" | "trash",
+          "moveToInbox" | "star" | "archive" | "moveToJunk" | "moveToTrash"
+        > = {
+          inbox: "moveToInbox",
+          starred: "star",
+          archive: "archive",
+          junk: "moveToJunk",
+          trash: "moveToTrash",
+        };
+        const batchAction = actionMap[targetFolder as keyof typeof actionMap];
+        const res = await batchMessagesApi(ids, batchAction);
+
+        if (
+          detail &&
+          ids.includes(detail.id) &&
+          res.updated > 0 &&
+          (targetFolder === "archive" ||
+            targetFolder === "trash" ||
+            targetFolder === "junk" ||
+            targetFolder === "inbox")
+        ) {
+          setActivePopover(null);
+          setDetail(null);
+          setThreadDetail(null);
+          setSelectedId(null);
+          setMobilePane("list");
+        }
+        setCheckedIds(new Set());
+        await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+        if (res.updated > 0 && (targetFolder === "archive" || targetFolder === "trash" || targetFolder === "junk")) {
+          setStorageRefreshToken((v) => v + 1);
+        }
+
+        if (!res.ok || res.failed > 0) {
+          if (res.updated === 0) {
+            showToast(res.errors[0]?.error || tr("workspace.toastActionFail"), "err");
+          } else {
+            showToast(
+              `${tr("workspace.dndPartialFailPrefix")}${res.updated}${tr("workspace.dndPartialFailMid")}${res.failed}${tr("workspace.dndPartialFailSuffix")}`,
+              "err"
+            );
+          }
+          return;
+        }
+
+        if (targetFolder === "archive") {
+          showToast(
+            `${tr("workspace.dndMovedArchivePrefix")}${res.updated}${tr("workspace.dndMovedArchiveSuffix")}`
+          );
+        } else if (targetFolder === "trash") {
+          showToast(
+            `${tr("workspace.dndMovedTrashPrefix")}${res.updated}${tr("workspace.dndMovedTrashSuffix")}`
+          );
+        } else if (targetFolder === "junk") {
+          showToast(
+            `${tr("workspace.dndMovedJunkPrefix")}${res.updated}${tr("workspace.dndMovedJunkSuffix")}`
+          );
+        } else if (targetFolder === "starred") {
+          showToast(
+            `${tr("workspace.dndStarredPrefix")}${res.updated}${tr("workspace.dndStarredSuffix")}`
+          );
+        } else if (targetFolder === "inbox") {
+          showToast(
+            `${tr("workspace.dndMovedInboxPrefix")}${res.updated}${tr("workspace.dndMovedInboxSuffix")}`
+          );
+        }
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
+      }
+    },
+    [
+      activeCustomFolder,
+      activeFolder,
+      activeRemoteFolder,
+      debouncedQuery,
+      detail,
+      loadAccountsAndPresets,
+      loadMessages,
+      resolveDroppedMessageIds,
+      showToast,
+      tr,
+    ]
+  );
+
+  const handleDropOnCustomFolder = useCallback(
+    async (folderName: string, e: React.DragEvent) => {
+      e.preventDefault();
+      setDragOverTarget(null);
+      const ids = resolveDroppedMessageIds(e);
+      if (ids.length === 0) return;
+
+      if (!debouncedQuery.trim() && !activeRemoteFolder && activeCustomFolder === folderName) {
+        return;
+      }
+
+      let succeeded = 0;
+      let failedCount = 0;
+      let firstError: string | null = null;
+      try {
+        const results = await runWithConcurrency(ids, 5, (id) =>
+          moveMessageFolderApi(id, folderName)
+        );
+        for (const r of results) {
+          if (r.status === "fulfilled") {
+            succeeded += 1;
+          } else {
+            failedCount += 1;
+            if (!firstError) {
+              firstError =
+                r.reason instanceof Error ? r.reason.message : tr("workspace.toastActionFail");
+            }
+          }
+        }
+        if (failedCount > 0) {
+          if (succeeded === 0) {
+            showToast(firstError || tr("workspace.toastActionFail"), "err");
+          } else {
+            showToast(
+              `${tr("workspace.dndPartialFailPrefix")}${succeeded}${tr("workspace.dndPartialFailMid")}${failedCount}${tr("workspace.dndPartialFailSuffix")}`,
+              "err"
+            );
+          }
+        } else if (succeeded > 0) {
+          showToast(
+            `${tr("workspace.dndMovedCustomPrefix")}${succeeded}${tr("workspace.dndMovedCustomMid")}${folderName}${tr("workspace.dndMovedCustomSuffix")}`
+          );
+        }
+      } finally {
+        setCheckedIds(new Set());
+        await Promise.all([loadMessages(), loadAccountsAndPresets()]);
+      }
+    },
+    [
+      activeCustomFolder,
+      activeRemoteFolder,
+      debouncedQuery,
+      loadAccountsAndPresets,
+      loadMessages,
+      resolveDroppedMessageIds,
+      showToast,
+      tr,
+    ]
+  );
+
+  const handleUndoRestored = useCallback(
+    (id: string, draft: RestoredUndoDraftPayload) => {
+      undoEnqueuedAtRef.current.delete(id);
+      setUndoQueue((prev) => prev.filter((item) => item.id !== id));
+      setComposeInitial({
+        mode: draft.draftMessageId ? "draft" : draft.inReplyTo ? "reply" : "new",
+        draftId: draft.draftMessageId,
+        accountId: draft.accountId,
+        to: draft.to,
+        cc: draft.cc,
+        bcc: draft.bcc,
+        subject: draft.subject,
+        textBody: draft.textBody,
+        htmlBody: draft.htmlBody,
+        inReplyTo: draft.inReplyTo,
+        references: draft.references,
+        restoredAttachments: draft.restoredAttachments,
+        restoredInlineImages: draft.restoredInlineImages,
+        droppedAttachments: draft.droppedAttachments,
+        droppedInlineImagesCount: draft.droppedInlineImagesCount,
+        restoreToken: Date.now(),
+      });
+      setComposeOpen(true);
+      const hasDropped =
+        (draft.droppedAttachments && draft.droppedAttachments.length > 0) ||
+        (draft.droppedInlineImagesCount && draft.droppedInlineImagesCount > 0);
+      showToast(hasDropped ? tr("workspace.undoRestoredWithDropped") : tr("workspace.undoRestored"));
+      void loadPendingScheduled();
+    },
+    [loadPendingScheduled, showToast, tr]
+  );
+
+  const handleUndoSentNow = useCallback(
+    (id: string) => {
+      undoEnqueuedAtRef.current.delete(id);
+      setUndoQueue((prev) => prev.filter((item) => item.id !== id));
+      showToast(tr("workspace.undoSentNow"));
+      void Promise.all([loadMessages(), loadAccountsAndPresets(), loadPendingScheduled()]);
+    },
+    [loadAccountsAndPresets, loadMessages, loadPendingScheduled, showToast, tr]
+  );
 
   // Global keyboard shortcuts
   useEffect(() => {
@@ -1176,6 +1860,7 @@ export function MaildockWorkspace({
       if (e.key === "0") {
         e.preventDefault();
         setActiveCustomFolder(null);
+        setActiveRemoteFolder(null);
         setActiveFolder("inbox");
         setActiveAccountId(null);
         return;
@@ -1184,6 +1869,7 @@ export function MaildockWorkspace({
         const acc = accounts[Number(e.key) - 1];
         if (acc) {
           e.preventDefault();
+          setActiveRemoteFolder(null);
           setActiveAccountId(acc.id);
         }
       }
@@ -1214,6 +1900,9 @@ export function MaildockWorkspace({
     if (debouncedQuery.trim()) {
       return `${tr("workspace.searchResultPrefix")}${debouncedQuery.trim()}`;
     }
+    if (effectiveRemoteFolder) {
+      return effectiveRemoteFolder.name;
+    }
     if (activeCustomFolder) {
       return activeCustomFolder;
     }
@@ -1224,7 +1913,15 @@ export function MaildockWorkspace({
       return `${acc?.displayName || acc?.email || tr("workspace.accountFallback")} · ${folderLabel}`;
     }
     return folderLabel;
-  }, [accounts, activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, tr]);
+  }, [
+    accounts,
+    activeAccountId,
+    activeCustomFolder,
+    activeFolder,
+    debouncedQuery,
+    effectiveRemoteFolder,
+    tr,
+  ]);
 
   const hasSyncError = useMemo(
     () => accounts.some((a) => a.syncStatus === "error"),
@@ -1293,11 +1990,13 @@ export function MaildockWorkspace({
   };
 
   return (
-    <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden bg-[var(--md-bg)] text-[var(--md-text)]">
-      {/* Top Bar (Apple Regular Liquid Glass) */}
+    <div className="md-ambient-shell flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden text-[var(--md-text)] md:gap-2.5 md:p-2.5">
+      <AmbientBackdrop />
+
+      {/* Top Bar (Plan 1 Liquid Glass Floating Island on Desktop, Edge-to-Edge on Mobile) */}
       <header
         style={{ paddingTop: "env(safe-area-inset-top)" }}
-        className="md-glass-bar z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 md:min-h-[52px] md:flex-nowrap md:gap-4 md:px-4 md:py-1.5"
+        className="md-island-bar max-md:rounded-none max-md:border-x-0 max-md:border-t-0 z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 md:min-h-[52px] md:flex-nowrap md:gap-4 md:px-4 md:py-1.5"
       >
         {/* Brand + Tablet Drawer Trigger (768~1023px only; mobile uses bottom bar) */}
         <div className="flex shrink-0 items-center gap-2">
@@ -1332,7 +2031,7 @@ export function MaildockWorkspace({
           )}
         </div>
 
-        {/* Global Cross-Account FTS5 Search */}
+        {/* Global Cross-Account FTS5 + Structured Syntax Search */}
         <div
           className={`relative order-3 w-full md:order-2 md:block md:max-w-2xl md:flex-1 ${
             mobilePane === "reader" ? "hidden md:block" : ""
@@ -1345,18 +2044,115 @@ export function MaildockWorkspace({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={tr("workspace.searchPlaceholder")}
-            className="min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-10 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px]"
+            className={`min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px] ${
+              searchInput ? "pr-20" : "pr-11"
+            }`}
           />
-          {searchInput && (
+          <div className="absolute right-0.5 top-1/2 flex -translate-y-1/2 items-center gap-0.5 md:right-1">
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput("")}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:min-h-[28px] md:min-w-[28px]"
+                aria-label={tr("workspace.clearSearch")}
+              >
+                <CloseIcon className="h-3.5 w-3.5" />
+              </button>
+            )}
             <button
+              ref={searchSyntaxTriggerRef}
               type="button"
-              onClick={() => setSearchInput("")}
-              className="absolute right-0.5 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:right-1 md:min-h-[28px] md:min-w-[28px]"
-              aria-label={tr("workspace.clearSearch")}
+              aria-haspopup="menu"
+              aria-expanded={searchSyntaxOpen}
+              aria-label={tr("workspace.searchSyntaxBtn")}
+              title={tr("workspace.searchSyntaxBtn")}
+              onClick={() =>
+                setActivePopover((prev) => (prev === "search-syntax" ? null : "search-syntax"))
+              }
+              className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] transition md:min-h-[28px] md:min-w-[28px] ${
+                searchSyntaxOpen || searchChips.length > 0
+                  ? "bg-[var(--md-selected)] text-[var(--md-accent)]"
+                  : "text-[var(--md-text-3)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              }`}
             >
-              <CloseIcon className="h-3.5 w-3.5" />
+              <FilterIcon className="h-3.5 w-3.5" />
             </button>
-          )}
+          </div>
+
+          <AnchoredPopover
+            open={searchSyntaxOpen}
+            triggerRef={searchSyntaxTriggerRef}
+            onClose={closeSearchSyntaxMenu}
+            role="menu"
+            ariaLabel={tr("workspace.searchSyntaxTitle")}
+            widthClassName="w-64"
+          >
+            <div className="mb-1.5 border-b border-[var(--md-border-soft)] px-2.5 py-1.5">
+              <div className="text-[0.75rem] font-semibold text-[var(--md-text)]">
+                {tr("workspace.searchSyntaxTitle")}
+              </div>
+              <p className="mt-0.5 text-[0.6875rem] text-[var(--md-text-3)]">
+                {tr("workspace.searchSyntaxHint")}
+              </p>
+            </div>
+            <div className="space-y-0.5">
+              {(
+                [
+                  {
+                    id: "from",
+                    label: tr("workspace.searchSyntaxFrom"),
+                    buildToken: () => "from:",
+                  },
+                  {
+                    id: "to",
+                    label: tr("workspace.searchSyntaxTo"),
+                    buildToken: () => "to:",
+                  },
+                  {
+                    id: "attachment",
+                    label: tr("workspace.searchSyntaxAttachment"),
+                    buildToken: () => "has:attachment",
+                  },
+                  {
+                    id: "unread",
+                    label: tr("workspace.searchSyntaxUnread"),
+                    buildToken: () => "is:unread",
+                  },
+                  {
+                    id: "starred",
+                    label: tr("workspace.searchSyntaxStarred"),
+                    buildToken: () => "is:starred",
+                  },
+                  {
+                    id: "after",
+                    label: tr("workspace.searchSyntaxAfter"),
+                    buildToken: () =>
+                      `after:${formatYmdLocal(new Date(Date.now() - 7 * 86_400_000))}`,
+                  },
+                  {
+                    id: "before",
+                    label: tr("workspace.searchSyntaxBefore"),
+                    buildToken: () => `before:${formatYmdLocal(new Date())}`,
+                  },
+                  {
+                    id: "in",
+                    label: tr("workspace.searchSyntaxIn"),
+                    buildToken: () => "in:inbox",
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitem"
+                  onClick={() => insertSearchSyntaxToken(item.buildToken())}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                >
+                  <span className="truncate">{item.label}</span>
+                </button>
+              ))}
+            </div>
+          </AnchoredPopover>
         </div>
 
         {/* Right Controls: Minimal Apple Mail 3-Control Cluster (Sync + Compose + Account/Workbench Menu) */}
@@ -1570,7 +2366,35 @@ export function MaildockWorkspace({
         </div>
       </header>
 
-      {/* Collapsible Demo Sandbox Banner (WCAG >= 4.5:1 across all 8 themes) */}
+      {/* Structured Search Syntax Chips Bar (only visible when structured operators are active) */}
+      {searchChips.length > 0 && (
+        <div
+          role="region"
+          aria-label={tr("workspace.searchSyntaxTitle")}
+          className={`z-20 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--md-border-soft)] bg-[var(--md-surface)]/90 px-3 py-1.5 md:rounded-[14px] md:border md:px-3.5 ${
+            mobilePane === "reader" ? "hidden md:flex" : ""
+          }`}
+        >
+          {searchChips.map((chip) => (
+            <span
+              key={chip.id}
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--md-selected-bar)]/30 bg-[var(--md-selected)] pl-2.5 pr-1 text-[0.75rem] font-medium text-[var(--md-text)]"
+            >
+              <span className="max-w-[220px] truncate">{chip.label}</span>
+              <button
+                type="button"
+                aria-label={`${tr("workspace.searchChipRemove")} ${chip.label}`}
+                onClick={() => setSearchInput((prev) => removeSearchChip(prev, chip))}
+                className="md-hit-target inline-flex h-5 w-5 items-center justify-center rounded-full text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              >
+                <CloseIcon className="h-3 w-3" />
+              </button>
+            </span>
+          ))}
+        </div>
+      )}
+
+      {/* Collapsible Demo Sandbox Banner (WCAG >= 4.5:1 across all 6 themes) */}
       {demoMode && !demoBannerCollapsed && (
         <div
           role="status"
@@ -1579,7 +2403,7 @@ export function MaildockWorkspace({
             backgroundColor: "var(--md-warn-bg)",
             color: "var(--md-warn-text)",
           }}
-          className="z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-1.5 text-[0.75rem] font-medium"
+          className="z-20 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-1.5 text-[0.75rem] font-medium md:rounded-[14px] md:border"
         >
           <div className="flex min-w-0 items-center gap-2">
             <InfoCircleIcon className="h-3.5 w-3.5 shrink-0" />
@@ -1598,11 +2422,11 @@ export function MaildockWorkspace({
       )}
 
       {/* Main 3-Pane Workbench (Desktop >= 1024px) / 2-Pane + Drawer (Tablet 768~1023px) / 1-Pane Switcher (Mobile < 768px) */}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Navigation Sidebar (212px / xl:224px, desktop >= 1024px, Regular Liquid Glass) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden md:gap-2.5">
+        {/* Left Navigation Sidebar (212px / xl:224px, desktop >= 1024px, Plan 1 Liquid Glass Island) */}
         <aside
           aria-label={tr("workspace.sidebarNavAria")}
-          className="md-glass-sidebar hidden h-full min-h-0 shrink-0 flex-col overflow-hidden p-2.5 lg:flex lg:w-[212px] xl:w-[224px]"
+          className="md-island-sidebar hidden h-full min-h-0 shrink-0 flex-col overflow-hidden p-2.5 lg:flex lg:w-[212px] xl:w-[224px]"
         >
           <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain">
             {/* Primary 5 System Mailboxes + Collapsible More Mailboxes */}
@@ -1610,19 +2434,48 @@ export function MaildockWorkspace({
               {FOLDER_ITEMS.filter((item) => PRIMARY_FOLDER_IDS.includes(item.id)).map((item) => {
                 const Icon = item.icon;
                 const active =
-                  activeFolder === item.id && !activeCustomFolder && !debouncedQuery.trim();
+                  activeFolder === item.id &&
+                  !activeCustomFolder &&
+                  !activeRemoteFolder &&
+                  !debouncedQuery.trim();
                 const count = getFolderCount(item.id);
                 const showCount = shouldShowFolderCount(item.id) && count > 0;
                 const isStarred = item.id === "starred";
                 const isInbox = item.id === "inbox";
+                const canDrop = DROPPABLE_SYSTEM_FOLDERS.has(item.id);
+                const dropKey = `system:${item.id}`;
+                const isDragOver = canDrop && dragOverTarget === dropKey;
                 return (
                   <button
                     key={item.id}
                     type="button"
                     aria-current={active ? "page" : undefined}
+                    data-drop-folder={canDrop ? item.id : undefined}
+                    data-drag-over={isDragOver ? "true" : undefined}
+                    onDragOver={
+                      canDrop
+                        ? (e) => {
+                            e.preventDefault();
+                            e.dataTransfer.dropEffect = "move";
+                            if (dragOverTarget !== dropKey) setDragOverTarget(dropKey);
+                          }
+                        : undefined
+                    }
+                    onDragLeave={
+                      canDrop
+                        ? (e) => {
+                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                            setDragOverTarget((prev) => (prev === dropKey ? null : prev));
+                          }
+                        : undefined
+                    }
+                    onDrop={
+                      canDrop ? (e) => void handleDropOnSystemFolder(item.id, e) : undefined
+                    }
                     onClick={() => {
                       setActivePopover(null);
                       setActiveCustomFolder(null);
+                      setActiveRemoteFolder(null);
                       setActiveFolder(item.id);
                       if (item.id === "inbox") setActiveAccountId(null);
                     }}
@@ -1631,9 +2484,11 @@ export function MaildockWorkspace({
                       paddingBottom: "var(--md-nav-py)",
                     }}
                     className={`flex min-h-[28px] w-full items-center justify-between rounded-[10px] px-2.5 text-[0.8125rem] transition ${
-                      active
-                        ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                        : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                      isDragOver
+                        ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
+                        : active
+                          ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                          : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -1671,6 +2526,11 @@ export function MaildockWorkspace({
                   type="button"
                   aria-expanded={effectiveSidebarSections.moreMailboxes}
                   aria-controls="sidebar-more-mailboxes"
+                  onDragEnter={() => {
+                    if (!effectiveSidebarSections.moreMailboxes) {
+                      setSidebarSectionExpanded("moreMailboxes", true);
+                    }
+                  }}
                   onClick={() => toggleSidebarSection("moreMailboxes")}
                   className="flex min-h-[28px] w-full items-center gap-1 rounded-[10px] px-2 text-left text-[0.6875rem] font-semibold text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text-2)]"
                 >
@@ -1690,17 +2550,47 @@ export function MaildockWorkspace({
                         const active =
                           activeFolder === item.id &&
                           !activeCustomFolder &&
+                          !activeRemoteFolder &&
                           !debouncedQuery.trim();
                         const count = getFolderCount(item.id);
                         const showCount = shouldShowFolderCount(item.id) && count > 0;
+                        const canDrop = DROPPABLE_SYSTEM_FOLDERS.has(item.id);
+                        const dropKey = `system:${item.id}`;
+                        const isDragOver = canDrop && dragOverTarget === dropKey;
                         return (
                           <button
                             key={item.id}
                             type="button"
                             aria-current={active ? "page" : undefined}
+                            data-drop-folder={canDrop ? item.id : undefined}
+                            data-drag-over={isDragOver ? "true" : undefined}
+                            onDragOver={
+                              canDrop
+                                ? (e) => {
+                                    e.preventDefault();
+                                    e.dataTransfer.dropEffect = "move";
+                                    if (dragOverTarget !== dropKey) setDragOverTarget(dropKey);
+                                  }
+                                : undefined
+                            }
+                            onDragLeave={
+                              canDrop
+                                ? (e) => {
+                                    if (e.currentTarget.contains(e.relatedTarget as Node | null))
+                                      return;
+                                    setDragOverTarget((prev) => (prev === dropKey ? null : prev));
+                                  }
+                                : undefined
+                            }
+                            onDrop={
+                              canDrop
+                                ? (e) => void handleDropOnSystemFolder(item.id, e)
+                                : undefined
+                            }
                             onClick={() => {
                               setActivePopover(null);
                               setActiveCustomFolder(null);
+                              setActiveRemoteFolder(null);
                               setActiveFolder(item.id);
                             }}
                             style={{
@@ -1708,9 +2598,11 @@ export function MaildockWorkspace({
                               paddingBottom: "var(--md-nav-py)",
                             }}
                             className={`flex min-h-[28px] w-full items-center justify-between rounded-[10px] px-2.5 text-[0.8125rem] transition ${
-                              active
-                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                              isDragOver
+                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
+                                : active
+                                  ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                  : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
                             <span className="flex min-w-0 items-center gap-2">
@@ -1805,11 +2697,25 @@ export function MaildockWorkspace({
                           activePopover.surface === "desktop" &&
                           activePopover.kind === "sidebar-folder" &&
                           activePopover.folderName === folder.name;
+                        const dropKey = `custom:${folder.name}`;
+                        const isDragOver = dragOverTarget === dropKey;
                         return (
                           <div
                             key={folder.name}
                             data-selected={active ? "true" : undefined}
                             data-menu-open={folderMenuOpen ? "true" : undefined}
+                            data-drop-custom-folder={folder.name}
+                            data-drag-over={isDragOver ? "true" : undefined}
+                            onDragOver={(e) => {
+                              e.preventDefault();
+                              e.dataTransfer.dropEffect = "move";
+                              if (dragOverTarget !== dropKey) setDragOverTarget(dropKey);
+                            }}
+                            onDragLeave={(e) => {
+                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                              setDragOverTarget((prev) => (prev === dropKey ? null : prev));
+                            }}
+                            onDrop={(e) => void handleDropOnCustomFolder(folder.name, e)}
                             onContextMenu={(e) => {
                               e.preventDefault();
                               activeDesktopRowTriggerRef.current =
@@ -1822,9 +2728,11 @@ export function MaildockWorkspace({
                               });
                             }}
                             className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
-                              active
-                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                              isDragOver
+                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
+                                : active
+                                  ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                  : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
                             <button
@@ -1832,6 +2740,7 @@ export function MaildockWorkspace({
                               aria-current={active ? "page" : undefined}
                               onClick={() => {
                                 setActivePopover(null);
+                                setActiveRemoteFolder(null);
                                 setActiveCustomFolder(folder.name);
                               }}
                               style={{
@@ -1880,6 +2789,59 @@ export function MaildockWorkspace({
                               <MoreHorizontalIcon className="h-3.5 w-3.5" />
                             </button>
                           </div>
+                        );
+                      })}
+                    </div>
+                  )}
+
+                  {remoteCustomFolders.length > 0 && (
+                    <div className="space-y-0.5 pt-1">
+                      <div className="px-2 pb-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)]">
+                        {tr("workspace.remoteFoldersTitle")}
+                      </div>
+                      {remoteCustomFolders.map((rf) => {
+                        const active =
+                          activeRemoteFolder?.path === rf.path &&
+                          activeRemoteFolder.accountId === rf.accountId &&
+                          !debouncedQuery.trim();
+                        return (
+                          <button
+                            key={`${rf.accountId}:${rf.path}`}
+                            type="button"
+                            aria-current={active ? "page" : undefined}
+                            title={`${rf.path} · ${rf.accountLabel}`}
+                            onClick={() => {
+                              setActivePopover(null);
+                              setActiveCustomFolder(null);
+                              setActiveAccountId(rf.accountId);
+                              setActiveRemoteFolder({
+                                accountId: rf.accountId,
+                                path: rf.path,
+                                name: rf.name,
+                              });
+                            }}
+                            style={{
+                              paddingTop: "var(--md-nav-py)",
+                              paddingBottom: "var(--md-nav-py)",
+                            }}
+                            className={`flex min-h-[28px] w-full items-center justify-between gap-1.5 rounded-[10px] px-2.5 text-left text-[0.8125rem] transition ${
+                              active
+                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                            }`}
+                          >
+                            <span className="flex min-w-0 items-center gap-2">
+                              <FolderIcon
+                                className={`h-3.5 w-3.5 shrink-0 ${
+                                  active ? "text-[var(--md-selected-bar)]" : ""
+                                }`}
+                              />
+                              <span className="truncate">{rf.name}</span>
+                            </span>
+                            <span className="max-w-[64px] shrink-0 truncate text-[0.6875rem] text-[var(--md-text-3)]">
+                              {rf.accountLabel}
+                            </span>
+                          </button>
                         );
                       })}
                     </div>
@@ -1981,6 +2943,7 @@ export function MaildockWorkspace({
                               aria-pressed={selected}
                               onClick={() => {
                                 setActivePopover(null);
+                                setActiveRemoteFolder(null);
                                 setActiveAccountId(selected ? null : acc.id);
                               }}
                               style={{
@@ -2221,6 +3184,7 @@ export function MaildockWorkspace({
           }
           onClearAccountFilter={() => {
             setActivePopover(null);
+            setActiveRemoteFolder(null);
             setActiveAccountId(null);
           }}
           onOpenWizard={() => {
@@ -2256,6 +3220,13 @@ export function MaildockWorkspace({
           }}
           onBatchAction={(action) => void handleBatchAction(action)}
           onToggleStar={(msg) => void handleToggleStarInList(msg)}
+          onDragMessagesStart={(ids) => {
+            draggingMessageIdsRef.current = ids;
+          }}
+          onDragMessagesEnd={() => {
+            draggingMessageIdsRef.current = [];
+            setDragOverTarget(null);
+          }}
         />
 
         {/* Right Reading Pane */}
@@ -2307,6 +3278,7 @@ export function MaildockWorkspace({
           onSelectInbox={() => {
             setActivePopover(null);
             setActiveCustomFolder(null);
+            setActiveRemoteFolder(null);
             setActiveFolder("inbox");
             setActiveAccountId(null);
             setMobilePane("list");
@@ -2314,6 +3286,7 @@ export function MaildockWorkspace({
           onSelectStarred={() => {
             setActivePopover(null);
             setActiveCustomFolder(null);
+            setActiveRemoteFolder(null);
             setActiveFolder("starred");
             setMobilePane("list");
           }}
@@ -2339,11 +3312,13 @@ export function MaildockWorkspace({
         }}
         activeFolder={activeFolder}
         activeCustomFolder={activeCustomFolder}
+        activeRemoteFolderPath={effectiveRemoteFolder?.path ?? null}
         activeAccountId={activeAccountId}
         hasSearchQuery={Boolean(debouncedQuery.trim())}
         folderItems={FOLDER_ITEMS}
         getFolderCount={getFolderCount}
         customFolders={customFolders}
+        remoteCustomFolders={remoteCustomFolders}
         creatingFolder={creatingFolder}
         newFolderName={newFolderName}
         onChangeNewFolderName={setNewFolderName}
@@ -2352,7 +3327,19 @@ export function MaildockWorkspace({
         onCreateCustomFolder={() => void handleCreateSidebarFolder()}
         onSelectCustomFolder={(name) => {
           setActivePopover(null);
+          setActiveRemoteFolder(null);
           setActiveCustomFolder(name);
+          setMobilePane("list");
+        }}
+        onSelectRemoteFolder={(folder) => {
+          setActivePopover(null);
+          setActiveCustomFolder(null);
+          setActiveAccountId(folder.accountId);
+          setActiveRemoteFolder({
+            accountId: folder.accountId,
+            path: folder.path,
+            name: folder.name,
+          });
           setMobilePane("list");
         }}
         onDeleteCustomFolder={(name) => void handleDeleteSidebarFolder(name)}
@@ -2378,12 +3365,14 @@ export function MaildockWorkspace({
         onSelectFolder={(id) => {
           setActivePopover(null);
           setActiveCustomFolder(null);
+          setActiveRemoteFolder(null);
           setActiveFolder(id);
           if (id === "inbox") setActiveAccountId(null);
           setMobilePane("list");
         }}
         onSelectAccount={(accountId) => {
           setActivePopover(null);
+          setActiveRemoteFolder(null);
           setActiveAccountId(accountId);
           setMobilePane("list");
         }}
@@ -2398,27 +3387,49 @@ export function MaildockWorkspace({
         }}
       />
 
-      {/* Toast Feedback */}
-      {toast && (
-        <div
-          style={
-            toast.type === "err"
-              ? {
-                  borderColor: "var(--md-danger-border)",
-                  backgroundColor: "var(--md-danger-fill)",
-                  color: "#ffffff",
-                  boxShadow: "var(--md-shadow-popover)",
-                }
-              : {
-                  borderColor: "var(--md-border)",
-                  backgroundColor: "var(--md-primary)",
-                  color: "var(--md-primary-fg)",
-                  boxShadow: "var(--md-shadow-popover)",
-                }
-          }
-          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-4 right-4 z-50 rounded-[14px] border px-4 py-2.5 text-[0.78125rem] font-medium md:left-auto md:bottom-5 md:right-5"
-        >
-          {toast.text}
+      {/* Unified Bottom Feedback Flex Stack (Toast + UndoSendToast never overlap on mobile or desktop) */}
+      {(undoQueue.length > 0 || toast) && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-50 flex flex-col items-center gap-2 px-3 md:bottom-5">
+          {toast && (
+            <div
+              role={toast.type === "err" ? "alert" : "status"}
+              style={
+                toast.type === "err"
+                  ? {
+                      borderColor: "var(--md-danger-border)",
+                      backgroundColor: "var(--md-danger-fill)",
+                      color: "#ffffff",
+                      boxShadow: "var(--md-shadow-popover)",
+                    }
+                  : {
+                      borderColor: "var(--md-border)",
+                      backgroundColor: "var(--md-primary)",
+                      color: "var(--md-primary-fg)",
+                      boxShadow: "var(--md-shadow-popover)",
+                    }
+              }
+              className="pointer-events-auto w-full max-w-lg rounded-[14px] border px-4 py-2.5 text-[0.78125rem] font-medium md:w-auto md:max-w-md md:self-end"
+            >
+              {toast.text}
+            </div>
+          )}
+
+          <UndoSendToast
+            embedded
+            item={undoQueue[0] ?? null}
+            queueCount={undoQueue.length}
+            locale={locale}
+            onUndone={handleUndoRestored}
+            onSentNow={handleUndoSentNow}
+            onDismiss={() => {
+              const headId = undoQueue[0]?.id;
+              if (headId) {
+                undoEnqueuedAtRef.current.delete(headId);
+                setUndoQueue((prev) => prev.filter((item) => item.id !== headId));
+              }
+            }}
+            onError={(msg) => showToast(msg, "err")}
+          />
         </div>
       )}
 
@@ -2442,6 +3453,15 @@ export function MaildockWorkspace({
         accounts={accounts}
         initialData={composeInitial}
         isDark={isDark}
+        undoSendSeconds={undoSendSeconds}
+        onQueuedUndoSend={(item) => {
+          undoEnqueuedAtRef.current.set(item.id, Date.now());
+          setUndoQueue((prev) => mergeUndoQueue(prev, [item]));
+          showToast(
+            `${tr("workspace.undoQueuedPrefix")}${item.delaySeconds}${tr("workspace.undoQueuedSuffix")}`
+          );
+          void loadPendingScheduled();
+        }}
         onSent={async () => {
           showToast(tr("workspace.toastSent"));
           await loadMessages();
@@ -2461,6 +3481,9 @@ export function MaildockWorkspace({
         authMode={initialAuthMode}
         username={initialUsername}
         accounts={accounts}
+        demoMode={demoMode}
+        undoSendSeconds={undoSendSeconds}
+        onUndoSendSecondsChange={setUndoSendSeconds}
         initialTab={settingsInitialTab}
         onOpenAccounts={() => {
           setEditingAccount(null);

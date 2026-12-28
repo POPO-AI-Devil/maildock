@@ -2,13 +2,28 @@
 
 import { apiRequest } from "@/lib/client/api";
 import type { ScheduledSendRecord } from "@/lib/v2-types";
-import type { ScheduledSendKind, UndoSendSeconds } from "@/lib/v22-types";
+import type { GlassStyle, ScheduledSendKind, UndoSendSeconds } from "@/lib/v22-types";
 
 export interface UserPreferencesDto {
   undoSendSeconds: UndoSendSeconds;
+  glassStyle?: GlassStyle;
   imapIdleEnabled: boolean;
   browserNotificationsEnabled: boolean;
+  sseEnabled?: boolean;
   allowedUndoSendSeconds?: readonly UndoSendSeconds[];
+}
+
+export interface RestoredUndoAttachmentPayload {
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+}
+
+export interface RestoredUndoInlineImagePayload {
+  cid: string;
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
 }
 
 export interface RestoredUndoDraftPayload {
@@ -22,6 +37,10 @@ export interface RestoredUndoDraftPayload {
   inReplyTo?: string;
   references?: string;
   draftMessageId?: string;
+  restoredAttachments?: RestoredUndoAttachmentPayload[];
+  restoredInlineImages?: RestoredUndoInlineImagePayload[];
+  droppedAttachments?: string[];
+  droppedInlineImagesCount?: number;
   kind: ScheduledSendKind;
 }
 
@@ -43,7 +62,7 @@ export async function updatePreferencesApi(
   patch: Partial<
     Pick<
       UserPreferencesDto,
-      "undoSendSeconds" | "imapIdleEnabled" | "browserNotificationsEnabled"
+      "undoSendSeconds" | "glassStyle" | "imapIdleEnabled" | "browserNotificationsEnabled" | "sseEnabled"
     >
   >
 ): Promise<UserPreferencesDto> {
@@ -51,6 +70,29 @@ export async function updatePreferencesApi(
     method: "PATCH",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(patch),
+  });
+}
+
+export async function fetchPendingUndoSendsApi(): Promise<QueuedUndoSendItem[]> {
+  const data = await apiRequest<{ scheduledSends: ScheduledSendRecord[] }>(
+    "/api/scheduled-sends?status=pending&kind=undo_grace"
+  );
+  const now = Date.now();
+  return (Array.isArray(data.scheduledSends) ? data.scheduledSends : []).map((rec) => {
+    const remainingSec = Math.max(1, Math.ceil((rec.sendAt - now) / 1000));
+    const inferredDelay = Math.max(
+      remainingSec,
+      Math.round((rec.sendAt - rec.createdAt) / 1000) || 30
+    );
+    return {
+      id: rec.id,
+      accountId: rec.accountId,
+      subject: rec.payload.subject,
+      to: rec.payload.to,
+      sendAt: rec.sendAt,
+      delaySeconds: inferredDelay,
+      kind: "undo_grace",
+    };
   });
 }
 

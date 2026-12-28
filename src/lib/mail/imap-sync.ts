@@ -2082,6 +2082,7 @@ export type BatchMessageAction =
   | "markUnread"
   | "archive"
   | "moveToTrash"
+  | "moveToJunk"
   | "star"
   | "unstar"
   | "markNotJunk"
@@ -2243,6 +2244,7 @@ export async function batchUpdateMessageState(
         let nextRole = row.folderRole;
         let nextRemoteFolder = row.remoteFolder;
         let nextArchived = row.isArchived;
+        let nextCustomFolder = row.customFolder;
 
         if (action === "archive") {
           nextRole = "archive";
@@ -2250,10 +2252,15 @@ export async function batchUpdateMessageState(
         } else if (action === "moveToTrash") {
           nextRole = "trash";
           nextArchived = false;
+        } else if (action === "moveToJunk") {
+          nextRole = "junk";
+          nextArchived = false;
+          nextCustomFolder = null;
         } else if (action === "markNotJunk" || action === "moveToInbox") {
           nextRole = "inbox";
           nextRemoteFolder = "INBOX";
           nextArchived = false;
+          nextCustomFolder = null;
         }
 
         ctx.db
@@ -2264,6 +2271,7 @@ export async function batchUpdateMessageState(
             folderRole: nextRole,
             remoteFolder: nextRemoteFolder,
             isArchived: nextArchived,
+            customFolder: nextCustomFolder,
             updatedAt: now,
           })
           .where(eq(messages.id, row.id))
@@ -2388,6 +2396,12 @@ export async function batchUpdateMessageState(
         trashFolder = accountFolders.find((f) => f.role === "trash");
       }
 
+      let junkFolder = accountFolders.find((f) => f.role === "junk");
+      if (action === "moveToJunk" && !junkFolder) {
+        await refreshRemoteFoldersOnce();
+        junkFolder = accountFolders.find((f) => f.role === "junk");
+      }
+
       const inboxFolder = accountFolders.find((f) => f.role === "inbox");
       const inboxPath = inboxFolder?.remotePath || "INBOX";
 
@@ -2445,6 +2459,14 @@ export async function batchUpdateMessageState(
                 if (!deleted) throw new Error("远端批量删除邮件失败。");
                 clearedUidAfterDelete = true;
               }
+            } else if (action === "moveToJunk") {
+              if (junkFolder && junkFolder.remotePath !== remoteFolder) {
+                moveResultObj = await client.messageMove(uids, junkFolder.remotePath, {
+                  uid: true,
+                });
+                if (!moveResultObj) throw new Error("远端批量移至垃圾邮件失败。");
+                movedToDestPath = junkFolder.remotePath;
+              }
             } else if (action === "markNotJunk" || action === "moveToInbox") {
               if (remoteFolder.toUpperCase() !== inboxPath.toUpperCase()) {
                 moveResultObj = await client.messageMove(uids, inboxPath, { uid: true });
@@ -2476,6 +2498,7 @@ export async function batchUpdateMessageState(
               let nextRole = row.folderRole;
               let nextRemoteFolder = row.remoteFolder;
               let nextArchived = row.isArchived;
+              let nextCustomFolder = row.customFolder;
               let nextUid: number | null = row.imapUid;
 
               if (action === "archive") {
@@ -2499,9 +2522,18 @@ export async function batchUpdateMessageState(
                 } else if (clearedUidAfterDelete) {
                   nextUid = null;
                 }
+              } else if (action === "moveToJunk") {
+                nextRole = "junk";
+                nextArchived = false;
+                nextCustomFolder = null;
+                if (movedToDestPath) {
+                  nextRemoteFolder = movedToDestPath;
+                  nextUid = resolvedDestUids?.get(row.id) ?? null;
+                }
               } else if (action === "markNotJunk" || action === "moveToInbox") {
                 nextRole = "inbox";
                 nextArchived = false;
+                nextCustomFolder = null;
                 nextRemoteFolder = movedToDestPath ?? inboxPath;
                 if (movedToDestPath) {
                   nextUid = resolvedDestUids?.get(row.id) ?? null;
@@ -2524,6 +2556,7 @@ export async function batchUpdateMessageState(
                   folderRole: nextRole,
                   remoteFolder: nextRemoteFolder,
                   isArchived: nextArchived,
+                  customFolder: nextCustomFolder,
                   imapUid: safeUid,
                   updatedAt: now,
                 })

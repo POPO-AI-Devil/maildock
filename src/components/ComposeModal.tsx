@@ -23,6 +23,8 @@ import { useMaildockPreferences } from "@/lib/client/preferences";
 import {
   queueUndoSendFormApi,
   type QueuedUndoSendItem,
+  type RestoredUndoAttachmentPayload,
+  type RestoredUndoInlineImagePayload,
 } from "@/lib/client/v22-undo-api";
 import {
   buildComposeBodyWithSignature,
@@ -30,6 +32,7 @@ import {
 } from "@/lib/mail/signature";
 import type { UndoSendSeconds } from "@/lib/v22-types";
 import { AccountDot } from "./AccountBadge";
+import { AnchoredPopover } from "./AnchoredPopover";
 import {
   AlertTriangleIcon,
   CheckCircleIcon,
@@ -76,6 +79,44 @@ export interface ComposeInitialData {
   inReplyTo?: string;
   references?: string;
   forwardAttachments?: ForwardAttachmentCandidate[];
+  restoredAttachments?: RestoredUndoAttachmentPayload[];
+  restoredInlineImages?: RestoredUndoInlineImagePayload[];
+  droppedAttachments?: string[];
+  droppedInlineImagesCount?: number;
+  restoreToken?: number;
+}
+
+function base64ToFile(base64: string, filename: string, mimeType: string): File {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return new File([bytes], filename, { type: mimeType || "application/octet-stream" });
+}
+
+function hydrateRestoredComposeHtml(
+  rawHtml: string,
+  restoredInline: InlineEditorImage[]
+): string {
+  if (!rawHtml) return "";
+  const cidToPreview = new Map<string, string>();
+  for (const img of restoredInline) {
+    cidToPreview.set(img.cid, img.previewUrl);
+  }
+  return rawHtml.replace(/<img\b([^>]*)>/gi, (fullTag, rawAttrs: string) => {
+    const srcMatch = /\bsrc\s*=\s*(?:"cid:([^"]+)"|'cid:([^']+)')/i.exec(rawAttrs);
+    const cid = srcMatch?.[1] ?? srcMatch?.[2] ?? "";
+    if (!cid) return fullTag;
+    const previewUrl = cidToPreview.get(cid);
+    if (!previewUrl) {
+      return "";
+    }
+    const altMatch = /\balt\s*=\s*(?:"([^"]*)"|'([^']*)')/i.exec(rawAttrs);
+    const altVal = altMatch?.[1] ?? altMatch?.[2] ?? "";
+    const altAttr = altVal ? ` alt="${altVal.replace(/"/g, "&quot;")}"` : "";
+    return `<img src="${previewUrl}" data-cid="${cid}"${altAttr} />`;
+  });
 }
 
 function formatBytes(bytes: number): string {
@@ -119,6 +160,8 @@ const V22_COMPOSE_LABELS = {
     signatureHtmlBadge: "发信时将自动附加当前账号的 HTML 签名",
     undoGraceHintPrefix: "已启用",
     undoGraceHintSuffix: "秒撤回缓冲",
+    undoDroppedWarningPrefix: "以下附件/行内图超过合计 4MB 内存恢复上限或已清理，发送前请重新添加：",
+    undoDroppedInlineUnit: "张行内图片",
   },
   en: {
     inlineImagesTitle: "Inline images (sent via cid:)",
@@ -130,6 +173,8 @@ const V22_COMPOSE_LABELS = {
     signatureHtmlBadge: "Account HTML signature will be appended on send",
     undoGraceHintPrefix: "Undo Send enabled:",
     undoGraceHintSuffix: "s grace window",
+    undoDroppedWarningPrefix: "Some files exceeded the 4MB total undo restore cap and must be re-attached before sending:",
+    undoDroppedInlineUnit: "inline image(s)",
   },
 } as const;
 
@@ -154,7 +199,7 @@ export function ComposeModal(props: ComposeModalProps) {
   if (!props.open) return null;
   const composeKey = `${props.initialData?.mode ?? "new"}-${props.initialData?.draftId ?? ""}-${
     props.initialData?.inReplyTo ?? ""
-  }-${props.initialData?.subject ?? ""}`;
+  }-${props.initialData?.subject ?? ""}-${props.initialData?.restoreToken ?? ""}`;
   return <ComposeModalContent key={composeKey} {...props} />;
 }
 
@@ -192,15 +237,64 @@ function ComposeModalContent({
         (initialData?.bcc && initialData.bcc.length > 0)
     )
   );
+  const [restoredState] = useState(() => {
+    const restoredFiles: File[] = [];
+    for (const att of initialData?.restoredAttachments ?? []) {
+      try {
+        restoredFiles.push(base64ToFile(att.contentBase64, att.filename, att.mimeType));
+      } catch {
+        // Ignore corrupt base64
+      }
+    }
+
+    const restoredInline: InlineEditorImage[] = [];
+    for (const img of initialData?.restoredInlineImages ?? []) {
+      try {
+        const file = base64ToFile(img.contentBase64, img.filename, img.mimeType);
+        const previewUrl = URL.createObjectURL(file);
+        restoredInline.push({
+          cid: img.cid,
+          filename: img.filename,
+          mimeType: img.mimeType,
+          size: file.size,
+          file,
+          previewUrl,
+        });
+      } catch {
+        // Ignore corrupt base64
+      }
+    }
+
+    const hydratedHtml = hydrateRestoredComposeHtml(initialData?.htmlBody ?? "", restoredInline);
+    return { restoredFiles, restoredInline, hydratedHtml };
+  });
+
   const [subject, setSubject] = useState(initialData?.subject ?? "");
   const [textBody, setTextBody] = useState(computedInitialBody);
-  const [htmlBody, setHtmlBody] = useState<string>(initialData?.htmlBody ?? "");
+  const [htmlBody, setHtmlBody] = useState<string>(restoredState.hydratedHtml);
   const [initialBodySnapshot] = useState(computedInitialBody);
   const [inReplyTo] = useState<string | undefined>(initialData?.inReplyTo);
   const [references] = useState<string | undefined>(initialData?.references);
-  const [files, setFiles] = useState<File[]>([]);
-  const [inlineImages, setInlineImages] = useState<InlineEditorImage[]>([]);
-  const inlineImagesRef = useRef<InlineEditorImage[]>([]);
+  const [files, setFiles] = useState<File[]>(restoredState.restoredFiles);
+  const [inlineImages, setInlineImages] = useState<InlineEditorImage[]>(
+    restoredState.restoredInline
+  );
+  const inlineImagesRef = useRef<InlineEditorImage[]>(restoredState.restoredInline);
+  const scheduleTriggerRef = useRef<HTMLButtonElement>(null);
+
+  const droppedSummaryParts: string[] = [];
+  if (initialData?.droppedAttachments && initialData.droppedAttachments.length > 0) {
+    droppedSummaryParts.push(initialData.droppedAttachments.join(", "));
+  }
+  if (initialData?.droppedInlineImagesCount && initialData.droppedInlineImagesCount > 0) {
+    droppedSummaryParts.push(
+      `${initialData.droppedInlineImagesCount} ${v22t.undoDroppedInlineUnit}`
+    );
+  }
+  const undoDroppedWarning =
+    droppedSummaryParts.length > 0
+      ? `${v22t.undoDroppedWarningPrefix} ${droppedSummaryParts.join(" · ")}`
+      : null;
 
   useEffect(() => {
     inlineImagesRef.current = inlineImages;
@@ -221,24 +315,11 @@ function ComposeModalContent({
 
   // Schedule send state
   const [schedulePickerOpen, setSchedulePickerOpen] = useState(false);
+  const closeSchedulePicker = useCallback(() => setSchedulePickerOpen(false), []);
   const [scheduledAtMs, setScheduledAtMs] = useState<number | null>(null);
   const [customScheduleInput, setCustomScheduleInput] = useState(() =>
     toDatetimeLocalValue(Date.now() + 60 * 60 * 1000)
   );
-
-  useEffect(() => {
-    if (!schedulePickerOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setSchedulePickerOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [schedulePickerOpen]);
 
   const [draftStatus, setDraftStatus] = useState<string | null>(null);
   const [pastedNotice, setPastedNotice] = useState<string | null>(null);
@@ -621,7 +702,7 @@ function ComposeModalContent({
         aria-modal="true"
         aria-labelledby="compose-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
+        className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)] bg-[var(--md-surface)]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -656,6 +737,21 @@ function ComposeModalContent({
         </div>
 
         <div className="flex-1 space-y-2.5 overflow-y-auto px-5 py-3.5">
+          {undoDroppedWarning && (
+            <div
+              role="alert"
+              style={{
+                borderColor: "var(--md-warn-border)",
+                backgroundColor: "var(--md-warn-bg)",
+                color: "var(--md-warn-text)",
+              }}
+              className="flex items-start gap-2 rounded-xl border px-3 py-2 text-[0.75rem] font-medium"
+            >
+              <AlertTriangleIcon className="mt-0.5 h-4 w-4 shrink-0" />
+              <span className="min-w-0 flex-1 break-words">{undoDroppedWarning}</span>
+            </div>
+          )}
+
           {/* Sender Account Selector */}
           <div className="flex flex-wrap items-center gap-2 border-b border-[var(--md-border-soft)] pb-2.5">
             <span className="w-16 shrink-0 text-[0.75rem] text-[var(--md-text-3)]">
@@ -756,7 +852,7 @@ function ComposeModalContent({
           {/* TipTap Rich Text + Markdown Dual-Mode Editor */}
           <RichTextEditor
             ref={editorRef}
-            initialHtml={initialData?.htmlBody}
+            initialHtml={restoredState.hydratedHtml || initialData?.htmlBody}
             initialText={computedInitialBody}
             placeholder={tr("compose.bodyPlaceholder")}
             locale={locale}
@@ -945,6 +1041,7 @@ function ComposeModalContent({
         <div className="relative flex flex-wrap items-center justify-between gap-2 border-t border-[var(--md-border)] px-5 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <button
+              ref={scheduleTriggerRef}
               type="button"
               aria-haspopup="dialog"
               aria-expanded={schedulePickerOpen}
@@ -987,11 +1084,16 @@ function ComposeModalContent({
             )}
           </div>
 
-          {schedulePickerOpen && (
-            <div
-              style={{ boxShadow: "var(--md-shadow-popover)" }}
-              className="md-glass-panel absolute bottom-14 left-5 z-40 w-72 space-y-2.5 rounded-xl border border-[var(--md-border)] p-3"
-            >
+          <AnchoredPopover
+            open={schedulePickerOpen}
+            triggerRef={scheduleTriggerRef}
+            onClose={closeSchedulePicker}
+            role="dialog"
+            ariaLabel={tr("compose.scheduleLabel")}
+            widthClassName="w-72"
+            zIndexClassName="z-[60]"
+          >
+            <div className="space-y-2.5 p-1.5">
               <div className="text-[0.75rem] font-semibold text-[var(--md-text)]">
                 {tr("compose.scheduleLabel")}
               </div>
@@ -1039,7 +1141,7 @@ function ComposeModalContent({
                 </div>
               </div>
             </div>
-          )}
+          </AnchoredPopover>
 
           <div className="flex items-center gap-2">
             <button

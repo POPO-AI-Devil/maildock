@@ -33,7 +33,7 @@ export type ListQuickFilter = "all" | "unread" | "attachments";
 export type ListGroupMode = "thread" | "message";
 
 export const MAILDOCK_DRAG_MIME = "application/x-maildock-message-ids";
-export const MAX_DRAGGED_MESSAGE_IDS = 200;
+export const MAX_DRAGGED_MESSAGE_IDS = 100;
 const MAX_DRAG_PAYLOAD_CHARS = 32_768;
 const MAX_SINGLE_ID_CHARS = 128;
 
@@ -304,7 +304,7 @@ export function MessageListPane({
     <section
       className={`${
         mobileVisible ? "flex" : "hidden md:flex"
-      } w-full min-w-0 shrink-0 flex-col border-[var(--md-border)] bg-[var(--md-list)] md:w-[300px] md:border-r lg:w-[344px]`}
+      } md-island-list max-md:rounded-none max-md:border-x-0 max-md:border-y-0 w-full min-w-0 shrink-0 flex-col overflow-hidden md:w-[300px] lg:w-[344px]`}
     >
       {/* Single-Row Minimal List Header (~46px default) + Conditional Active Filter / Batch Bars */}
       <div className="border-b border-[var(--md-border)] px-3 py-1.5 md:px-3.5 md:py-2">

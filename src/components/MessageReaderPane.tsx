@@ -329,7 +329,7 @@ export function MessageReaderPane({
   if (loading) {
     return (
       <main
-        className={`${visibilityClass} min-w-0 flex-1 flex-col overflow-x-hidden bg-[var(--md-surface)]`}
+        className={`${visibilityClass} md-island-reader max-md:rounded-none max-md:border-x-0 max-md:border-y-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden`}
       >
         {mobileBackBar}
         <div className="flex flex-1 items-center justify-center p-6 text-[13px] text-[var(--md-text-3)]">
@@ -342,7 +342,7 @@ export function MessageReaderPane({
   if (!detail) {
     return (
       <main
-        className={`${visibilityClass} min-w-0 flex-1 flex-col overflow-x-hidden bg-[var(--md-surface)]`}
+        className={`${visibilityClass} md-island-reader max-md:rounded-none max-md:border-x-0 max-md:border-y-0 min-w-0 flex-1 flex-col overflow-hidden overflow-x-hidden`}
       >
         {mobileBackBar}
         <div className="flex flex-1 flex-col items-center justify-center p-8 text-center">
@@ -598,7 +598,7 @@ export function MessageReaderPane({
 
   return (
     <main
-      className={`${visibilityClass} min-w-0 flex-1 flex-col bg-[var(--md-surface)]`}
+      className={`${visibilityClass} md-island-reader max-md:rounded-none max-md:border-x-0 max-md:border-y-0 min-w-0 flex-1 flex-col overflow-hidden`}
     >
       {mobileBackBar}
 
