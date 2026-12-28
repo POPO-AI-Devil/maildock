@@ -2414,7 +2414,7 @@ export function MaildockWorkspace({
         </div>
       )}
 
-      {/* Collapsible Demo Sandbox Banner (WCAG >= 4.5:1 across all 6 themes) */}
+      {/* Collapsible Demo Sandbox Banner (WCAG >= 4.5:1 across all 7 themes) */}
       {demoMode && !demoBannerCollapsed && (
         <div
           role="status"

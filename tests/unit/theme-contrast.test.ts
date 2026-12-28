@@ -388,14 +388,14 @@ function extractBackdropHotspots(
   return { samples, darkest: sorted[0]!, lightest: sorted[sorted.length - 1]! };
 }
 
-describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Accessibility Regression Suite", () => {
+describe("7-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Accessibility Regression Suite", () => {
   const globalsCss = fs.readFileSync(
     path.resolve(process.cwd(), "src/app/globals.css"),
     "utf8"
   );
   const cssBlocks = readCssBlocks(globalsCss);
 
-  it("enforces WCAG >= 4.5:1 across all solid surfaces, accent, primary, danger, warning, success, and badge pairs for all 6 Apple themes", () => {
+  it("enforces WCAG >= 4.5:1 across all solid surfaces, accent, primary, danger, warning, success, and badge pairs for all 7 Apple themes", () => {
     const MIN_RATIO = 4.5;
     const failures: string[] = [];
 
@@ -408,7 +408,7 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
       }
     };
 
-    expect(THEME_IDS).toHaveLength(6);
+    expect(THEME_IDS).toHaveLength(7);
 
     for (const id of THEME_IDS) {
       const def = THEMES[id];
@@ -560,7 +560,7 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
     expect(failures).toEqual([]);
   });
 
-  it("enforces worst-case ribbon + dual-orb + saturate/brightness + sheen WCAG >= 4.5:1 (and star >= 3.0:1) across 6 themes × liquid/crystal/mica × 4 adaptive backdrops", () => {
+  it("enforces worst-case ribbon + dual-orb + saturate/brightness + sheen WCAG >= 4.5:1 (and star >= 3.0:1) across 7 themes × liquid/crystal/mica × 4 adaptive backdrops", () => {
     const MIN_TEXT_RATIO = 4.5;
     const MIN_STAR_RATIO = 3.0;
     const failures: string[] = [];
@@ -717,8 +717,25 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
       }
     }
 
-    expect(totalChecks).toBeGreaterThanOrEqual(6500);
+    expect(totalChecks).toBeGreaterThanOrEqual(8000);
     expect(failures).toEqual([]);
+  });
+
+  it("enforces strict R === G === B zero-cast achromatic silver mist on mono-light even under crystal saturate(220%)", () => {
+    for (const glassMode of ["mica", "liquid", "crystal"] as const) {
+      const vars = resolveCssVarsForState(cssBlocks, "mono-light", glassMode, "aurora");
+      const { samples } = extractBackdropHotspots(vars, glassMode === "mica" ? 0.72 : 1);
+      expect(samples.length).toBeGreaterThan(0);
+
+      for (const px of samples) {
+        expect(Math.abs(px.r - px.g)).toBeLessThan(0.01);
+        expect(Math.abs(px.g - px.b)).toBeLessThan(0.01);
+
+        const filtered = applySaturateFilter(px, 220);
+        expect(Math.abs(filtered.r - filtered.g)).toBeLessThan(0.01);
+        expect(Math.abs(filtered.g - filtered.b)).toBeLessThan(0.01);
+      }
+    }
   });
 
   it("includes v2.3.0 Liquid 2.0, Crystal Clear, Mica 2.0, 4 adaptive backdrops, static GPU compositing, layered a11y fallbacks, and zero dead glass classes", () => {

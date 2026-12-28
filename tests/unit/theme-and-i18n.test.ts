@@ -52,15 +52,16 @@ import {
 import { createIsolatedTestEnv, type IsolatedTestEnv } from "../helpers/test-env";
 
 describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
-  it("defines 6 complete Apple themes (4 light + 2 dark) with all required tokens and provider badges", () => {
-    expect(THEME_IDS).toHaveLength(6);
-    expect(THEME_LIST).toHaveLength(6);
+  it("defines 7 complete Apple themes (5 light + 2 dark) with all required tokens and provider badges", () => {
+    expect(THEME_IDS).toHaveLength(7);
+    expect(THEME_LIST).toHaveLength(7);
     expect(CLIENT_THEME_IDS).toEqual(THEME_IDS);
-    expect(CLIENT_THEME_LIST).toHaveLength(6);
-    expect(LIGHT_THEMES).toHaveLength(4);
+    expect(CLIENT_THEME_LIST).toHaveLength(7);
+    expect(LIGHT_THEMES).toHaveLength(5);
     expect(DARK_THEMES).toHaveLength(2);
 
     expect(LIGHT_THEMES.map((item) => item.id)).toEqual([
+      "mono-light",
       "paper-light",
       "rose-pine-dawn",
       "arc-frost",
@@ -125,12 +126,15 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     }
 
     // Spot-check key WCAG-calibrated Apple theme hex colors
+    expect(THEMES["mono-light"].tokens.bg).toBe("#ffffff");
+    expect(THEMES["mono-light"].tokens.accent).toBe("#18181b");
+    expect(THEMES["mono-light"].tokens.text).toBe("#111113");
     expect(THEMES["paper-light"].tokens.bg).toBe("#ffffff");
-    expect(THEMES["paper-light"].tokens.accent).toBe("#0062ce");
+    expect(THEMES["paper-light"].tokens.accent).toBe("#0062cc");
     expect(THEMES["rose-pine-dawn"].tokens.accent).toBe("#9c3f5a");
-    expect(THEMES["arc-frost"].tokens.sidebar).toBe("#eef2f7");
-    expect(THEMES["arc-frost"].tokens.accent).toBe("#355b88");
-    expect(THEMES["apple-mint"].tokens.selectedBar).toBe("#046c56");
+    expect(THEMES["arc-frost"].tokens.sidebar).toBe("#f3f6fa");
+    expect(THEMES["arc-frost"].tokens.accent).toBe("#2864a8");
+    expect(THEMES["apple-mint"].tokens.selectedBar).toBe("#0a765b");
     expect(THEMES["graphite-dark"].tokens.bg).toBe("#111317");
     expect(THEMES["graphite-dark"].tokens.accent).toBe("#52a9ff");
     expect(THEMES["tokyo-night"].tokens.surface).toBe("#1f2335");
@@ -348,13 +352,15 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(trEn("settings.title")).toBe("系统设置");
     expect(t("en", "settings.title")).toBe("System Settings");
 
-    // Ensure bilingual theme count labels stay synchronized with 6 themes (4 light + 2 dark)
+    // Ensure bilingual theme count labels stay synchronized with 7 themes (5 light + 2 dark)
     expect(trZh("settings.appearance.themeDesc")).toContain(String(THEME_IDS.length));
     expect(t("en", "settings.appearance.themeDesc")).toContain(String(THEME_IDS.length));
     expect(trZh("settings.appearance.lightSection")).toContain(String(LIGHT_THEMES.length));
     expect(t("en", "settings.appearance.lightSection")).toContain(String(LIGHT_THEMES.length));
     expect(trZh("settings.appearance.darkSection")).toContain(String(DARK_THEMES.length));
     expect(t("en", "settings.appearance.darkSection")).toContain(String(DARK_THEMES.length));
+    expect(trZh("theme.lightGroup")).toContain(String(LIGHT_THEMES.length));
+    expect(t("en", "theme.lightGroup")).toContain(String(LIGHT_THEMES.length));
     expect(trZh("theme.darkGroup")).toContain(String(DARK_THEMES.length));
     expect(t("en", "theme.darkGroup")).toContain(String(DARK_THEMES.length));
   });
@@ -939,6 +945,22 @@ describe("API /api/messages/[id]/body?theme=... Allowlist Security", () => {
     expect(dawnHtml).toContain('data-theme="rose-pine-dawn"');
     expect(dawnHtml).toContain("background: #fffaf3");
     expect(dawnHtml).toContain("color: #433d5e");
+
+    // 2b. Valid Classic Mono theme
+    const monoRes = await getMessageBodyRoute(
+      new NextRequest(
+        `http://127.0.0.1:3000/api/messages/${msgId}/body?allowRemote=0&theme=mono-light`,
+        { headers: { host: "127.0.0.1:3000" } }
+      ),
+      { params: Promise.resolve({ id: msgId }) }
+    );
+    expect(monoRes.status).toBe(200);
+    expect(monoRes.headers.get("content-security-policy")).toContain("script-src 'none'");
+    const monoHtml = await monoRes.text();
+    expect(monoHtml).toContain('data-theme="mono-light"');
+    expect(monoHtml).toContain("background: #ffffff");
+    expect(monoHtml).toContain("color: #111113");
+    expect(monoHtml).toContain("a { color: #18181b;");
 
     // 3. CSS-injection attempt strictly falls back to paper-light and is never echoed
     const injectedTheme = encodeURIComponent("tokyo-night;}body{background:url(//attacker.evil)}");

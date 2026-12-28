@@ -340,10 +340,12 @@ function SettingsModalContent({
     <div className="space-y-2 p-3.5">
       <div className="text-[0.75rem] font-semibold text-[var(--md-text-2)]">{title}</div>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-        {items.map((item) => {
+        {items.map((item, idx) => {
           const selected = item.id === themeId;
+          const isFeaturedHero = items.length % 2 === 1 && idx === 0;
           const primaryName = locale === "en" ? item.nameEn : item.nameZh;
           const secondaryName = locale === "en" ? item.nameZh : item.nameEn;
+          const tagline = locale === "en" ? item.taglineEn : item.taglineZh;
 
           return (
             <button
@@ -352,6 +354,8 @@ function SettingsModalContent({
               onClick={() => setTheme(item.id)}
               aria-pressed={selected}
               className={`group flex flex-col gap-2 rounded-[10px] border p-2.5 text-left transition active:scale-[0.98] ${
+                isFeaturedHero ? "sm:col-span-2" : ""
+              } ${
                 selected
                   ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
                   : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
@@ -440,8 +444,15 @@ function SettingsModalContent({
               {/* Theme metadata */}
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="truncate text-[0.8125rem] font-semibold text-[var(--md-text)]">
-                    {primaryName}
+                  <div className="flex items-baseline gap-2">
+                    <span className="truncate text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                      {primaryName}
+                    </span>
+                    {isFeaturedHero && (
+                      <span className="hidden truncate text-[0.6875rem] text-[var(--md-text-3)] sm:inline">
+                        {tagline}
+                      </span>
+                    )}
                   </div>
                   <div className="truncate text-[0.6875rem] text-[var(--md-text-3)]">
                     {secondaryName}
