@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type RefObject } from "react";
+import { useCallback, useRef, useState, type RefObject } from "react";
 import type {
   ClientAttachment,
   ClientMessageDetail,
@@ -15,11 +15,13 @@ import { isPreviewableAttachmentMime } from "@/lib/security/attachment-core";
 import type { Locale } from "@/lib/themes";
 import type { IcsEventSummary } from "@/lib/v2-types";
 import { AccountBadge, AccountDot } from "./AccountBadge";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { AttachmentPreviewModal } from "./AttachmentPreviewModal";
 import { BillSyncBanner } from "./BillSyncBanner";
 import {
   ArchiveIcon,
   CalendarIcon,
+  CheckIcon,
   ChevronDownIcon,
   ChevronUpIcon,
   ClockIcon,
@@ -35,6 +37,7 @@ import {
   MailIcon,
   MailOpenIcon,
   MapPinIcon,
+  MoreHorizontalIcon,
   PaperclipIcon,
   ReplyAllIcon,
   ReplyIcon,
@@ -210,6 +213,8 @@ export function MessageReaderPane({
   quickReplySending,
   quickReplyRef,
   mobileVisible = true,
+  moreMenuOpen,
+  onMoreMenuOpenChange,
   onBackToList,
   onNotify,
   onChangeQuickReply,
@@ -232,6 +237,8 @@ export function MessageReaderPane({
   quickReplySending: boolean;
   quickReplyRef: RefObject<HTMLTextAreaElement | null>;
   mobileVisible?: boolean;
+  moreMenuOpen?: boolean;
+  onMoreMenuOpenChange?: (open: boolean) => void;
   onBackToList?: () => void;
   onNotify?: (text: string, type?: "ok" | "err") => void;
   onChangeQuickReply: (val: string) => void;
@@ -265,29 +272,30 @@ export function MessageReaderPane({
     messageId: string;
     attachment: ClientAttachment;
   } | null>(null);
-  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const [internalMoreOpen, setInternalMoreOpen] = useState(false);
+  const [moreSubPanel, setMoreSubPanel] = useState<"root" | "snooze" | "move">("root");
   const [customSnoozeInput, setCustomSnoozeInput] = useState(() =>
     toDatetimeLocalValue(Date.now() + 3 * 60 * 60 * 1000)
   );
-  const [moveMenuOpen, setMoveMenuOpen] = useState(false);
   const [newFolderInput, setNewFolderInput] = useState("");
+  const moreMenuTriggerRef = useRef<HTMLButtonElement>(null);
 
   const [expandedOverrides, setExpandedOverrides] = useState<Map<string, boolean>>(new Map());
 
-  useEffect(() => {
-    if (!snoozeMenuOpen && !moveMenuOpen) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setSnoozeMenuOpen(false);
-        setMoveMenuOpen(false);
+  const isMoreMenuOpen = moreMenuOpen ?? internalMoreOpen;
+  const activeSubPanel = isMoreMenuOpen ? moreSubPanel : "root";
+  const setMoreMenuOpen = useCallback(
+    (open: boolean) => {
+      setMoreSubPanel("root");
+      if (onMoreMenuOpenChange) {
+        onMoreMenuOpenChange(open);
+      } else {
+        setInternalMoreOpen(open);
       }
-    };
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [moveMenuOpen, snoozeMenuOpen]);
+    },
+    [onMoreMenuOpenChange]
+  );
+  const closeMoreMenu = useCallback(() => setMoreMenuOpen(false), [setMoreMenuOpen]);
 
   const viewMode: "html" | "text" =
     detail && viewOverride?.id === detail.id ? viewOverride.mode : defaultView;
@@ -594,37 +602,68 @@ export function MessageReaderPane({
     return d.getTime();
   };
 
+  const allThreadExpanded = threadMessages
+    ? threadMessages.every((m, idx) => isMessageExpanded(m, idx, threadMessages.length))
+    : false;
+
+  const hasMoreActiveState = Boolean(detail.snoozedUntil || detail.customFolder);
+
   return (
     <main
-      className={`${visibilityClass} min-w-0 flex-1 flex-col overflow-x-hidden bg-[var(--md-surface)]`}
+      className={`${visibilityClass} min-w-0 flex-1 flex-col bg-[var(--md-surface)]`}
     >
       {mobileBackBar}
 
-      {/* Top Action Toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--md-border)] px-3 py-2 md:px-5 md:py-2.5">
-        <div className="flex flex-wrap items-center gap-1.5">
+      {/* Minimal Single-Row Apple Mail Action Toolbar (Zero-Wrap 1280px -> 390px) */}
+      <div className="flex flex-nowrap items-center justify-between gap-2 border-b border-[var(--md-border)] px-2 py-1 md:px-5 md:py-2">
+        {/* Left Group: Draft Primary Actions OR 4 Borderless Core Triage Icons */}
+        <div className="flex shrink-0 items-center gap-0.5 md:gap-1">
           {isDraft ? (
-            <button
-              type="button"
-              onClick={() => onContinueDraft(activeReplyTarget)}
-              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3 py-1 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[30px]"
-            >
-              <ComposeIcon className="h-3.5 w-3.5" />
-              <span>{tr("reader.continueDraft")}</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => onContinueDraft(activeReplyTarget)}
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3 py-1 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[30px]"
+              >
+                <ComposeIcon className="h-3.5 w-3.5" />
+                <span>{tr("reader.continueDraft")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => onAction({ trash: true }, activeReplyTarget)}
+                title={tr("reader.trashTitle")}
+                aria-label={tr("reader.deleteForever")}
+                style={{ color: "var(--md-danger-text)" }}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition hover:bg-[var(--md-danger-bg)] md:min-h-[30px] md:min-w-[30px]"
+              >
+                <TrashIcon className="h-4 w-4" />
+              </button>
+            </>
           ) : (
             <>
               <button
                 type="button"
                 onClick={() => onAction({ archive: true }, activeReplyTarget)}
                 title={tr("reader.archiveTitle")}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
+                aria-label={tr("reader.archive")}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[30px] md:min-w-[30px]"
               >
-                <ArchiveIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-                <span>{tr("reader.archive")}</span>
-                <kbd className="hidden font-mono text-[0.6875rem] text-[var(--md-text-3)] lg:inline">
-                  E
-                </kbd>
+                <ArchiveIcon className="h-4 w-4" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => onAction({ trash: true }, activeReplyTarget)}
+                title={tr("reader.trashTitle")}
+                aria-label={
+                  activeReplyTarget.folderRole === "trash"
+                    ? tr("reader.deleteForever")
+                    : tr("reader.moveToTrash")
+                }
+                style={{ color: "var(--md-danger-text)" }}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition hover:bg-[var(--md-danger-bg)] md:min-h-[30px] md:min-w-[30px]"
+              >
+                <TrashIcon className="h-4 w-4" />
               </button>
 
               <button
@@ -633,19 +672,17 @@ export function MessageReaderPane({
                   onAction({ isRead: !activeReplyTarget.isRead }, activeReplyTarget)
                 }
                 title={tr("reader.toggleReadTitle")}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
+                aria-label={
+                  activeReplyTarget.isRead ? tr("reader.markUnread") : tr("reader.markRead")
+                }
+                aria-pressed={!activeReplyTarget.isRead}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[30px] md:min-w-[30px]"
               >
                 {activeReplyTarget.isRead ? (
-                  <MailIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                  <MailIcon className="h-4 w-4" />
                 ) : (
-                  <MailOpenIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                  <MailOpenIcon className="h-4 w-4 text-[var(--md-accent)]" />
                 )}
-                <span>
-                  {activeReplyTarget.isRead ? tr("reader.markUnread") : tr("reader.markRead")}
-                </span>
-                <kbd className="hidden font-mono text-[0.6875rem] text-[var(--md-text-3)] lg:inline">
-                  U
-                </kbd>
               </button>
 
               <button
@@ -654,294 +691,425 @@ export function MessageReaderPane({
                   onAction({ isStarred: !activeReplyTarget.isStarred }, activeReplyTarget)
                 }
                 title={tr("reader.starTitle")}
-                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
+                aria-label={
+                  activeReplyTarget.isStarred ? tr("reader.starred") : tr("reader.star")
+                }
+                aria-pressed={activeReplyTarget.isStarred}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[30px] md:min-w-[30px]"
               >
                 <StarIcon
                   filled={activeReplyTarget.isStarred}
                   style={activeReplyTarget.isStarred ? { color: "var(--md-star)" } : undefined}
-                  className={`h-3.5 w-3.5 ${
-                    activeReplyTarget.isStarred ? "" : "text-[var(--md-text-2)]"
-                  }`}
+                  className="h-4 w-4"
                 />
-                <span>
-                  {activeReplyTarget.isStarred ? tr("reader.starred") : tr("reader.star")}
-                </span>
-                <kbd className="hidden font-mono text-[0.6875rem] text-[var(--md-text-3)] lg:inline">
-                  S
-                </kbd>
               </button>
+            </>
+          )}
+        </div>
 
-              {/* Snooze popover */}
-              <div className="relative">
+        {/* Right Group: Subtle Divider + Apple Mail Reply Segmented Icons + More (...) Popover */}
+        <div className="flex shrink-0 items-center gap-1 md:gap-1.5">
+          {!isDraft && (
+            <>
+              <span
+                aria-hidden="true"
+                className="mx-0.5 hidden h-4 w-px shrink-0 bg-[var(--md-border)] sm:inline-block"
+              />
+              <div
+                role="group"
+                aria-label={tr("reader.replyGroupAria")}
+                className="inline-flex items-center rounded-[10px] bg-[var(--md-surface-2)]/70 p-0.5"
+              >
                 <button
                   type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={snoozeMenuOpen}
-                  onClick={() => {
-                    setSnoozeMenuOpen((v) => !v);
-                    setMoveMenuOpen(false);
-                  }}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 py-1 text-[0.75rem] transition md:min-h-[30px] ${
-                    detail.snoozedUntil
-                      ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
-                      : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                  }`}
+                  onClick={() => onExpandReply(false, activeReplyTarget)}
+                  title={tr("reader.reply")}
+                  aria-label={tr("reader.reply")}
+                  className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-[var(--md-text-2)] transition hover:bg-[var(--md-surface)] hover:text-[var(--md-text)] md:min-h-[28px] md:min-w-[30px]"
                 >
-                  <ClockIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                  <span>{tr("reader.snooze")}</span>
+                  <ReplyIcon className="h-4 w-4" />
                 </button>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-3.5 w-px bg-[var(--md-border)] min-[420px]:inline-block"
+                />
+                <button
+                  type="button"
+                  onClick={() => onExpandReply(true, activeReplyTarget)}
+                  title={tr("reader.replyAll")}
+                  aria-label={tr("reader.replyAll")}
+                  className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-[var(--md-text-2)] transition hover:bg-[var(--md-surface)] hover:text-[var(--md-text)] min-[420px]:inline-flex md:min-h-[28px] md:min-w-[30px]"
+                >
+                  <ReplyAllIcon className="h-4 w-4" />
+                </button>
+                <span
+                  aria-hidden="true"
+                  className="hidden h-3.5 w-px bg-[var(--md-border)] min-[420px]:inline-block"
+                />
+                <button
+                  type="button"
+                  onClick={() => onForward(activeReplyTarget)}
+                  title={tr("reader.forward")}
+                  aria-label={tr("reader.forward")}
+                  className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-[8px] text-[var(--md-text-2)] transition hover:bg-[var(--md-surface)] hover:text-[var(--md-text)] min-[420px]:inline-flex md:min-h-[28px] md:min-w-[30px]"
+                >
+                  <ForwardIcon className="h-4 w-4" />
+                </button>
+              </div>
+            </>
+          )}
 
-                {snoozeMenuOpen && (
-                  <div
-                    style={{ boxShadow: "var(--md-shadow-popover)" }}
-                    className="md-glass-panel absolute left-0 top-full z-40 mt-1.5 w-64 space-y-1.5 rounded-xl border border-[var(--md-border)] p-2.5"
+          {/* More (...) Dialog Popover (Portaled to document.body at z-40, solid surface) */}
+          <div className="relative">
+            <button
+              ref={moreMenuTriggerRef}
+              type="button"
+              aria-haspopup="dialog"
+              aria-expanded={isMoreMenuOpen}
+              aria-label={tr("reader.moreActions")}
+              title={tr("reader.moreActions")}
+              onClick={() => setMoreMenuOpen(!isMoreMenuOpen)}
+              className={`relative inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition md:min-h-[30px] md:min-w-[30px] ${
+                isMoreMenuOpen
+                  ? "bg-[var(--md-selected)] text-[var(--md-accent)]"
+                  : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              }`}
+            >
+              <MoreHorizontalIcon className="h-4 w-4" />
+              {!isDraft && hasMoreActiveState && (
+                <span
+                  aria-hidden="true"
+                  className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--md-accent)] md:right-1 md:top-1"
+                />
+              )}
+            </button>
+
+            <AnchoredPopover
+              open={isMoreMenuOpen}
+              triggerRef={moreMenuTriggerRef}
+              onClose={closeMoreMenu}
+              role="dialog"
+              ariaLabel={tr("reader.moreActions")}
+              widthClassName="w-64"
+            >
+              {/* Compact mobile (< 420px) reply all & forward fallback */}
+              {!isDraft && (
+                <div
+                  role="group"
+                  aria-label={tr("reader.replyGroupAria")}
+                  className="mb-1 space-y-0.5 border-b border-[var(--md-border-soft)] pb-1 min-[420px]:hidden"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onExpandReply(true, activeReplyTarget);
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
                   >
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSnooze(Date.now() + 60 * 60 * 1000);
-                        setSnoozeMenuOpen(false);
-                      }}
-                      className="w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                    >
-                      {tr("reader.snooze1h")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSnooze(getTomorrowMorning());
-                        setSnoozeMenuOpen(false);
-                      }}
-                      className="w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                    >
-                      {tr("reader.snoozeTomorrow")}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        onSnooze(getNextMondayMorning());
-                        setSnoozeMenuOpen(false);
-                      }}
-                      className="w-full rounded-lg px-2.5 py-1.5 text-left text-[12px] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                    >
-                      {tr("reader.snoozeNextWeek")}
-                    </button>
+                    <ReplyAllIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                    <span>{tr("reader.replyAll")}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMoreMenuOpen(false);
+                      onForward(activeReplyTarget);
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                  >
+                    <ForwardIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                    <span>{tr("reader.forward")}</span>
+                  </button>
+                </div>
+              )}
 
-                    <div className="space-y-1 border-t border-[var(--md-border-soft)] pt-1.5">
-                      <span className="block text-[11px] text-[var(--md-text-3)]">
-                        {tr("reader.snoozeCustom")}
-                      </span>
-                      <div className="flex items-center gap-1">
-                        <input
-                          type="datetime-local"
-                          value={customSnoozeInput}
-                          onChange={(e) => setCustomSnoozeInput(e.target.value)}
-                          className="min-w-0 flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2 py-1 text-[11px] text-[var(--md-text)]"
-                        />
+              {/* 1 & 2: Snooze + Move to Custom Folder (non-draft) */}
+              {!isDraft && (
+                <div className="space-y-0.5">
+                  {/* Snooze expandable item */}
+                  <button
+                    type="button"
+                    aria-expanded={activeSubPanel === "snooze"}
+                    onClick={() =>
+                      setMoreSubPanel((prev) => (prev === "snooze" ? "root" : "snooze"))
+                    }
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[32px] ${
+                      activeSubPanel === "snooze" || detail.snoozedUntil
+                        ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                        : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <ClockIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                      <span className="truncate">{tr("reader.snooze")}</span>
+                    </span>
+                    {activeSubPanel === "snooze" ? (
+                      <ChevronUpIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+                    ) : (
+                      <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+                    )}
+                  </button>
+
+                  {activeSubPanel === "snooze" && (
+                    <div
+                      role="group"
+                      aria-label={tr("reader.snooze")}
+                      className="my-1 space-y-1 rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-bg)] p-2"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSnooze(Date.now() + 60 * 60 * 1000);
+                          setMoreMenuOpen(false);
+                        }}
+                        className="flex min-h-[44px] w-full items-center rounded-lg px-2 py-1 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[28px]"
+                      >
+                        {tr("reader.snooze1h")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSnooze(getTomorrowMorning());
+                          setMoreMenuOpen(false);
+                        }}
+                        className="flex min-h-[44px] w-full items-center rounded-lg px-2 py-1 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[28px]"
+                      >
+                        {tr("reader.snoozeTomorrow")}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onSnooze(getNextMondayMorning());
+                          setMoreMenuOpen(false);
+                        }}
+                        className="flex min-h-[44px] w-full items-center rounded-lg px-2 py-1 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[28px]"
+                      >
+                        {tr("reader.snoozeNextWeek")}
+                      </button>
+
+                      <div className="space-y-1 border-t border-[var(--md-border-soft)] pt-1.5">
+                        <span className="block text-[0.6875rem] text-[var(--md-text-3)]">
+                          {tr("reader.snoozeCustom")}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          <input
+                            type="datetime-local"
+                            aria-label={tr("reader.snoozeCustom")}
+                            value={customSnoozeInput}
+                            onChange={(e) => setCustomSnoozeInput(e.target.value)}
+                            className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[0.6875rem] text-[var(--md-text)] md:min-h-[28px]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const ts = new Date(customSnoozeInput).getTime();
+                              if (Number.isFinite(ts) && ts > Date.now()) {
+                                onSnooze(ts);
+                                setMoreMenuOpen(false);
+                              }
+                            }}
+                            className="min-h-[44px] shrink-0 rounded-lg bg-[var(--md-primary)] px-2.5 py-1 text-[0.6875rem] font-medium text-[var(--md-primary-fg)] md:min-h-[28px] md:px-2"
+                          >
+                            {tr("reader.snoozeApply")}
+                          </button>
+                        </div>
+                      </div>
+
+                      {detail.snoozedUntil && (
                         <button
                           type="button"
                           onClick={() => {
-                            const ts = new Date(customSnoozeInput).getTime();
-                            if (Number.isFinite(ts) && ts > Date.now()) {
-                              onSnooze(ts);
-                              setSnoozeMenuOpen(false);
+                            onSnooze(null);
+                            setMoreMenuOpen(false);
+                          }}
+                          style={{ color: "var(--md-danger-text)" }}
+                          className="flex min-h-[44px] w-full items-center rounded-lg border-t border-[var(--md-border-soft)] px-2 py-1 text-left text-[0.75rem] transition hover:bg-[var(--md-danger-bg)] md:min-h-[28px]"
+                        >
+                          {tr("reader.snoozeClear")}
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Move to Custom Folder expandable item */}
+                  <button
+                    type="button"
+                    aria-expanded={activeSubPanel === "move"}
+                    onClick={() =>
+                      setMoreSubPanel((prev) => (prev === "move" ? "root" : "move"))
+                    }
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[32px] ${
+                      activeSubPanel === "move" || detail.customFolder
+                        ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                        : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                    }`}
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <FolderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                      <span className="truncate">
+                        {detail.customFolder
+                          ? `${tr("reader.moveFolder")}: ${detail.customFolder}`
+                          : tr("reader.moveFolderTitle")}
+                      </span>
+                    </span>
+                    {activeSubPanel === "move" ? (
+                      <ChevronUpIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+                    ) : (
+                      <ChevronDownIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+                    )}
+                  </button>
+
+                  {activeSubPanel === "move" && (
+                    <div
+                      role="group"
+                      aria-label={tr("reader.moveFolderTitle")}
+                      className="my-1 space-y-1 rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-bg)] p-2"
+                    >
+                      {customFolders.map((f) => (
+                        <button
+                          key={f.name}
+                          type="button"
+                          onClick={() => {
+                            onMoveCustomFolder(f.name);
+                            setMoreMenuOpen(false);
+                          }}
+                          className={`flex min-h-[44px] w-full items-center justify-between rounded-lg px-2 py-1 text-left text-[0.75rem] transition md:min-h-[28px] ${
+                            detail.customFolder === f.name
+                              ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
+                              : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                          }`}
+                        >
+                          <span className="truncate">{f.name}</span>
+                          <span className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
+                            {f.count}
+                          </span>
+                        </button>
+                      ))}
+
+                      {detail.customFolder && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onMoveCustomFolder(null);
+                            setMoreMenuOpen(false);
+                          }}
+                          className="flex min-h-[44px] w-full items-center rounded-lg px-2 py-1 text-left text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] md:min-h-[28px]"
+                        >
+                          {tr("reader.moveFolderNone")}
+                        </button>
+                      )}
+
+                      <div className="flex items-center gap-1 border-t border-[var(--md-border-soft)] pt-1.5">
+                        <input
+                          type="text"
+                          aria-label={tr("workspace.customFolderPlaceholder")}
+                          value={newFolderInput}
+                          onChange={(e) => setNewFolderInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter" && newFolderInput.trim()) {
+                              e.preventDefault();
+                              onMoveCustomFolder(newFolderInput.trim());
+                              setNewFolderInput("");
+                              setMoreMenuOpen(false);
                             }
                           }}
-                          className="rounded-lg bg-[var(--md-primary)] px-2 py-1 text-[11px] font-medium text-[var(--md-primary-fg)]"
+                          placeholder={tr("workspace.customFolderPlaceholder")}
+                          className="min-h-[44px] min-w-0 flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[0.6875rem] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)] md:min-h-[28px]"
+                        />
+                        <button
+                          type="button"
+                          disabled={!newFolderInput.trim()}
+                          onClick={() => {
+                            if (!newFolderInput.trim()) return;
+                            onMoveCustomFolder(newFolderInput.trim());
+                            setNewFolderInput("");
+                            setMoreMenuOpen(false);
+                          }}
+                          className="min-h-[44px] shrink-0 rounded-lg bg-[var(--md-primary)] px-2.5 py-1 text-[0.6875rem] font-medium text-[var(--md-primary-fg)] disabled:opacity-50 md:min-h-[28px] md:px-2"
                         >
-                          {tr("reader.snoozeApply")}
+                          {tr("reader.moveFolderCreate")}
                         </button>
                       </div>
                     </div>
+                  )}
+                </div>
+              )}
 
-                    {detail.snoozedUntil && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onSnooze(null);
-                          setSnoozeMenuOpen(false);
-                        }}
-                        className="w-full rounded-lg border-t border-[var(--md-border-soft)] px-2.5 py-1.5 text-left text-[12px] text-[var(--md-danger-text)] hover:bg-[var(--md-danger-bg)]"
-                      >
-                        {tr("reader.snoozeClear")}
-                      </button>
-                    )}
-                  </div>
-                )}
-              </div>
-
-              {/* Move to Custom Folder popover */}
-              <div className="relative">
-                <button
-                  type="button"
-                  aria-haspopup="menu"
-                  aria-expanded={moveMenuOpen}
-                  onClick={() => {
-                    setMoveMenuOpen((v) => !v);
-                    setSnoozeMenuOpen(false);
-                  }}
-                  title={tr("reader.moveFolderTitle")}
-                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 py-1 text-[0.75rem] transition md:min-h-[30px] ${
-                    detail.customFolder
-                      ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
-                      : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                  }`}
+              {/* 3 & 4: Safe HTML / Plain Text radio toggle */}
+              <div
+                className={
+                  !isDraft ? "my-1 border-t border-[var(--md-border-soft)] pt-1" : ""
+                }
+              >
+                <div className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
+                  {tr("reader.viewModeSection")}
+                </div>
+                <div
+                  role="radiogroup"
+                  aria-label={tr("reader.viewModeSection")}
+                  className="space-y-0.5"
                 >
-                  <FolderIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-                  <span>{detail.customFolder || tr("reader.moveFolder")}</span>
-                </button>
-
-                {moveMenuOpen && (
-                  <div
-                    style={{ boxShadow: "var(--md-shadow-popover)" }}
-                    className="md-glass-panel absolute left-0 top-full z-40 mt-1.5 w-60 space-y-1.5 rounded-xl border border-[var(--md-border)] p-2.5"
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={viewMode === "html"}
+                    onClick={() => {
+                      setViewMode("html");
+                      setMoreMenuOpen(false);
+                    }}
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
+                      viewMode === "html"
+                        ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                        : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                    }`}
                   >
-                    <div className="text-[11px] font-semibold text-[var(--md-text-3)]">
-                      {tr("reader.moveFolderTitle")}
-                    </div>
-                    {customFolders.map((f) => (
-                      <button
-                        key={f.name}
-                        type="button"
-                        onClick={() => {
-                          onMoveCustomFolder(f.name);
-                          setMoveMenuOpen(false);
-                        }}
-                        className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-[12px] transition ${
-                          detail.customFolder === f.name
-                            ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                            : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                        }`}
-                      >
-                        <span className="truncate">{f.name}</span>
-                        <span className="tabular-nums text-[11px] text-[var(--md-text-3)]">
-                          {f.count}
-                        </span>
-                      </button>
-                    ))}
-
-                    {detail.customFolder && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          onMoveCustomFolder(null);
-                          setMoveMenuOpen(false);
-                        }}
-                        className="w-full rounded-lg px-2.5 py-1.5 text-left text-[11.5px] text-[var(--md-text-2)] hover:bg-[var(--md-hover)]"
-                      >
-                        {tr("reader.moveFolderNone")}
-                      </button>
+                    <span className="flex items-center gap-2">
+                      <CodeIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                      <span>{tr("reader.safeHtmlMode")}</span>
+                    </span>
+                    {viewMode === "html" && (
+                      <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
                     )}
-
-                    <div className="flex items-center gap-1 border-t border-[var(--md-border-soft)] pt-1.5">
-                      <input
-                        type="text"
-                        value={newFolderInput}
-                        onChange={(e) => setNewFolderInput(e.target.value)}
-                        placeholder={tr("workspace.customFolderPlaceholder")}
-                        className="min-w-0 flex-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2 py-1 text-[11.5px] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
-                      />
-                      <button
-                        type="button"
-                        disabled={!newFolderInput.trim()}
-                        onClick={() => {
-                          if (!newFolderInput.trim()) return;
-                          onMoveCustomFolder(newFolderInput.trim());
-                          setNewFolderInput("");
-                          setMoveMenuOpen(false);
-                        }}
-                        className="shrink-0 rounded-lg bg-[var(--md-primary)] px-2 py-1 text-[11px] font-medium text-[var(--md-primary-fg)] disabled:opacity-50"
-                      >
-                        {tr("reader.moveFolderCreate")}
-                      </button>
-                    </div>
-                  </div>
-                )}
+                  </button>
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={viewMode === "text"}
+                    onClick={() => {
+                      setViewMode("text");
+                      setMoreMenuOpen(false);
+                    }}
+                    className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
+                      viewMode === "text"
+                        ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                        : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2">
+                      <FileTextIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                      <span>{tr("reader.plainTextMode")}</span>
+                    </span>
+                    {viewMode === "text" && (
+                      <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                    )}
+                  </button>
+                </div>
               </div>
-            </>
-          )}
 
-          <button
-            type="button"
-            onClick={() => onAction({ trash: true }, activeReplyTarget)}
-            title={tr("reader.trashTitle")}
-            style={{ color: "var(--md-danger-text)" }}
-            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] transition hover:bg-[var(--md-danger-bg)] md:min-h-[30px]"
-          >
-            <TrashIcon className="h-3.5 w-3.5" />
-            <span>
-              {activeReplyTarget.folderRole === "trash" || isDraft
-                ? tr("reader.deleteForever")
-                : tr("reader.moveToTrash")}
-            </span>
-            <kbd className="hidden font-mono text-[0.6875rem] opacity-75 lg:inline">#</kbd>
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {!isDraft && (
-            <>
-              <button
-                type="button"
-                onClick={() => onExpandReply(false, activeReplyTarget)}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
-              >
-                <ReplyIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-                <span>{tr("reader.reply")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onExpandReply(true, activeReplyTarget)}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
-              >
-                <ReplyAllIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-                <span>{tr("reader.replyAll")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onForward(activeReplyTarget)}
-                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
-              >
-                <ForwardIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-                <span>{tr("reader.forward")}</span>
-              </button>
-            </>
-          )}
-
-          <a
-            href={`/api/messages/${encodeURIComponent(activeReplyTarget.id)}/export`}
-            download
-            className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
-          >
-            <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-            <span>{tr("reader.exportEml")}</span>
-          </a>
-
-          <div className="flex items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[0.6875rem]">
-            <button
-              type="button"
-              onClick={() => setViewMode("html")}
-              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
-                viewMode === "html"
-                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
-                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
-              }`}
-            >
-              <CodeIcon className="h-3 w-3" />
-              <span>{tr("reader.safeHtml")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("text")}
-              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
-                viewMode === "text"
-                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
-                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
-              }`}
-            >
-              <FileTextIcon className="h-3 w-3" />
-              <span>{tr("reader.plainText")}</span>
-            </button>
+              {/* 5: Export .eml */}
+              <div className="mt-1 border-t border-[var(--md-border-soft)] pt-1">
+                <a
+                  href={`/api/messages/${encodeURIComponent(activeReplyTarget.id)}/export`}
+                  download
+                  onClick={() => setMoreMenuOpen(false)}
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
+                >
+                  <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                  <span>{tr("reader.exportEmlFull")}</span>
+                </a>
+              </div>
+            </AnchoredPopover>
           </div>
         </div>
       </div>
@@ -994,24 +1162,23 @@ export function MessageReaderPane({
                 </h1>
               </div>
 
-              <div className="flex flex-wrap items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={expandAllInThread}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px]"
-                >
-                  <ChevronDownIcon className="h-3.5 w-3.5" />
-                  <span>{tr("reader.threadExpandAll")}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={collapseOlderInThread}
-                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px]"
-                >
+              <button
+                type="button"
+                aria-pressed={allThreadExpanded}
+                onClick={allThreadExpanded ? collapseOlderInThread : expandAllInThread}
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-[10px] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px]"
+              >
+                {allThreadExpanded ? (
                   <ChevronUpIcon className="h-3.5 w-3.5" />
-                  <span>{tr("reader.threadCollapseOlder")}</span>
-                </button>
-              </div>
+                ) : (
+                  <ChevronDownIcon className="h-3.5 w-3.5" />
+                )}
+                <span>
+                  {allThreadExpanded
+                    ? tr("reader.threadCollapseOlder")
+                    : tr("reader.threadExpandAll")}
+                </span>
+              </button>
             </div>
 
             {/* Thread Messages Accordion */}
