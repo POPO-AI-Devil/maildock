@@ -124,8 +124,8 @@ function SettingsModalContent({
   };
 
   const renderThemeGrid = (title: string, items: ThemeDefinition[]) => (
-    <div className="space-y-2">
-      <div className="text-[11.5px] font-semibold text-[var(--md-text-2)]">{title}</div>
+    <div className="space-y-2 p-3.5">
+      <div className="text-[0.75rem] font-semibold text-[var(--md-text-2)]">{title}</div>
       <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
         {items.map((item) => {
           const selected = item.id === themeId;
@@ -138,7 +138,7 @@ function SettingsModalContent({
               type="button"
               onClick={() => setTheme(item.id)}
               aria-pressed={selected}
-              className={`group flex flex-col gap-2.5 rounded-xl border p-3 text-left transition ${
+              className={`group flex flex-col gap-2 rounded-[10px] border p-2.5 text-left transition active:scale-[0.98] ${
                 selected
                   ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
                   : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
@@ -146,7 +146,7 @@ function SettingsModalContent({
             >
               {/* Mini 3-pane visual preview */}
               <div
-                className="flex h-12 w-full overflow-hidden rounded-lg border"
+                className="flex h-11 w-full overflow-hidden rounded-[6px] border"
                 style={{
                   borderColor: item.tokens.border,
                   backgroundColor: item.tokens.bg,
@@ -227,10 +227,10 @@ function SettingsModalContent({
               {/* Theme metadata */}
               <div className="flex items-center justify-between gap-2">
                 <div className="min-w-0">
-                  <div className="truncate text-[13px] font-semibold text-[var(--md-text)]">
+                  <div className="truncate text-[0.8125rem] font-semibold text-[var(--md-text)]">
                     {primaryName}
                   </div>
-                  <div className="truncate text-[11px] text-[var(--md-text-3)]">
+                  <div className="truncate text-[0.6875rem] text-[var(--md-text-3)]">
                     {secondaryName}
                   </div>
                 </div>
@@ -280,7 +280,7 @@ function SettingsModalContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       onClick={onClose}
     >
       <div
@@ -288,29 +288,29 @@ function SettingsModalContent({
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex h-[580px] max-h-[86vh] w-[740px] max-w-[94vw] flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
+        className="md-glass-panel flex h-[580px] max-h-[86vh] w-[740px] max-w-[94vw] flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex shrink-0 items-center justify-between border-b border-[var(--md-border)] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--md-surface-2)] text-[var(--md-accent)]">
+            <div className="flex h-7 w-7 items-center justify-center rounded-[10px] bg-[var(--md-surface-2)] text-[var(--md-accent)]">
               <SettingsIcon className="h-4 w-4" />
             </div>
             <div>
               <h2
                 id="settings-modal-title"
-                className="text-[15px] font-semibold tracking-apple text-[var(--md-text)]"
+                className="text-[0.9375rem] font-semibold tracking-apple text-[var(--md-text)]"
               >
                 {tr("settings.title")}
               </h2>
-              <p className="text-[11.5px] text-[var(--md-text-3)]">{tr("settings.subtitle")}</p>
+              <p className="text-[0.75rem] text-[var(--md-text-3)]">{tr("settings.subtitle")}</p>
             </div>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[32px] md:min-w-[32px]"
             aria-label={tr("common.close")}
           >
             <CloseIcon className="h-4 w-4" />
@@ -323,7 +323,7 @@ function SettingsModalContent({
           <nav
             role="tablist"
             aria-label={tr("settings.title")}
-            className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--md-border)] bg-[var(--md-sidebar)]/70 p-2.5 md:w-48 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r"
+            className="flex shrink-0 gap-1 overflow-x-auto border-b border-[var(--md-border)] bg-[var(--md-sidebar)]/80 p-2.5 md:w-48 md:flex-col md:overflow-x-visible md:overflow-y-auto md:border-b-0 md:border-r"
           >
             {tabs.map((tab) => {
               const Icon = tab.icon;
@@ -335,7 +335,7 @@ function SettingsModalContent({
                   role="tab"
                   aria-selected={active}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`flex shrink-0 items-center gap-2.5 rounded-lg px-3 py-2 text-[12.5px] transition md:w-full ${
+                  className={`flex min-h-[44px] shrink-0 items-center gap-2.5 rounded-[10px] px-3 py-2 text-[0.78125rem] transition md:min-h-[34px] md:w-full ${
                     active
                       ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
                       : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
@@ -352,35 +352,32 @@ function SettingsModalContent({
             })}
           </nav>
 
-          {/* Right Content Panel */}
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto p-5">
+          {/* Right Content Panel (Apple Grouped Inset List Canvas) */}
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto bg-[var(--md-grouped)] p-5">
             {activeTab === "appearance" && (
-              <div className="space-y-6">
-                <div className="space-y-3">
-                  <div>
-                    <h3 className="text-[14px] font-semibold text-[var(--md-text)]">
-                      {tr("settings.appearance.themeHeading")}
-                    </h3>
-                    <p className="mt-0.5 text-[12px] text-[var(--md-text-2)]">
-                      {tr("settings.appearance.themeDesc")}
-                    </p>
+              <div className="space-y-5">
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.appearance.themeHeading")}
                   </div>
-
-                  {renderThemeGrid(tr("settings.appearance.lightSection"), LIGHT_THEMES)}
-                  {renderThemeGrid(tr("settings.appearance.darkSection"), DARK_THEMES)}
+                  <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
+                    {tr("settings.appearance.themeDesc")}
+                  </p>
+                  <div className="md-inset-group">
+                    {renderThemeGrid(tr("settings.appearance.lightSection"), LIGHT_THEMES)}
+                    <div className="mx-3.5 border-t border-[var(--md-separator)]" />
+                    {renderThemeGrid(tr("settings.appearance.darkSection"), DARK_THEMES)}
+                  </div>
                 </div>
 
-                <div className="space-y-2.5 border-t border-[var(--md-border-soft)] pt-5">
-                  <div>
-                    <h3 className="text-[14px] font-semibold text-[var(--md-text)]">
-                      {tr("settings.appearance.densityHeading")}
-                    </h3>
-                    <p className="mt-0.5 text-[12px] text-[var(--md-text-2)]">
-                      {tr("settings.appearance.densityDesc")}
-                    </p>
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.appearance.densityHeading")}
                   </div>
-
-                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                  <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
+                    {tr("settings.appearance.densityDesc")}
+                  </p>
+                  <div className="md-inset-group">
                     {densityOptions.map((opt) => {
                       const active = density === opt.id;
                       return (
@@ -389,21 +386,21 @@ function SettingsModalContent({
                           type="button"
                           onClick={() => setDensity(opt.id)}
                           aria-pressed={active}
-                          className={`flex flex-col items-start gap-1 rounded-xl border px-3.5 py-2.5 text-left transition ${
+                          className={`md-inset-row w-full text-left transition ${
                             active
-                              ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
-                              : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
+                              ? "bg-[var(--md-selected)]/65"
+                              : "hover:bg-[var(--md-hover)]/65"
                           }`}
                         >
-                          <div className="flex w-full items-center justify-between gap-2">
-                            <span className="text-[12.5px] font-semibold text-[var(--md-text)]">
+                          <div className="min-w-0">
+                            <div className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
                               {opt.label}
-                            </span>
-                            {active && (
-                              <CheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-selected-bar)]" />
-                            )}
+                            </div>
+                            <div className="text-[0.75rem] text-[var(--md-text-3)]">{opt.desc}</div>
                           </div>
-                          <span className="text-[11px] text-[var(--md-text-3)]">{opt.desc}</span>
+                          {active && (
+                            <CheckIcon className="h-4 w-4 shrink-0 text-[var(--md-selected-bar)]" />
+                          )}
                         </button>
                       );
                     })}
@@ -415,48 +412,45 @@ function SettingsModalContent({
             {activeTab === "language" && (
               <div className="space-y-4">
                 <div>
-                  <h3 className="text-[14px] font-semibold text-[var(--md-text)]">
-                    {tr("settings.language.heading")}
-                  </h3>
-                  <p className="mt-0.5 text-[12px] text-[var(--md-text-2)]">
+                  <div className="md-inset-section-title">{tr("settings.language.heading")}</div>
+                  <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
                     {tr("settings.language.desc")}
                   </p>
-                </div>
-
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                  {localeOptions.map((opt) => {
-                    const active = locale === opt.id;
-                    return (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => setLocale(opt.id)}
-                        aria-pressed={active}
-                        className={`flex items-start justify-between gap-3 rounded-xl border p-4 text-left transition ${
-                          active
-                            ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
-                            : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
-                        }`}
-                      >
-                        <div className="flex items-start gap-3">
-                          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[13px] font-semibold text-[var(--md-accent)]">
-                            {opt.badge}
-                          </span>
-                          <div>
-                            <div className="text-[13.5px] font-semibold text-[var(--md-text)]">
-                              {opt.label}
-                            </div>
-                            <div className="mt-0.5 text-[11.5px] text-[var(--md-text-3)]">
-                              {opt.desc}
+                  <div className="md-inset-group">
+                    {localeOptions.map((opt) => {
+                      const active = locale === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => setLocale(opt.id)}
+                          aria-pressed={active}
+                          className={`md-inset-row w-full text-left transition ${
+                            active
+                              ? "bg-[var(--md-selected)]/65"
+                              : "hover:bg-[var(--md-hover)]/65"
+                          }`}
+                        >
+                          <div className="flex min-w-0 items-center gap-3">
+                            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] text-[0.8125rem] font-semibold text-[var(--md-accent)]">
+                              {opt.badge}
+                            </span>
+                            <div className="min-w-0">
+                              <div className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                                {opt.label}
+                              </div>
+                              <div className="text-[0.75rem] text-[var(--md-text-3)]">
+                                {opt.desc}
+                              </div>
                             </div>
                           </div>
-                        </div>
-                        {active && (
-                          <CheckCircleIcon className="h-4 w-4 shrink-0 text-[var(--md-selected-bar)]" />
-                        )}
-                      </button>
-                    );
-                  })}
+                          {active && (
+                            <CheckCircleIcon className="h-4 w-4 shrink-0 text-[var(--md-selected-bar)]" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
             )}
@@ -464,17 +458,15 @@ function SettingsModalContent({
             {activeTab === "reading" && (
               <div className="space-y-5">
                 {/* Default email view */}
-                <div className="space-y-2.5">
-                  <div>
-                    <h3 className="text-[14px] font-semibold text-[var(--md-text)]">
-                      {tr("settings.reading.defaultViewHeading")}
-                    </h3>
-                    <p className="mt-0.5 text-[12px] text-[var(--md-text-2)]">
-                      {tr("settings.reading.defaultViewDesc")}
-                    </p>
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.reading.defaultViewHeading")}
                   </div>
+                  <p className="mb-2.5 px-3.5 text-[0.75rem] text-[var(--md-text-2)]">
+                    {tr("settings.reading.defaultViewDesc")}
+                  </p>
 
-                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  <div className="md-inset-group">
                     {(
                       [
                         {
@@ -496,19 +488,17 @@ function SettingsModalContent({
                           type="button"
                           onClick={() => setDefaultView(opt.id)}
                           aria-pressed={active}
-                          className={`flex items-start justify-between gap-2 rounded-xl border p-3.5 text-left transition ${
+                          className={`md-inset-row w-full text-left transition ${
                             active
-                              ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)]"
-                              : "border-[var(--md-border)] bg-[var(--md-bg)] hover:bg-[var(--md-hover)]"
+                              ? "bg-[var(--md-selected)]/65"
+                              : "hover:bg-[var(--md-hover)]/65"
                           }`}
                         >
-                          <div>
-                            <div className="text-[13px] font-semibold text-[var(--md-text)]">
+                          <div className="min-w-0">
+                            <div className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
                               {opt.label}
                             </div>
-                            <div className="mt-0.5 text-[11.5px] text-[var(--md-text-3)]">
-                              {opt.desc}
-                            </div>
+                            <div className="text-[0.75rem] text-[var(--md-text-3)]">{opt.desc}</div>
                           </div>
                           {active && (
                             <CheckCircleIcon className="h-4 w-4 shrink-0 text-[var(--md-selected-bar)]" />
@@ -519,68 +509,55 @@ function SettingsModalContent({
                   </div>
                 </div>
 
-                {/* Remote image privacy policy status */}
-                <div
-                  style={{
-                    borderColor: "var(--md-ok-border)",
-                    backgroundColor: "var(--md-ok-bg)",
-                  }}
-                  className="rounded-xl border p-4"
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex items-center gap-2">
-                      <ShieldCheckIcon
-                        className="h-4 w-4 shrink-0"
-                        style={{ color: "var(--md-ok-icon)" }}
-                      />
-                      <span className="text-[13px] font-semibold text-[var(--md-text)]">
-                        {tr("settings.reading.privacyHeading")}
+                {/* Privacy & Shortcuts grouped card */}
+                <div className="md-inset-group">
+                  <div className="md-inset-row flex-col items-stretch gap-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <ShieldCheckIcon
+                          className="h-4 w-4 shrink-0"
+                          style={{ color: "var(--md-ok-icon)" }}
+                        />
+                        <span className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                          {tr("settings.reading.privacyHeading")}
+                        </span>
+                      </div>
+                      <span
+                        style={{
+                          color: "var(--md-ok-text)",
+                          backgroundColor: "var(--md-ok-bg)",
+                          borderColor: "var(--md-ok-border)",
+                        }}
+                        className="rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-semibold"
+                      >
+                        {tr("settings.reading.privacyBadge")}
                       </span>
                     </div>
-                    <span
-                      style={{ color: "var(--md-ok-text)" }}
-                      className="rounded-full border border-current/25 px-2.5 py-0.5 text-[11px] font-semibold"
-                    >
-                      {tr("settings.reading.privacyBadge")}
-                    </span>
-                  </div>
-                  <p className="mt-2 text-[12px] leading-relaxed text-[var(--md-text-2)]">
-                    {tr("settings.reading.privacyDesc")}
-                  </p>
-                </div>
-
-                {/* Keyboard shortcuts switch */}
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4">
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--md-text)]">
-                      <KeyboardIcon className="h-4 w-4 text-[var(--md-accent)]" />
-                      <span>{tr("settings.reading.shortcutsHeading")}</span>
-                    </div>
-                    <p className="text-[12px] text-[var(--md-text-2)]">
-                      {tr("settings.reading.shortcutsDesc")}
+                    <p className="text-[0.75rem] leading-relaxed text-[var(--md-text-2)]">
+                      {tr("settings.reading.privacyDesc")}
                     </p>
                   </div>
 
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={shortcutsEnabled}
-                    aria-label={tr("settings.reading.shortcutsHeading")}
-                    onClick={() => setShortcutsEnabled(!shortcutsEnabled)}
-                    className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
-                      shortcutsEnabled
-                        ? "border-transparent bg-[var(--md-accent)]"
-                        : "border-[var(--md-border)] bg-[var(--md-surface-2)]"
-                    }`}
-                  >
-                    <span
-                      className={`inline-block h-4.5 w-4.5 transform rounded-full border bg-white shadow-sm transition-transform ${
-                        shortcutsEnabled
-                          ? "translate-x-5.5 border-black/10"
-                          : "translate-x-0.5 border-[var(--md-text-3)]/45"
-                      }`}
+                  <div className="md-inset-row">
+                    <div className="min-w-0 space-y-0.5">
+                      <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                        <KeyboardIcon className="h-4 w-4 shrink-0 text-[var(--md-accent)]" />
+                        <span>{tr("settings.reading.shortcutsHeading")}</span>
+                      </div>
+                      <p className="text-[0.75rem] text-[var(--md-text-2)]">
+                        {tr("settings.reading.shortcutsDesc")}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={shortcutsEnabled}
+                      aria-label={tr("settings.reading.shortcutsHeading")}
+                      onClick={() => setShortcutsEnabled(!shortcutsEnabled)}
+                      className="md-switch"
                     />
-                  </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -604,112 +581,125 @@ function SettingsModalContent({
 
             {activeTab === "system" && (
               <div className="space-y-5">
-                {/* Version & Mode card */}
-                <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
-                  <div className="flex items-center gap-2.5">
-                    <BrandLogo size="md" />
-                    <div>
-                      <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
-                        {tr("settings.system.versionHeading")}
-                      </h3>
-                    </div>
+                {/* Version & Mode grouped card */}
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.system.versionHeading")}
                   </div>
-
-                  <dl className="divide-y divide-[var(--md-border-soft)] text-[12.5px]">
-                    <div className="flex items-center justify-between py-2">
-                      <dt className="text-[var(--md-text-2)]">{tr("settings.system.versionLabel")}</dt>
-                      <dd className="font-mono font-medium tabular-nums text-[var(--md-text)]">
+                  <div className="md-inset-group">
+                    <div className="md-inset-row">
+                      <div className="flex items-center gap-2.5">
+                        <BrandLogo size="sm" />
+                        <span className="text-[0.8125rem] text-[var(--md-text-2)]">
+                          {tr("settings.system.versionLabel")}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[0.8125rem] font-medium tabular-nums text-[var(--md-text)]">
                         Maildock v2.0.0
-                      </dd>
+                      </span>
                     </div>
-                    <div className="flex items-center justify-between py-2">
-                      <dt className="text-[var(--md-text-2)]">{tr("settings.system.modeLabel")}</dt>
-                      <dd className="font-medium text-[var(--md-text)]">
+                    <div className="md-inset-row">
+                      <span className="text-[0.8125rem] text-[var(--md-text-2)]">
+                        {tr("settings.system.modeLabel")}
+                      </span>
+                      <span className="text-[0.8125rem] font-medium text-[var(--md-text)]">
                         {authMode === "online"
                           ? tr("settings.system.modeOnline")
                           : tr("settings.system.modeLocal")}
-                      </dd>
+                      </span>
                     </div>
                     {authMode === "online" && username && (
-                      <div className="flex items-center justify-between py-2">
-                        <dt className="text-[var(--md-text-2)]">
+                      <div className="md-inset-row">
+                        <span className="text-[0.8125rem] text-[var(--md-text-2)]">
                           {tr("settings.system.userLabel")}
-                        </dt>
-                        <dd className="font-medium text-[var(--md-text)]">{username}</dd>
+                        </span>
+                        <span className="text-[0.8125rem] font-medium text-[var(--md-text)]">
+                          {username}
+                        </span>
                       </div>
                     )}
-                  </dl>
+                  </div>
                 </div>
 
-                {/* Encryption & Sandbox details */}
-                <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-2">
-                  <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--md-text)]">
-                    <LockIcon className="h-4 w-4 text-[var(--md-ok-icon)]" />
-                    <span>{tr("settings.system.encryptionHeading")}</span>
+                {/* Encryption & Non-sensitive Backup Export grouped card */}
+                <div>
+                  <div className="md-inset-section-title">
+                    {tr("settings.system.encryptionHeading")}
                   </div>
-                  <p className="text-[12px] leading-relaxed text-[var(--md-text-2)]">
-                    {tr("settings.system.encryptionDesc")}
-                  </p>
-                </div>
+                  <div className="md-inset-group">
+                    <div className="md-inset-row flex-col items-start gap-1.5">
+                      <div className="flex items-center gap-2 text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                        <LockIcon className="h-4 w-4 text-[var(--md-ok-icon)]" />
+                        <span>{tr("settings.system.encryptionHeading")}</span>
+                      </div>
+                      <p className="text-[0.75rem] leading-relaxed text-[var(--md-text-2)]">
+                        {tr("settings.system.encryptionDesc")}
+                      </p>
+                    </div>
 
-                {/* Non-sensitive Backup Export */}
-                <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-2.5">
-                  <div className="text-[13px] font-semibold text-[var(--md-text)]">
-                    {tr("settings.system.backupHeading")}
-                  </div>
-                  <p className="text-[12px] leading-relaxed text-[var(--md-text-2)]">
-                    {tr("settings.system.backupDesc")}
-                  </p>
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <button
-                      type="button"
-                      disabled={exportingBackup}
-                      onClick={() => void handleExportBackup()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50"
-                    >
-                      {exportingBackup ? (
-                        <LoaderIcon className="h-3.5 w-3.5" />
-                      ) : (
-                        <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                      )}
-                      <span>
-                        {exportingBackup
-                          ? tr("settings.system.exportingBackup")
-                          : tr("settings.system.exportBackup")}
-                      </span>
-                    </button>
-                    {backupNotice && (
-                      <span
-                        style={{
-                          color:
-                            backupNotice.type === "err"
-                              ? "var(--md-danger-text)"
-                              : "var(--md-ok-text)",
-                        }}
-                        className="text-[12px]"
-                      >
-                        {backupNotice.text}
-                      </span>
-                    )}
+                    <div className="md-inset-row flex-col items-start gap-2.5">
+                      <div>
+                        <div className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                          {tr("settings.system.backupHeading")}
+                        </div>
+                        <p className="mt-0.5 text-[0.75rem] leading-relaxed text-[var(--md-text-2)]">
+                          {tr("settings.system.backupDesc")}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <button
+                          type="button"
+                          disabled={exportingBackup}
+                          onClick={() => void handleExportBackup()}
+                          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-3.5 py-2 text-[0.78125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] active:scale-[0.98] disabled:opacity-50 md:min-h-[34px]"
+                        >
+                          {exportingBackup ? (
+                            <LoaderIcon className="h-3.5 w-3.5" />
+                          ) : (
+                            <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                          )}
+                          <span>
+                            {exportingBackup
+                              ? tr("settings.system.exportingBackup")
+                              : tr("settings.system.exportBackup")}
+                          </span>
+                        </button>
+                        {backupNotice && (
+                          <span
+                            style={{
+                              color:
+                                backupNotice.type === "err"
+                                  ? "var(--md-danger-text)"
+                                  : "var(--md-ok-text)",
+                            }}
+                            className="text-[0.75rem]"
+                          >
+                            {backupNotice.text}
+                          </span>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
 
                 {/* Quick actions */}
-                <div className="space-y-2">
-                  <div className="text-[12px] font-semibold text-[var(--md-text-2)]">
+                <div>
+                  <div className="md-inset-section-title">
                     {tr("settings.system.quickLinksHeading")}
                   </div>
-                  <div className="flex flex-wrap gap-2.5">
+                  <div className="md-inset-group">
                     <button
                       type="button"
                       onClick={() => {
                         onClose();
                         onOpenAccounts();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                      className="md-inset-row w-full text-left text-[0.8125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]/65"
                     >
-                      <MailIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                      <span>{tr("settings.system.manageAccounts")}</span>
+                      <span className="flex items-center gap-2.5">
+                        <MailIcon className="h-4 w-4 text-[var(--md-accent)]" />
+                        <span>{tr("settings.system.manageAccounts")}</span>
+                      </span>
                     </button>
 
                     <button
@@ -718,10 +708,12 @@ function SettingsModalContent({
                         onClose();
                         onOpenShortcuts();
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                      className="md-inset-row w-full text-left text-[0.8125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)]/65"
                     >
-                      <KeyboardIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                      <span>{tr("settings.system.viewShortcuts")}</span>
+                      <span className="flex items-center gap-2.5">
+                        <KeyboardIcon className="h-4 w-4 text-[var(--md-accent)]" />
+                        <span>{tr("settings.system.viewShortcuts")}</span>
+                      </span>
                     </button>
                   </div>
                 </div>

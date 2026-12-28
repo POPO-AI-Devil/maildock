@@ -107,8 +107,8 @@ export function LoginForm() {
       <div className="mx-auto flex w-full max-w-md items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <BrandLogo size="md" />
-          <span className="text-[16px] font-semibold tracking-apple">Maildock</span>
-          <span className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)]">
+          <span className="text-[1rem] font-semibold tracking-apple">Maildock</span>
+          <span className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)]">
             ONLINE
           </span>
         </div>
@@ -119,7 +119,7 @@ export function LoginForm() {
             onClick={toggleLocale}
             title={tr("login.langToggleTitle")}
             aria-label={tr("login.langToggleTitle")}
-            className="inline-flex h-8 items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[0.75rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:h-8 md:min-h-0"
           >
             <GlobeIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
             <span>{tr("login.langToggle")}</span>
@@ -129,11 +129,11 @@ export function LoginForm() {
         </div>
       </div>
 
-      {/* Centered Login Card */}
+      {/* Centered Login Card (Opaque content surface, no Liquid Glass) */}
       <main className="mx-auto my-8 w-full max-w-md">
         <div
           style={{ boxShadow: "var(--md-shadow-modal)" }}
-          className="md-glass-panel rounded-2xl border border-[var(--md-border)] p-7"
+          className="rounded-[22px] border border-[var(--md-border)] bg-[var(--md-surface)] p-7"
         >
           <div className="mb-6 space-y-1.5">
             <h1 className="text-[19px] font-semibold tracking-apple">
@@ -220,7 +220,7 @@ export function LoginForm() {
                       type="button"
                       onClick={() => setShowPassword((v) => !v)}
                       aria-label={showPassword ? tr("login.hidePassword") : tr("login.showPassword")}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded-md p-1 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                      className="absolute right-1 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:right-1.5 md:min-h-[30px] md:min-w-[30px]"
                     >
                       {showPassword ? (
                         <EyeOffIcon className="h-4 w-4" />

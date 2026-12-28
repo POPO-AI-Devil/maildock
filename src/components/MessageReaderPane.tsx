@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type RefObject } from "react";
+import { useEffect, useState, type RefObject } from "react";
 import type {
   ClientAttachment,
   ClientMessageDetail,
@@ -136,7 +136,7 @@ function IcsInvitationCard({
           <div className="min-w-0 space-y-1">
             <div className="flex flex-wrap items-center gap-2">
               <span
-                className={`rounded-full px-2 py-0.5 text-[10.5px] font-semibold ${
+                className={`rounded-full px-2 py-0.5 text-[0.6875rem] font-semibold ${
                   isCancelled
                     ? "bg-[var(--md-danger-bg)] text-[var(--md-danger-text)]"
                     : "bg-[var(--md-selected)] text-[var(--md-selected-bar)]"
@@ -273,6 +273,21 @@ export function MessageReaderPane({
   const [newFolderInput, setNewFolderInput] = useState("");
 
   const [expandedOverrides, setExpandedOverrides] = useState<Map<string, boolean>>(new Map());
+
+  useEffect(() => {
+    if (!snoozeMenuOpen && !moveMenuOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSnoozeMenuOpen(false);
+        setMoveMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [moveMenuOpen, snoozeMenuOpen]);
 
   const viewMode: "html" | "text" =
     detail && viewOverride?.id === detail.id ? viewOverride.mode : defaultView;
@@ -434,7 +449,7 @@ export function MessageReaderPane({
               borderColor: "var(--md-warn-border)",
               color: "var(--md-warn-text)",
             }}
-            className="min-h-[40px] rounded-lg border bg-[var(--md-surface)] px-3 py-1 text-[11.5px] font-medium transition hover:bg-[var(--md-hover)] md:min-h-0 md:px-2.5"
+            className="min-h-[44px] rounded-[10px] border bg-[var(--md-surface)] px-3 py-1 text-[0.75rem] font-medium transition hover:bg-[var(--md-hover)] md:min-h-[28px] md:px-2.5"
           >
             {tr("reader.loadRemoteImages")}
           </button>
@@ -525,11 +540,11 @@ export function MessageReaderPane({
               ) : (
                 <div
                   key={att.id}
-                  className="flex min-h-[40px] max-w-full items-center gap-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[12px] text-[var(--md-text)] md:min-h-0"
+                  className="flex min-h-[44px] max-w-full items-center gap-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[0.75rem] text-[var(--md-text)] md:min-h-0"
                 >
                   <div className="min-w-0">
                     <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
-                    <div className="tabular-nums text-[11px] text-[var(--md-text-3)]">
+                    <div className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                       {formatFileSize(att.size)} · {att.mimeType}
                     </div>
                   </div>
@@ -539,7 +554,7 @@ export function MessageReaderPane({
                       type="button"
                       onClick={() => setPreviewTarget({ messageId: msg.id, attachment: att })}
                       title={tr("reader.previewAttachment")}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[11px] font-medium text-[var(--md-accent)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)]"
+                      className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.6875rem] font-medium text-[var(--md-accent)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)] md:min-h-[28px] md:px-2"
                     >
                       <EyeIcon className="h-3.5 w-3.5" />
                       <span>{tr("reader.previewAttachment")}</span>
@@ -550,7 +565,7 @@ export function MessageReaderPane({
                     href={`/api/messages/${msg.id}/attachments/${att.id}`}
                     download={att.filename}
                     aria-label={`${tr("preview.download")} ${att.filename}`}
-                    className="rounded-lg p-1 text-[var(--md-accent)] transition hover:bg-[var(--md-hover)]"
+                    className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] p-1 text-[var(--md-accent)] transition hover:bg-[var(--md-hover)] md:min-h-[28px] md:min-w-[28px]"
                   >
                     <DownloadIcon className="h-4 w-4" />
                   </a>
@@ -592,7 +607,7 @@ export function MessageReaderPane({
             <button
               type="button"
               onClick={() => onContinueDraft(activeReplyTarget)}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3 py-1 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-0"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3 py-1 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[30px]"
             >
               <ComposeIcon className="h-3.5 w-3.5" />
               <span>{tr("reader.continueDraft")}</span>
@@ -603,11 +618,11 @@ export function MessageReaderPane({
                 type="button"
                 onClick={() => onAction({ archive: true }, activeReplyTarget)}
                 title={tr("reader.archiveTitle")}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
               >
                 <ArchiveIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 <span>{tr("reader.archive")}</span>
-                <kbd className="hidden font-mono text-[10px] text-[var(--md-text-3)] lg:inline">
+                <kbd className="hidden font-mono text-[0.6875rem] text-[var(--md-text-3)] lg:inline">
                   E
                 </kbd>
               </button>
@@ -618,7 +633,7 @@ export function MessageReaderPane({
                   onAction({ isRead: !activeReplyTarget.isRead }, activeReplyTarget)
                 }
                 title={tr("reader.toggleReadTitle")}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
               >
                 {activeReplyTarget.isRead ? (
                   <MailIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
@@ -628,7 +643,7 @@ export function MessageReaderPane({
                 <span>
                   {activeReplyTarget.isRead ? tr("reader.markUnread") : tr("reader.markRead")}
                 </span>
-                <kbd className="hidden font-mono text-[10px] text-[var(--md-text-3)] lg:inline">
+                <kbd className="hidden font-mono text-[0.6875rem] text-[var(--md-text-3)] lg:inline">
                   U
                 </kbd>
               </button>
@@ -639,7 +654,7 @@ export function MessageReaderPane({
                   onAction({ isStarred: !activeReplyTarget.isStarred }, activeReplyTarget)
                 }
                 title={tr("reader.starTitle")}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+                className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
               >
                 <StarIcon
                   filled={activeReplyTarget.isStarred}
@@ -651,7 +666,7 @@ export function MessageReaderPane({
                 <span>
                   {activeReplyTarget.isStarred ? tr("reader.starred") : tr("reader.star")}
                 </span>
-                <kbd className="hidden font-mono text-[10px] text-[var(--md-text-3)] lg:inline">
+                <kbd className="hidden font-mono text-[0.6875rem] text-[var(--md-text-3)] lg:inline">
                   S
                 </kbd>
               </button>
@@ -660,11 +675,13 @@ export function MessageReaderPane({
               <div className="relative">
                 <button
                   type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={snoozeMenuOpen}
                   onClick={() => {
                     setSnoozeMenuOpen((v) => !v);
                     setMoveMenuOpen(false);
                   }}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] transition ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 py-1 text-[0.75rem] transition md:min-h-[30px] ${
                     detail.snoozedUntil
                       ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
                       : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
@@ -757,12 +774,14 @@ export function MessageReaderPane({
               <div className="relative">
                 <button
                   type="button"
+                  aria-haspopup="menu"
+                  aria-expanded={moveMenuOpen}
                   onClick={() => {
                     setMoveMenuOpen((v) => !v);
                     setSnoozeMenuOpen(false);
                   }}
                   title={tr("reader.moveFolderTitle")}
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[12px] transition ${
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 py-1 text-[0.75rem] transition md:min-h-[30px] ${
                     detail.customFolder
                       ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
                       : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
@@ -847,7 +866,7 @@ export function MessageReaderPane({
             onClick={() => onAction({ trash: true }, activeReplyTarget)}
             title={tr("reader.trashTitle")}
             style={{ color: "var(--md-danger-text)" }}
-            className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] transition hover:bg-[var(--md-danger-bg)] md:min-h-0"
+            className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] transition hover:bg-[var(--md-danger-bg)] md:min-h-[30px]"
           >
             <TrashIcon className="h-3.5 w-3.5" />
             <span>
@@ -855,7 +874,7 @@ export function MessageReaderPane({
                 ? tr("reader.deleteForever")
                 : tr("reader.moveToTrash")}
             </span>
-            <kbd className="hidden font-mono text-[10px] opacity-75 lg:inline">#</kbd>
+            <kbd className="hidden font-mono text-[0.6875rem] opacity-75 lg:inline">#</kbd>
           </button>
         </div>
 
@@ -865,7 +884,7 @@ export function MessageReaderPane({
               <button
                 type="button"
                 onClick={() => onExpandReply(false, activeReplyTarget)}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
               >
                 <ReplyIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 <span>{tr("reader.reply")}</span>
@@ -873,7 +892,7 @@ export function MessageReaderPane({
               <button
                 type="button"
                 onClick={() => onExpandReply(true, activeReplyTarget)}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
               >
                 <ReplyAllIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 <span>{tr("reader.replyAll")}</span>
@@ -881,7 +900,7 @@ export function MessageReaderPane({
               <button
                 type="button"
                 onClick={() => onForward(activeReplyTarget)}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
               >
                 <ForwardIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
                 <span>{tr("reader.forward")}</span>
@@ -892,17 +911,17 @@ export function MessageReaderPane({
           <a
             href={`/api/messages/${encodeURIComponent(activeReplyTarget.id)}/export`}
             download
-            className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0"
+            className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
           >
             <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
             <span>{tr("reader.exportEml")}</span>
           </a>
 
-          <div className="flex items-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[11px]">
+          <div className="flex items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[0.6875rem]">
             <button
               type="button"
               onClick={() => setViewMode("html")}
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-md px-2 py-0.5 font-medium transition md:min-h-0 ${
+              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
                 viewMode === "html"
                   ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
                   : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
@@ -914,7 +933,7 @@ export function MessageReaderPane({
             <button
               type="button"
               onClick={() => setViewMode("text")}
-              className={`inline-flex min-h-[36px] items-center gap-1 rounded-md px-2 py-0.5 font-medium transition md:min-h-0 ${
+              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
                 viewMode === "text"
                   ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
                   : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
@@ -933,7 +952,9 @@ export function MessageReaderPane({
           paddingLeft: "var(--md-reader-px)",
           paddingRight: "var(--md-reader-px)",
           paddingTop: "var(--md-reader-py)",
-          paddingBottom: "var(--md-reader-py)",
+          paddingBottom: isDraft
+            ? "max(var(--md-reader-py), calc(env(safe-area-inset-bottom) + 1rem))"
+            : "var(--md-reader-py)",
         }}
         className="flex min-h-0 flex-1 flex-col space-y-4 overflow-y-auto overflow-x-hidden"
       >
@@ -977,7 +998,7 @@ export function MessageReaderPane({
                 <button
                   type="button"
                   onClick={expandAllInThread}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[11.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px]"
                 >
                   <ChevronDownIcon className="h-3.5 w-3.5" />
                   <span>{tr("reader.threadExpandAll")}</span>
@@ -985,7 +1006,7 @@ export function MessageReaderPane({
                 <button
                   type="button"
                   onClick={collapseOlderInThread}
-                  className="inline-flex min-h-[40px] items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[11.5px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0"
+                  className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px]"
                 >
                   <ChevronUpIcon className="h-3.5 w-3.5" />
                   <span>{tr("reader.threadCollapseOlder")}</span>
@@ -1004,6 +1025,7 @@ export function MessageReaderPane({
                   >
                     <button
                       type="button"
+                      aria-expanded={expanded}
                       onClick={() => toggleExpanded(msg, expanded)}
                       className="flex w-full items-center justify-between gap-3 px-4 py-3 text-left transition hover:bg-[var(--md-hover)]/60"
                     >
@@ -1068,7 +1090,7 @@ export function MessageReaderPane({
                             <button
                               type="button"
                               onClick={() => onExpandReply(false, msg)}
-                              className="inline-flex min-h-[36px] shrink-0 items-center gap-1 font-medium text-[var(--md-accent)] hover:underline md:min-h-0"
+                              className="inline-flex min-h-[44px] shrink-0 items-center gap-1 font-medium text-[var(--md-accent)] hover:underline md:min-h-[28px]"
                             >
                               <ReplyIcon className="h-3 w-3" />
                               <span>{tr("reader.reply")}</span>
@@ -1184,7 +1206,7 @@ export function MessageReaderPane({
             <button
               type="button"
               onClick={() => onExpandReply(false, activeReplyTarget)}
-              className="min-h-[36px] shrink-0 font-medium text-[var(--md-accent)] hover:underline md:min-h-0"
+              className="min-h-[44px] shrink-0 font-medium text-[var(--md-accent)] hover:underline md:min-h-[28px]"
             >
               {tr("reader.expandCompose")}
             </button>
@@ -1205,13 +1227,13 @@ export function MessageReaderPane({
               placeholder={`${tr("reader.quickReplyToPrefix")} ${
                 activeReplyTarget.fromAddress || tr("reader.quickReplyRecipientFallback")
               }${tr("reader.quickReplyPlaceholderSuffix")}`}
-              className="min-w-0 flex-1 resize-none rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+              className="min-w-0 flex-1 resize-none rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[0.78125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
             />
             <button
               type="button"
               disabled={quickReplySending || !quickReplyText.trim()}
               onClick={onSendQuickReply}
-              className="inline-flex h-[40px] shrink-0 items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3.5 text-[12.5px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:h-[38px]"
+              className="inline-flex h-[44px] shrink-0 items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 text-[0.78125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:h-[38px]"
             >
               <SendIcon className="h-3.5 w-3.5" />
               <span>{quickReplySending ? tr("reader.sending") : tr("reader.send")}</span>

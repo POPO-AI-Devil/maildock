@@ -31,27 +31,32 @@ export function MobileBottomBar({
 
   const inboxActive = activeFolder === "inbox" && !activeAccountId && !drawerOpen;
   const starredActive = activeFolder === "starred" && !drawerOpen;
+  const accountsActive = drawerOpen || Boolean(activeAccountId);
 
   return (
     <nav
       aria-label={tr("mobile.bottomNavAria")}
-      style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-      className="md-glass-bar z-30 shrink-0 border-t border-[var(--md-border)] md:hidden"
+      style={{ bottom: "calc(env(safe-area-inset-bottom) + 8px)" }}
+      className="md-glass-pill fixed left-1/2 z-30 w-[min(92vw,360px)] -translate-x-1/2 rounded-[28px] p-1 md:hidden"
     >
-      <div className="grid grid-cols-5 items-center px-1.5 py-1">
+      <div className="grid grid-cols-5 items-center gap-0.5">
         <button
           type="button"
           onClick={onSelectInbox}
-          className={`relative flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10.5px] transition ${
+          aria-current={inboxActive ? "page" : undefined}
+          className={`relative flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[0.6875rem] leading-tight transition ${
             inboxActive
-              ? "font-semibold text-[var(--md-accent)]"
+              ? "bg-[var(--md-selected)]/80 font-semibold text-[var(--md-accent)]"
               : "text-[var(--md-text-2)] hover:text-[var(--md-text)]"
           }`}
         >
           <span className="relative">
             <InboxIcon className="h-[18px] w-[18px]" />
             {inboxUnread > 0 && (
-              <span className="absolute -right-2.5 -top-1.5 inline-flex min-w-[16px] items-center justify-center rounded-full bg-[var(--md-accent)] px-1 text-[9.5px] font-semibold leading-[15px] text-white tabular-nums">
+              <span
+                style={{ backgroundColor: "var(--md-danger-fill)" }}
+                className="absolute -right-3 -top-2 inline-flex min-w-[18px] items-center justify-center rounded-full px-1 py-0.5 text-[0.6875rem] font-semibold leading-none text-white tabular-nums"
+              >
                 {inboxUnread > 99 ? "99+" : inboxUnread}
               </span>
             )}
@@ -62,9 +67,10 @@ export function MobileBottomBar({
         <button
           type="button"
           onClick={onSelectStarred}
-          className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10.5px] transition ${
+          aria-current={starredActive ? "page" : undefined}
+          className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[0.6875rem] leading-tight transition ${
             starredActive
-              ? "font-semibold text-[var(--md-accent)]"
+              ? "bg-[var(--md-selected)]/80 font-semibold text-[var(--md-accent)]"
               : "text-[var(--md-text-2)] hover:text-[var(--md-text)]"
           }`}
         >
@@ -76,9 +82,9 @@ export function MobileBottomBar({
           type="button"
           onClick={onOpenCompose}
           aria-label={tr("mobile.navCompose")}
-          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10.5px] font-medium text-[var(--md-primary-fg)]"
+          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[0.6875rem] font-medium text-[var(--md-primary-fg)]"
         >
-          <span className="inline-flex h-9 w-12 items-center justify-center rounded-full bg-[var(--md-primary)] text-[var(--md-primary-fg)] shadow-xs transition active:scale-95">
+          <span className="inline-flex h-10 w-12 items-center justify-center rounded-full bg-[var(--md-primary)] text-[var(--md-primary-fg)] shadow-xs transition active:scale-95">
             <ComposeIcon className="h-4 w-4" />
           </span>
         </button>
@@ -86,9 +92,10 @@ export function MobileBottomBar({
         <button
           type="button"
           onClick={onOpenDrawer}
-          className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10.5px] transition ${
-            drawerOpen || Boolean(activeAccountId)
-              ? "font-semibold text-[var(--md-accent)]"
+          aria-current={accountsActive ? "page" : undefined}
+          className={`flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[0.6875rem] leading-tight transition ${
+            accountsActive
+              ? "bg-[var(--md-selected)]/80 font-semibold text-[var(--md-accent)]"
               : "text-[var(--md-text-2)] hover:text-[var(--md-text)]"
           }`}
         >
@@ -99,7 +106,7 @@ export function MobileBottomBar({
         <button
           type="button"
           onClick={onOpenSettings}
-          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-xl px-1 text-[10.5px] text-[var(--md-text-2)] transition hover:text-[var(--md-text)]"
+          className="flex min-h-[44px] min-w-[44px] flex-col items-center justify-center gap-0.5 rounded-[22px] px-1 text-[0.6875rem] leading-tight text-[var(--md-text-2)] transition hover:text-[var(--md-text)]"
         >
           <SettingsIcon className="h-[18px] w-[18px]" />
           <span className="truncate">{tr("mobile.navSettings")}</span>

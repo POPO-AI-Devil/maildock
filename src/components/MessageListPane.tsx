@@ -118,7 +118,7 @@ export function MessageListPane({
               onClick={onToggleCheckAll}
               title={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
               aria-label={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
-              className="-ml-2 inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:ml-0 md:min-h-0 md:min-w-0"
+              className="-ml-2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:ml-0 md:min-h-[28px] md:min-w-[28px]"
             >
               {allChecked ? (
                 <CheckSquareIcon className="h-4 w-4 text-[var(--md-selected-bar)]" />
@@ -126,7 +126,7 @@ export function MessageListPane({
                 <SquareIcon className="h-4 w-4" />
               )}
             </button>
-            <h2 className="truncate text-[13px] font-semibold tracking-apple text-[var(--md-text)]">
+            <h2 className="truncate text-[0.8125rem] font-semibold tracking-apple text-[var(--md-text)]">
               {title}
             </h2>
           </div>
@@ -135,7 +135,7 @@ export function MessageListPane({
               <button
                 type="button"
                 onClick={onClearAccountFilter}
-                className="inline-flex min-h-[40px] items-center rounded-md px-2 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)] md:min-h-0 md:px-1.5 md:py-0.5"
+                className="inline-flex min-h-[44px] items-center rounded-md px-2 text-[0.6875rem] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)] md:min-h-[28px] md:px-1.5 md:py-0.5"
               >
                 {tr("list.allAccounts")}
               </button>
@@ -148,12 +148,12 @@ export function MessageListPane({
 
         {/* Thread / Message view switch */}
         <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[11px]">
+          <div className="inline-flex items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[0.6875rem]">
             <button
               type="button"
               onClick={() => onChangeGroupMode("thread")}
               aria-pressed={groupMode === "thread"}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
                 groupMode === "thread"
                   ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
                   : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
@@ -166,7 +166,7 @@ export function MessageListPane({
               type="button"
               onClick={() => onChangeGroupMode("message")}
               aria-pressed={groupMode === "message"}
-              className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-medium transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
                 groupMode === "message"
                   ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
                   : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
@@ -182,7 +182,7 @@ export function MessageListPane({
               type="button"
               disabled={loadingOlder}
               onClick={onLoadOlder}
-              className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] disabled:opacity-50"
+              className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] disabled:opacity-50 md:min-h-[28px] md:px-2"
             >
               {loadingOlder && <LoaderIcon className="h-3 w-3" />}
               <span>{loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}</span>
@@ -191,7 +191,7 @@ export function MessageListPane({
         </div>
 
         {checkedIds.size > 0 ? (
-          <div className="flex items-center justify-between rounded-lg border border-[var(--md-selected-bar)]/40 bg-[var(--md-selected)] px-2.5 py-1.5 text-[11px]">
+          <div className="flex items-center justify-between rounded-[10px] border border-[var(--md-selected-bar)]/40 bg-[var(--md-selected)] px-2.5 py-1.5 text-[0.6875rem]">
             <span className="tabular-nums font-semibold text-[var(--md-text)]">
               {tr("list.selectedPrefix")} {checkedIds.size} {tr("list.countUnit")}
             </span>
@@ -201,7 +201,7 @@ export function MessageListPane({
                 onClick={() => onBatchAction("markRead")}
                 title={tr("list.batchMarkRead")}
                 aria-label={tr("list.batchMarkRead")}
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0 md:min-w-0"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px] md:min-w-[28px]"
               >
                 <MailOpenIcon className="h-3.5 w-3.5" />
               </button>
@@ -210,7 +210,7 @@ export function MessageListPane({
                 onClick={() => onBatchAction("archive")}
                 title={tr("list.batchArchive")}
                 aria-label={tr("list.batchArchive")}
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-0 md:min-w-0"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md px-1.5 py-0.5 text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px] md:min-w-[28px]"
               >
                 <ArchiveIcon className="h-3.5 w-3.5" />
               </button>
@@ -220,7 +220,7 @@ export function MessageListPane({
                 title={tr("list.batchTrash")}
                 aria-label={tr("list.batchTrash")}
                 style={{ color: "var(--md-danger-text)" }}
-                className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md px-1.5 py-0.5 transition hover:bg-[var(--md-danger-bg)] md:min-h-0 md:min-w-0"
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md px-1.5 py-0.5 transition hover:bg-[var(--md-danger-bg)] md:min-h-[28px] md:min-w-[28px]"
               >
                 <TrashIcon className="h-3.5 w-3.5" />
               </button>
@@ -241,7 +241,7 @@ export function MessageListPane({
                   key={chip.id}
                   type="button"
                   onClick={() => onChangeQuickFilter(chip.id)}
-                  className={`inline-flex min-h-[40px] shrink-0 items-center rounded-full px-3 text-[11.5px] font-medium transition md:min-h-0 md:px-2.5 md:py-0.5 md:text-[11px] ${
+                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3 text-[0.75rem] font-medium transition md:min-h-[28px] md:px-2.5 md:py-0.5 md:text-[0.6875rem] ${
                     active
                       ? "bg-[var(--md-primary)] text-[var(--md-primary-fg)]"
                       : "bg-[var(--md-surface-2)] text-[var(--md-text-2)] hover:text-[var(--md-text)]"
@@ -256,7 +256,7 @@ export function MessageListPane({
       </div>
 
       {/* Scrollable Message Rows */}
-      <div className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto overflow-x-hidden">
+      <div className="flex-1 divide-y divide-[var(--md-border-soft)] overflow-y-auto overflow-x-hidden pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0">
         {loading && messages.length === 0 ? (
           <div className="p-6 text-center text-[12px] text-[var(--md-text-3)]">
             {tr("list.loading")}
@@ -277,7 +277,7 @@ export function MessageListPane({
               <button
                 type="button"
                 onClick={onOpenWizard}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg bg-[var(--md-primary)] px-4 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-0 md:px-3.5"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] bg-[var(--md-primary)] px-4 py-1.5 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[32px] md:px-3.5"
               >
                 <PlusIcon className="h-3.5 w-3.5" />
                 <span>{tr("list.addFirstAccount")}</span>
@@ -298,12 +298,21 @@ export function MessageListPane({
             return (
               <div
                 key={msg.id}
+                role="button"
+                tabIndex={0}
                 onClick={() => onSelectMessage(msg)}
+                onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectMessage(msg);
+                  }
+                }}
                 style={{
                   paddingTop: "var(--md-list-row-py)",
                   paddingBottom: "var(--md-list-row-py)",
                 }}
-                className={`group relative cursor-pointer border-l-[3px] px-3 transition ${
+                className={`group relative cursor-pointer border-l-[3px] px-3 transition focus-visible:-outline-offset-[3px] ${
                   selected
                     ? "border-l-[var(--md-selected-bar)] bg-[var(--md-selected)]"
                     : "border-l-transparent hover:bg-[var(--md-hover)]"
@@ -318,10 +327,12 @@ export function MessageListPane({
                         e.stopPropagation();
                         onToggleCheck(msg.id);
                       }}
-                      className={`-ml-2 inline-flex min-h-[40px] min-w-[40px] shrink-0 items-center justify-center transition md:ml-0 md:min-h-0 md:min-w-0 ${
+                      className={`md-touch-visible -ml-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md transition md:-ml-1 md:min-h-[28px] md:min-w-[28px] ${
                         checked
-                          ? "text-[var(--md-selected-bar)]"
-                          : "text-[var(--md-text-3)] opacity-75 md:opacity-0 md:group-hover:opacity-100"
+                          ? "text-[var(--md-selected-bar)] opacity-100"
+                          : selected
+                            ? "text-[var(--md-text-2)] opacity-100"
+                            : "text-[var(--md-text-3)] opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                       }`}
                       aria-label={tr("list.selectMessage")}
                     >
@@ -348,7 +359,7 @@ export function MessageListPane({
                       {senderLabel}
                     </span>
                     {groupMode === "thread" && threadCount > 1 && (
-                      <span className="shrink-0 rounded-full border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0 text-[10px] font-semibold tabular-nums text-[var(--md-text-2)]">
+                      <span className="shrink-0 rounded-full border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0 text-[0.6875rem] font-semibold tabular-nums text-[var(--md-text-2)]">
                         {threadCount}
                       </span>
                     )}
@@ -390,16 +401,18 @@ export function MessageListPane({
                         e.stopPropagation();
                         onToggleStar(msg);
                       }}
-                      className="-mr-2 inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-md p-0.5 transition hover:bg-[var(--md-hover)] md:mr-0 md:min-h-0 md:min-w-0"
+                      className="-mr-2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-md p-0.5 transition hover:bg-[var(--md-hover)] md:-mr-1 md:min-h-[28px] md:min-w-[28px]"
                       aria-label={msg.isStarred ? tr("list.unstar") : tr("list.star")}
                     >
                       <StarIcon
                         filled={msg.isStarred}
                         style={msg.isStarred ? { color: "var(--md-star)" } : undefined}
-                        className={`h-3.5 w-3.5 ${
+                        className={`md-touch-visible h-3.5 w-3.5 transition-opacity ${
                           msg.isStarred
-                            ? ""
-                            : "text-[var(--md-text-3)] opacity-75 md:opacity-0 md:group-hover:opacity-100"
+                            ? "opacity-100"
+                            : selected
+                              ? "text-[var(--md-text-2)] opacity-100"
+                              : "text-[var(--md-text-3)] opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
                         }`}
                       />
                     </button>

@@ -148,25 +148,25 @@ export function BillSyncBanner({
       {/* Extracted fields grid */}
       <div className="mt-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-4">
         <div className="min-w-0">
-          <div className="text-[10.5px] text-[var(--md-text-3)]">{tr("bill.merchant")}</div>
+          <div className="text-[0.6875rem] text-[var(--md-text-3)]">{tr("bill.merchant")}</div>
           <div className="truncate font-semibold text-[var(--md-text)]">
             {bill.merchant || bill.vendor || tr("bill.unknownMerchant")}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10.5px] text-[var(--md-text-3)]">{tr("bill.amount")}</div>
+          <div className="text-[0.6875rem] text-[var(--md-text-3)]">{tr("bill.amount")}</div>
           <div className="truncate tabular-nums font-semibold text-[var(--md-text)]">
             {bill.formattedAmount ?? (bill.amount !== null ? String(bill.amount) : "-")}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10.5px] text-[var(--md-text-3)]">{tr("bill.currency")}</div>
+          <div className="text-[0.6875rem] text-[var(--md-text-3)]">{tr("bill.currency")}</div>
           <div className="truncate font-medium text-[var(--md-text-2)]">
             {bill.currency || "-"}
           </div>
         </div>
         <div className="min-w-0">
-          <div className="text-[10.5px] text-[var(--md-text-3)]">{tr("bill.date")}</div>
+          <div className="text-[0.6875rem] text-[var(--md-text-3)]">{tr("bill.date")}</div>
           <div className="truncate tabular-nums font-medium text-[var(--md-text-2)]">
             {bill.billingDate || tr("bill.unknownDate")}
           </div>
@@ -178,7 +178,7 @@ export function BillSyncBanner({
         <button
           type="button"
           onClick={handleExportJson}
-          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0 md:py-1"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px] md:py-1"
         >
           <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
           <span>{tr("bill.exportJson")}</span>
@@ -187,7 +187,7 @@ export function BillSyncBanner({
         <button
           type="button"
           onClick={handleExportCsv}
-          className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-1.5 text-[12px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-0 md:py-1"
+          className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px] md:py-1"
         >
           <DownloadIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
           <span>{tr("bill.exportCsv")}</span>
@@ -201,7 +201,7 @@ export function BillSyncBanner({
                 borderColor: "var(--md-ok-border)",
                 color: "var(--md-ok-text)",
               }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[12px] font-medium md:min-h-0 md:py-1"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-3 py-1.5 text-[0.75rem] font-medium md:min-h-[30px] md:py-1"
             >
               <CheckCircleIcon className="h-3.5 w-3.5" />
               <span>{tr("bill.synced")}</span>
@@ -211,7 +211,7 @@ export function BillSyncBanner({
               type="button"
               disabled={isPushing}
               onClick={() => void handlePushToFinanceTracker()}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:min-h-0 md:py-1"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 md:min-h-[30px] md:py-1"
             >
               <UploadCloudIcon className="h-3.5 w-3.5" />
               <span>{isPushing ? tr("bill.syncing") : tr("bill.syncButton")}</span>

@@ -457,11 +457,15 @@ export function buildSandboxedEmailDocument(
   :root {
     color-scheme: ${scheme};
   }
+  html {
+    font-size: 100%;
+    -webkit-text-size-adjust: 100%;
+  }
   body {
     margin: 0;
     padding: 16px;
     font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Helvetica Neue", sans-serif;
-    font-size: 14px;
+    font-size: 0.875rem;
     line-height: 1.65;
     color: ${tokens.text};
     background: ${tokens.surface};
@@ -478,7 +482,7 @@ export function buildSandboxedEmailDocument(
     border-radius: 6px;
     background: ${tokens.surface2};
     color: ${tokens.text2};
-    font-size: 12px;
+    font-size: 0.75rem;
   }
   blockquote {
     margin: 8px 0;

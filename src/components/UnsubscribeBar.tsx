@@ -34,7 +34,7 @@ export function UnsubscribeBar({
             href={httpsOpt.url}
             target="_blank"
             rel="noopener noreferrer nofollow"
-            className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)]"
+            className="inline-flex min-h-[44px] items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)] md:min-h-[28px]"
           >
             {tr("unsubscribe.httpsBtn")}
           </a>
@@ -44,14 +44,14 @@ export function UnsubscribeBar({
             <button
               type="button"
               onClick={() => onComposeMailto(mailtoOpt.email, mailtoOpt.subject)}
-              className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)]"
+              className="inline-flex min-h-[44px] items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)] md:min-h-[28px]"
             >
               {tr("unsubscribe.mailtoBtn")}
             </button>
           ) : (
             <a
               href={mailtoOpt.url}
-              className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)]"
+              className="inline-flex min-h-[44px] items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] font-medium text-[var(--md-text)] transition hover:border-[var(--md-accent)] hover:bg-[var(--md-hover)] md:min-h-[28px]"
             >
               {tr("unsubscribe.mailtoBtn")}
             </a>

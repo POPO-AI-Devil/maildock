@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ClientAttachment } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
@@ -39,6 +39,19 @@ function AttachmentPreviewContent({
   const tr = getTranslator(locale);
   const [zoom, setZoom] = useState(1);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [onClose]);
+
   const previewUrl = `/api/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(
     attachment.id
   )}/preview`;
@@ -59,7 +72,7 @@ function AttachmentPreviewContent({
         aria-modal="true"
         aria-labelledby="attachment-preview-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
+        className="md-glass-panel flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -69,11 +82,11 @@ function AttachmentPreviewContent({
             <div className="min-w-0">
               <h2
                 id="attachment-preview-title"
-                className="truncate text-[14px] font-semibold tracking-apple text-[var(--md-text)]"
+                className="truncate text-[0.875rem] font-semibold tracking-apple text-[var(--md-text)]"
               >
                 {attachment.filename}
               </h2>
-              <div className="text-[11px] text-[var(--md-text-3)]">
+              <div className="text-[0.6875rem] text-[var(--md-text-3)]">
                 {tr("preview.title")} · {attachment.mimeType}
               </div>
             </div>
@@ -85,21 +98,21 @@ function AttachmentPreviewContent({
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.max(0.4, Number((z - 0.25).toFixed(2))))}
-                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
                 >
                   {tr("preview.zoomOut")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoom(1)}
-                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
                 >
                   {tr("preview.fit")}
                 </button>
                 <button
                   type="button"
                   onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
-                  className="rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[12px] text-[var(--md-text)] transition hover:bg-[var(--md-hover)]"
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-1 text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[30px]"
                 >
                   {tr("preview.zoomIn")}
                 </button>
@@ -109,7 +122,7 @@ function AttachmentPreviewContent({
             <a
               href={downloadUrl}
               download={attachment.filename}
-              className="inline-flex items-center gap-1.5 rounded-lg bg-[var(--md-primary)] px-3 py-1 text-[12px] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)]"
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3 py-1 text-[0.75rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] md:min-h-[30px]"
             >
               <DownloadIcon className="h-3.5 w-3.5" />
               <span>{tr("preview.download")}</span>
@@ -119,7 +132,7 @@ function AttachmentPreviewContent({
               type="button"
               onClick={onClose}
               aria-label={tr("common.close")}
-              className="rounded-lg p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[32px] md:min-w-[32px]"
             >
               <CloseIcon className="h-4 w-4" />
             </button>

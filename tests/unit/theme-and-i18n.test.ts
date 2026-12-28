@@ -111,11 +111,13 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
       expect(globalsCss).toContain(`--md-badge-sky-text: ${def.badges.qq.text}`);
     }
 
-    // Spot-check key approved hex colors
+    // Spot-check key WCAG-calibrated theme hex colors
     expect(THEMES["paper-light"].tokens.bg).toBe("#ffffff");
-    expect(THEMES["rose-pine-dawn"].tokens.accent).toBe("#b4637a");
-    expect(THEMES["catppuccin-latte"].tokens.selectedBar).toBe("#7287fd");
+    expect(THEMES["paper-light"].tokens.accent).toBe("#0062ce");
+    expect(THEMES["rose-pine-dawn"].tokens.accent).toBe("#9e445e");
+    expect(THEMES["catppuccin-latte"].tokens.selectedBar).toBe("#3755fc");
     expect(THEMES["arc-frost"].tokens.sidebar).toBe("#eceff4");
+    expect(THEMES["arc-frost"].tokens.accent).toBe("#3e5f87");
     expect(THEMES["graphite-dark"].tokens.bg).toBe("#111317");
     expect(THEMES["catppuccin-mocha"].tokens.primary).toBe("#cba6f7");
     expect(THEMES["tokyo-night"].tokens.surface).toBe("#1f2335");
@@ -438,7 +440,7 @@ describe("API /api/messages/[id]/body?theme=... Allowlist Security", () => {
     const dawnHtml = await dawnRes.text();
     expect(dawnHtml).toContain('data-theme="rose-pine-dawn"');
     expect(dawnHtml).toContain("background: #fffaf3");
-    expect(dawnHtml).toContain("color: #575279");
+    expect(dawnHtml).toContain("color: #494468");
 
     // 3. CSS-injection attempt strictly falls back to paper-light and is never echoed
     const injectedTheme = encodeURIComponent("tokyo-night;}body{background:url(//attacker.evil)}");
