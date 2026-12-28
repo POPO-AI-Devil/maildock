@@ -88,9 +88,10 @@ function runEarlyInitInVm(
   return { root, store, classes, events };
 }
 
-describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", () => {
-  it("defines 6 Apple-curated themes (4 featured light + 2 classic dark) with ambient preview metadata", () => {
+describe("v2.2.0 Apple 7-Theme Roster, Legacy Migration & Liquid Glass System", () => {
+  it("defines 7 Apple-curated themes (5 featured light + 2 classic dark, including Classic Mono) with ambient preview metadata", () => {
     expect(THEME_IDS).toEqual([
+      "mono-light",
       "paper-light",
       "rose-pine-dawn",
       "arc-frost",
@@ -99,6 +100,7 @@ describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", 
       "tokyo-night",
     ]);
     expect(LIGHT_THEMES.map((t) => t.id)).toEqual([
+      "mono-light",
       "paper-light",
       "rose-pine-dawn",
       "arc-frost",
@@ -106,6 +108,8 @@ describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", 
     ]);
     expect(DARK_THEMES.map((t) => t.id)).toEqual(["graphite-dark", "tokyo-night"]);
 
+    expect(THEMES["mono-light"].nameZh).toBe("经典黑白");
+    expect(THEMES["mono-light"].nameEn).toBe("Classic Mono");
     expect(THEMES["paper-light"].nameZh).toBe("晴空浅白");
     expect(THEMES["paper-light"].nameEn).toBe("Apple Cloud");
     expect(THEMES["rose-pine-dawn"].nameZh).toBe("暖纸柔光");
@@ -195,6 +199,19 @@ describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", 
         res.events.indexOf(`setItem:maildock_theme=${target}`)
       );
     }
+
+    // 1b. Classic Mono (mono-light) boots directly with zero flicker and light scheme
+    const monoBoot = runEarlyInitInVm({
+      maildock_theme: "mono-light",
+      "maildock.glass": "crystal",
+      "maildock.backdrop": "aurora",
+    });
+    expect(monoBoot.root.dataset.theme).toBe("mono-light");
+    expect(monoBoot.root.dataset.scheme).toBe("light");
+    expect(monoBoot.root.style.colorScheme).toBe("light");
+    expect(monoBoot.classes.has("dark")).toBe(false);
+    expect(monoBoot.root.dataset.glass).toBe("crystal");
+    expect(monoBoot.root.dataset.backdrop).toBe("aurora");
 
     // 2. Storage write error on legacy migration never prevents glass/locale/density DOM setup
     const quotaFail = runEarlyInitInVm(
@@ -522,8 +539,9 @@ describe("API /api/messages/[id]/body Legacy Theme Allowlist Migration", () => {
     env.cleanup();
   });
 
-  it("maps legacy theme query params to the 6 Apple themes and safely rejects malicious values", async () => {
+  it("maps legacy theme query params to the 7 Apple themes (including mono-light) and safely rejects malicious values", async () => {
     const cases: Array<[string, string]> = [
+      ["mono-light", "mono-light"],
       ["apple-mint", "apple-mint"],
       ["catppuccin-latte", "apple-mint"],
       ["catppuccin-mocha", "tokyo-night"],

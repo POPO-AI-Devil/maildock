@@ -167,7 +167,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
         {isDark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
       </button>
 
-      {/* 6-Theme Apple Palette Picker Trigger */}
+      {/* 7-Theme Apple Palette Picker Trigger */}
       <button
         ref={triggerRef}
         type="button"

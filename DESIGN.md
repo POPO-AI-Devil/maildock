@@ -1,17 +1,17 @@
 ---
 name: Maildock
-description: Multi-account secure email workbench combining Apple HIG Plan 1 Liquid Glass Soft Ambient Islands with 6 curated Apple themes (4 light + 2 dark).
+description: Multi-account secure email workbench combining Apple HIG Plan 1 Liquid Glass Soft Ambient Islands with 7 curated Apple themes (5 light + 2 dark, including Classic Mono).
 colors:
   canvas-light: "#ffffff"
-  sidebar-light: "#f5f6f9"
-  list-light: "#fbfcfe"
-  grouped-light: "#f2f3f8"
-  selected-light: "#e8f1ff"
+  sidebar-light: "#f6f8fb"
+  list-light: "#fcfdfe"
+  grouped-light: "#f4f6fa"
+  selected-light: "#ebf3ff"
   text-primary-light: "#18181b"
-  text-secondary-light: "#484852"
-  text-tertiary-light: "#5e5e68"
-  accent-light: "#0062ce"
-  primary-light: "#0068da"
+  text-secondary-light: "#484a54"
+  text-tertiary-light: "#5e616c"
+  accent-light: "#0062cc"
+  primary-light: "#006be0"
   danger-fill-light: "#d92d20"
   ok-text-light: "#046c4e"
   warn-text-light: "#8a4600"
@@ -119,29 +119,34 @@ components:
 
 Maildock is an **Operate-mode** multi-pane security-first email workbench for managing multiple mailboxes (163, Gmail, QQ, iCloud, Outlook, corporate IMAP/SMTP) in a single distraction-free interface. Familiarity, legibility, and zero-mistake ergonomics take priority over decorative novelty: the chrome floats gently over a scheme-adaptive ambient backdrop so senders, subjects, account badges, and message bodies command immediate attention.
 
-Visual identity is anchored by three deliberate constants that survive every theme switch: the fixed Apple-blue Squircle brand mark (`BrandLogo.tsx` and `icon.svg`), **6 curated Apple-style themes (4 featured light + 2 classic dark)** with zero-FOUC early boot and seamless legacy migration, and 7 anti-collision account badge palettes that prevent replying from the wrong mailbox.
+Visual identity is anchored by three deliberate constants that survive every theme switch: the fixed Apple-blue Squircle brand mark (`BrandLogo.tsx` and `icon.svg`), **7 curated Apple-style themes (5 featured light + 2 classic dark, including Classic Mono)** with zero-FOUC early boot and seamless legacy migration, and 7 anti-collision account badge palettes that prevent replying from the wrong mailbox.
 
 **Key Characteristics:**
 - **Operate-Mode Precision**: High-signal three-pane desktop split view (`Sidebar` + `MessageListPane` + `MessageReaderPane`) with crisp keyboard navigation, tabular counts, and instant state feedback.
-- **4-Tier Glass Material System + 4 Adaptive Ambient Backdrops**: Users switch effortlessly between `liquid` (Liquid 2.0 default with layered translucency & 4-edge specular rim), `crystal` (ultra-clear refraction with dual crystal highlight & aurora ribbon), `mica` (Mica 2.0 frosted diffusion), and `solid` (pure opaque surfaces), paired with 4 light/dark-adaptive backdrops (`aurora`, `sky`, `prism`, `nebula`), with automatic solid degradation under `prefers-reduced-transparency: reduce`.
-- **WCAG >= 4.5:1 Across Every Theme, Material & Backdrop**: All 6 Apple themes use Apple Vibrant Ink calibration in translucent modes and are CI-guarded across solid surfaces and worst-case dual-orb hotspots across `liquid`, `crystal`, and `mica` × all 4 backdrops so text, accents, destructive fills, and provider badges never drop below `4.5:1` (and star icons never drop below `3.0:1`).
+- **4-Tier Glass Material System + 4 Adaptive Ambient Backdrops**: Users switch effortlessly between `liquid` (Liquid 2.0 default with layered translucency & 4-edge specular rim), `crystal` (ultra-clear refraction with dual crystal highlight & aurora ribbon), `mica` (Mica 2.0 frosted diffusion), and `solid` (pure opaque surfaces), paired with 4 high-key light / dark-adaptive backdrops (`aurora`, `sky`, `prism`, `nebula`), with automatic solid degradation under `prefers-reduced-transparency: reduce`.
+- **WCAG >= 4.5:1 Across Every Theme, Material & Backdrop**: All 7 Apple themes use tiered Apple Vibrant Ink calibration (`mica` / `liquid` / `crystal`) in translucent modes and are CI-guarded across solid surfaces and worst-case ribbon + dual-orb + `saturate`/`brightness` + sheen hotspots across `liquid`, `crystal`, and `mica` × all 4 backdrops so text, accents, destructive fills, and provider badges never drop below `4.5:1` (and star icons never drop below `3.0:1`).
 - **4-Layer GPU Cap & Zero Glass-on-Glass**: Desktop persists at most 4 `backdrop-filter` islands (Top Bar, Sidebar, Message List, Message Reader shell); interior controls use translucent `rgba()` variables without nested blur, and all popovers/modals/toasts use crisp opaque surfaces.
 - **Touch, Pointer, and Keyboard Parity**: No core action hides exclusively behind `:hover`; every interactive control meets platform hit-target minimums and displays a clear `:focus-visible` ring.
 
 ## Colors
 
-Maildock v2.2.0 ships **6 curated Apple-style semantic themes** (**4 featured light + 2 classic dark**) synchronized 1:1 between `src/lib/themes.ts`, `src/app/globals.css`, and the sandboxed email iframe in `src/lib/security/email-sanitizer.ts`.
+Maildock ships **7 curated Apple-style semantic themes** (**5 featured light + 2 classic dark**) synchronized 1:1 between `src/lib/themes.ts`, `src/app/globals.css`, and the sandboxed email iframe in `src/lib/security/email-sanitizer.ts`.
 
-### Theme Roster (WCAG 2.1 >= 4.5:1 Calibrated · Solid + Liquid + Mica)
+### Theme Roster (WCAG 2.1 >= 4.5:1 Calibrated · Solid + Mica + Liquid + Crystal)
 
-| Theme ID | Display Name (ZH / EN) | Scheme | Canvas (`--md-bg`) | Accent / Selected Bar | Primary Fill / Text | Danger Fill (`#fff` text) |
+| Theme ID | Display Name (ZH / EN) | Scheme | Canvas (`--md-bg`) | Accent / Selected Bar (Solid / Liquid / Crystal) | Primary Fill / Text | Danger Fill (`#fff` text) |
 | --- | --- | --- | --- | --- | --- | --- |
-| `paper-light` *(default)* | 晴空浅白 / Apple Cloud | Light | `#ffffff` | `#0062ce` | `#0068da` / `#ffffff` | `#d92d20` |
-| `rose-pine-dawn` | 暖纸柔光 / Apple Warm Paper | Light | `#fffaf3` | `#9c3f5a` | `#9c3f5a` / `#fffaf3` | `#c8324a` |
-| `arc-frost` | 冰川晨雾 / Apple Glacier | Light | `#ffffff` | `#355b88` | `#2c3442` / `#ffffff` | `#c93640` |
-| `apple-mint` | 青提薄荷 / Apple Mint Mist | Light | `#ffffff` | `#046c56` | `#046c56` / `#ffffff` | `#cc2f3b` |
-| `graphite-dark` | 石墨深空 / Apple Space Gray | Dark | `#111317` | `#52a9ff` | `#0974df` / `#ffffff` | `#d83b31` |
-| `tokyo-night` | 午夜靛蓝 / Apple Midnight | Dark | `#161824` | `#7aa2f7` | `#7aa2f7` / `#11131e` | `#d63b52` |
+| `mono-light` | 经典黑白 / Classic Mono | Light | `#ffffff` | `#18181b` / `#18181b` / `#18181b` | `#18181b` / `#ffffff` | `#d92d20` |
+| `paper-light` *(default)* | 晴空浅白 / Apple Cloud | Light | `#ffffff` | `#0062cc` / `#0062cc` / `#005cc5` | `#006be0` / `#ffffff` | `#d92d20` |
+| `rose-pine-dawn` | 暖纸柔光 / Apple Warm Paper | Light | `#fffaf3` | `#9c3f5a` / `#78243e` / `#78243e` | `#9c3f5a` / `#fffaf3` | `#c8324a` |
+| `arc-frost` | 冰川晨雾 / Apple Glacier | Light | `#ffffff` | `#2864a8` / `#2864a8` / `#2660a2` | `#2561a3` / `#ffffff` | `#c93640` |
+| `apple-mint` | 青提薄荷 / Apple Mint Mist | Light | `#ffffff` | `#0a765b` / `#097358` / `#076e54` | `#0a785c` / `#ffffff` | `#cc2f3b` |
+| `graphite-dark` | 石墨深空 / Apple Space Gray | Dark | `#111317` | `#52a9ff` / `#9ed4ff` / `#9ed4ff` | `#0974df` / `#ffffff` | `#d83b31` |
+| `tokyo-night` | 午夜靛蓝 / Apple Midnight | Dark | `#161824` | `#7aa2f7` / `#b0ceff` / `#b0ceff` | `#7aa2f7` / `#11131e` | `#d63b52` |
+
+### Classic Mono (`mono-light`) Zero-Cast Silver Mist Specification
+- **Strict Achromatic Formula (`R === G === B`)**: All ambient canvas stops (`#e5e5e5 → #f7f7f7 → #e2e2e2`), radial orbs (`rgba(196,196,196,0.56)`, `rgba(218,218,218,0.52)`, `rgba(178,178,178,0.48)`), and aurora ribbon stops (`rgba(186,186,186,0.28)` → `rgba(216,216,216,0.24)`) enforce `R === G === B` so W3C `backdrop-filter: saturate(200%–220%)` produces zero blue or yellow color cast.
+- **Graphite Charcoal Accent & Gallery Anti-Collision Badges**: Core accents and primary buttons use `#18181b` (`17.72:1` on `#ffffff`, `>= 12.60:1` across all 4 translucent backdrops), stars retain warm amber (`#b45309` / `#a14b06` / `#9a4706`), and all 7 multi-account anti-collision badges use low-saturation high-contrast gallery tints (`>= 4.83:1`).
 
 ### Zero-Breakage Legacy Theme Migration
 Stored user preferences and `/api/messages/[id]/body?theme=...` queries strictly allowlist and transparently migrate removed legacy theme IDs with zero prototype pollution:
@@ -158,7 +163,7 @@ Stored user preferences and `/api/messages/[id]/body?theme=...` queries strictly
 - **Anti-Collision Account Badges** (`emerald`, `coral`, `sky`, `amber`, `violet`, `cyan`, `slate`): Distinct per-theme tinted pills where every foreground/background pair passes `>= 4.5:1`, synchronized with `src/lib/presets.ts`.
 
 ### Named Rules
-**The Universal 4.5:1 Floor Rule.** Every readable text token, accent link, selection bar, alert label, destructive button fill, and provider badge in all 6 themes must pass WCAG 2.1 `>= 4.5:1` across solid, Liquid Glass, and Mica surfaces as verified automatically by `tests/unit/theme-contrast.test.ts`.
+**The Universal 4.5:1 Floor Rule.** Every readable text token, accent link, selection bar, alert label, destructive button fill, and provider badge in all 7 themes must pass WCAG 2.1 `>= 4.5:1` across solid, Mica, Liquid Glass, and Crystal surfaces as verified automatically by `tests/unit/theme-contrast.test.ts`.
 
 **The Fixed Squircle Rule.** Never bind `BrandLogo` or `icon.svg` to `--md-primary` or `--md-accent`; brand chrome stays Apple blue across all themes.
 
@@ -194,7 +199,7 @@ Persisted in `localStorage` under `maildock.glass` / `maildock.backdrop` (and sy
 
 1. **`data-glass="liquid"` (Default · Liquid 2.0)**:
    - **Layered Translucency Gradient**: Top Bar `46% / 48%`, Sidebar `50% / 52%`, Message List `62% / 64%`, Message Reader Shell `80% / 82%` (light / dark), paired with 4-edge Specular Rim (`--md-glass-specular`), top glossy Sheen (`--md-glass-sheen`), and scheme-calibrated `backdrop-filter` (`blur(24–26px) saturate(195–200%) brightness(1.04–1.05)` light / `saturate(170–175%) brightness(0.92–0.94)` dark).
-   - **Vibrant Ink Calibration**: Translucent modes automatically elevate text, secondary, tertiary, accent, and star tokens per theme to guarantee WCAG `>= 4.5:1` (and `>= 3.0:1` for star icons) over worst-case ribbon + dual-orb + filter + sheen hotspots.
+   - **Tiered Vibrant Ink Calibration**: Translucent modes calibrate text, secondary, tertiary, accent, and star tokens per theme across `mica` / `liquid` / `crystal` tiers (paired with high-key luminous light backdrops) to preserve bright, airy hues in `mica` and default `liquid` while guaranteeing WCAG `>= 4.5:1` (and `>= 3.0:1` for star icons) over worst-case ribbon + dual-orb + filter + sheen hotspots.
    - **Glass-Aware Interior Controls**: Search input (`--md-glass-input`), selected states (`--md-glass-selected`), hover states (`--md-glass-hover`), and quick-reply footer (`--md-reader-footer-bg`) use pure `rgba()` translucency with **zero nested `backdrop-filter`**.
 2. **`data-glass="crystal"` (Crystal Clear · Ultra-Translucent)**:
    - **Ultra-Clear Gradient**: Top Bar `32% / 38%`, Sidebar `36% / 42%`, Message List `50% / 54%`, Message Reader Shell `72% / 74%` (light / dark), paired with dual-ring crystal refraction highlight, enhanced `.md-ambient-ribbon`, and scheme-calibrated `backdrop-filter` (`blur(20–22px) saturate(215–220%) brightness(1.06–1.08)` light / `saturate(175–180%) brightness(0.84–0.88)` dark to prevent dark-orb blowout).
@@ -204,7 +209,7 @@ Persisted in `localStorage` under `maildock.glass` / `maildock.backdrop` (and sy
    - Completely hides `.md-ambient-backdrop`, resets `.md-ambient-shell` to `var(--md-bg)`, strips all `backdrop-filter` / sheen, restores solid base ink tokens and solid interior control variables (`--md-surface`, `--md-sidebar`, `--md-list`, `--md-selected`, `--md-hover`).
 
 ### 4 Scheme-Adaptive Ambient Backdrops (`data-backdrop`)
-- **`aurora` *(default)***: Uses each of the 6 Apple themes' native high-energy diffuse aurora orbs and ribbon.
+- **`aurora` *(default)***: Uses each of the 7 Apple themes' native diffuse aurora orbs and ribbon (high-key luminous mist in light themes, strictly achromatic silver mist in `mono-light`, deep high-energy aurora in dark themes).
 - **`sky`**: Morning Sky (sky blue + warm peach sunrise in light; twilight indigo + horizon glow in dark).
 - **`prism`**: Liquid Prism (cyan/violet/rose prism glow in light; deep marine cyan + aurora magenta in dark).
 - **`nebula`**: Deep Nebula (violet starlight mist in light; cosmic indigo-cyan nebula in dark).
@@ -215,7 +220,7 @@ Persisted in `localStorage` under `maildock.glass` / `maildock.backdrop` (and sy
 - **Zero Glass-on-Glass Overlays**: `AnchoredPopover`, `SettingsModal`, `ComposeModal`, `AccountWizardModal`, `ThemePicker`, `ShortcutsModal`, `AttachmentPreviewModal`, `RecipientChipInput`, and `UndoSendToast` all render on opaque `--md-surface` / `--md-elevated` surfaces with `--md-shadow-popover` / `--md-shadow-modal`.
 
 ### Accessibility Media Query Fallbacks & Motion
-- `@media (prefers-reduced-transparency: reduce)`: Automatically hides `.md-ambient-backdrop`, sets `.md-ambient-shell` to solid `var(--md-bg)`, strips all `backdrop-filter` and sheen, restores all 6 themes' solid ink tokens, and maps interior control tokens back to solid fills.
+- `@media (prefers-reduced-transparency: reduce)`: Automatically hides `.md-ambient-backdrop`, sets `.md-ambient-shell` to solid `var(--md-bg)`, strips all `backdrop-filter` and sheen, restores all 7 themes' solid ink tokens, and maps interior control tokens back to solid fills.
 - `@media (prefers-contrast: more)`: Forces all translucent panel alphas to `>= 0.92` across light/dark `liquid`/`crystal`/`mica` and strengthens `--md-border`, `--md-border-soft`, `--md-separator`, and `--md-glass-border` (`0.50` solid line).
 - `@media (prefers-reduced-motion: reduce)`: Collapses all animation and transition durations to `0.01ms` and disables smooth scroll.
 - **Motion Grammar**: Unified Apple damping curve `--md-ease-apple: cubic-bezier(0.32, 0.72, 0, 1)` at `0.18s–0.28s`.
@@ -234,7 +239,8 @@ Concentric corner geometry follows `R_outer = R_inner + padding`:
 
 - **Ambient Backdrop (`AmbientBackdrop.tsx`)**: Zero-JS GPU-composited (`contain: strict`, no `will-change: transform`) diffuse canvas + aurora ribbon + 3 orbs driven purely by per-theme & per-backdrop CSS custom properties; auto-hidden in `solid` mode and `prefers-reduced-transparency`.
 - **Glass Style & Backdrop Picker (`GlassStylePicker.tsx`)**: Bilingual 4-tier visual card `radiogroup` (`Liquid Glass` / `Crystal Clear` / `Frosted Mica` / `Pure Solid`) in a 2×2 grid plus a 4-option `AmbientBackdropPicker` (`Soft Aurora` / `Morning Sky` / `Liquid Prism` / `Deep Nebula`) with live CSS-token previews, roving `tabIndex` keyboard navigation, `aria-disabled` focus preservation, and `44px` touch targets inside `SettingsModal`.
-- **Theme Picker (`ThemePicker.tsx`)**: Grouped `Featured Light (4)` + `Classic Dark (2)` high-contrast opaque popover (`--md-surface` + `--md-shadow-popover`, zero glass-on-glass) with ambient gradient preview strips, surface/accent chips, keyboard navigation, and `44px` mobile touch targets.
+- **Theme Picker (`ThemePicker.tsx`)**: Grouped `Featured Light (5)` + `Classic Dark (2)` high-contrast opaque popover (`--md-surface` + `--md-shadow-popover`, zero glass-on-glass) with ambient gradient preview strips, surface/accent chips, keyboard navigation, and `44px` mobile touch targets.
+- **Settings Appearance Theme Grid (`SettingsModal.tsx`)**: Renders the 5 light themes as a symmetric `1 featured full-width card (Classic Mono, sm:col-span-2) + 2×2 grid` and the 2 dark themes as a 2-column row inside the fixed `740×580px` modal.
 - **Apple Grouped Inset List (`.md-inset-group`, `.md-inset-row`, `.md-inset-section-title`)**: Used across `SettingsModal` tabs on `--md-grouped`.
 - **Apple Pill Switch (`.md-switch`)**: Unified `44px × 26px` rounded pill toggle with `::before` touch target expansion.
 - **Mobile Floating Capsule Tab Bar (`MobileBottomBar.tsx`)**: Centered `min(92vw, 360px)` `28px`-radius Liquid Glass capsule with `44×44px` minimum targets.
@@ -242,7 +248,7 @@ Concentric corner geometry follows `R_outer = R_inner + padding`:
 ## Do's and Don'ts
 
 ### Do:
-- **Do** preserve all 6 Apple themes (4 light + 2 dark), strict allowlist legacy migration (`light`, `dark`, `catppuccin-latte`, `catppuccin-mocha`, `everforest-dark`), and zero-FOUC `THEME_EARLY_INIT_SCRIPT` (including `data-glass`) in `src/app/layout.tsx`.
+- **Do** preserve all 7 Apple themes (5 light + 2 dark, including `mono-light`), strict allowlist legacy migration (`light`, `dark`, `catppuccin-latte`, `catppuccin-mocha`, `everforest-dark`), and zero-FOUC `THEME_EARLY_INIT_SCRIPT` (including `data-glass` and `data-backdrop`) in `src/app/layout.tsx`.
 - **Do** keep all Tailwind v4 custom rules strictly inside `@layer base` or `@layer components` so utility classes are never overridden by unlayered styles.
 - **Do** keep `BrandLogo` fixed Apple blue (`#2563eb` → `#1d4ed8`) independent of theme tokens.
 - **Do** run `tests/unit/theme-contrast.test.ts` and `tests/unit/v22-themes-glass.test.ts` whenever adjusting any color or glass opacity token.

@@ -250,7 +250,7 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       fromAddress: "hello@maildock.example.com",
       to: [{ name: "Demo User", address: "demo@163.com" }],
       snippet:
-        "欢迎来到只读演示沙箱！你可以畅玩柔光液态玻璃岛屿、结构化全文检索、账单识别、日程卡片、追踪像素拦截与 6 套 Apple 主题。",
+        "欢迎来到只读演示沙箱！你可以畅玩柔光液态玻璃岛屿、结构化全文检索、账单识别、日程卡片、追踪像素拦截与 7 套 Apple 主题。",
       textBody: [
         "你好，欢迎体验 Maildock v2.2 演示沙箱模式！",
         "",
@@ -259,7 +259,7 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
         "2. 顶部跨账号 FTS5 结构化全文搜索（试试搜索「招商银行」「OpenAI」「Architecture」或 `has:attachment`）；",
         "3. 会话串聚合（查看「Maildock v2.2 发布评审」3 封往来对话）；",
         "4. 账单智能识别（招行信用卡与 OpenAI 订阅收据）与 .ics 日历邀请卡片；",
-        "5. 默认拦截外部图片追踪像素、安全沙箱 PDF/图片预览、以及 6 套 Apple WCAG 4.5:1 主题与三挡玻璃材质。",
+        "5. 默认拦截外部图片追踪像素、安全沙箱 PDF/图片预览、以及 7 套 Apple WCAG 4.5:1 主题与四档玻璃材质。",
         "",
         "说明：沙箱模式禁止向外部邮件服务器发起真实连接，你可以安心点击浏览与交互。",
       ].join("\n"),
@@ -270,7 +270,7 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
           <ul>
             <li><strong>中英结构化搜索</strong>：尝试在顶部搜索框输入 <code>招商银行</code>、<code>OpenAI</code> 或 <code>has:attachment</code></li>
             <li><strong>安全隔离</strong>：所有 HTML 正文在严格无脚本 CSP 沙箱中渲染，默认拦截追踪像素</li>
-            <li><strong>效率体验</strong>：按 <kbd>j</kbd>/<kbd>k</kbd> 切换邮件，按 <kbd>,</kbd> 打开系统设置切换 6 套 Apple 主题与三挡玻璃材质</li>
+            <li><strong>效率体验</strong>：按 <kbd>j</kbd>/<kbd>k</kbd> 切换邮件，按 <kbd>,</kbd> 打开系统设置切换 7 套 Apple 主题与四档玻璃材质</li>
           </ul>
         </div>
       `,
@@ -299,7 +299,7 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       ],
       snippet: "大家好，请确认 v2.2 柔光岛屿、TipTap 撤回发信、SSE 通知中心与结构化搜索的验收项。",
       textBody:
-        "大家好，\n\n本周我们计划发布 Maildock v2.2，核心聚焦 4 大模块升级：\n- 柔光液态玻璃岛屿 + 三挡玻璃材质 + 6 套 Apple 主题\n- TipTap 富文本/Markdown 双模写信与 30/60/120s 撤回发信\n- 零 PII SSE 实时刷新、轻量 IMAP IDLE 唤醒与多渠道加密通知中心\n- 结构化搜索筹码、虚拟滚动 + 拖拽归类与 6 个海外邮局预设\n\n请设计与研发同学确认细节。",
+        "大家好，\n\n本周我们计划发布 Maildock v2.2，核心聚焦 4 大模块升级：\n- 柔光液态玻璃岛屿 + 四档玻璃材质 + 7 套 Apple 主题\n- TipTap 富文本/Markdown 双模写信与 30/60/120s 撤回发信\n- 零 PII SSE 实时刷新、轻量 IMAP IDLE 唤醒与多渠道加密通知中心\n- 结构化搜索筹码、虚拟滚动 + 拖拽归类与 6 个海外邮局预设\n\n请设计与研发同学确认细节。",
       isRead: true,
       isStarred: false,
       isArchived: false,
@@ -320,9 +320,9 @@ export function seedDemoDatabase(ctx: DbContext): SeedDemoResult {
       fromAddress: "zhixia.lin@example.com",
       to: [{ name: "陈思远", address: "siyuan.chen@example.com" }],
       cc: [{ name: "Demo User", address: "demo@163.com" }],
-      snippet: "视觉与 HIG 规范已走查完毕：6 套 Apple 主题在三挡玻璃材质下全线 >= 4.5:1，移动端热区均 >= 44px。",
+      snippet: "视觉与 HIG 规范已走查完毕：7 套 Apple 主题在四档玻璃材质下全线 >= 4.5:1，移动端热区均 >= 44px。",
       textBody:
-        "思远好，\n\n我已按 DESIGN.md 完成全部走查：\n1. Plan 1 柔光液态玻璃岛屿与高清晰阅读卡层次分明，三挡材质（柔光液态/深邃磨砂/极简纯色）切换无闪烁；\n2. 6 套 Apple 浅深主题在实底与合成玻璃表面均通过 WCAG >= 4.5:1 对比度自动化校验；\n3. 移动端悬浮胶囊底栏与操作热区均满足 44x44px 触控标准。",
+        "思远好，\n\n我已按 DESIGN.md 完成全部走查：\n1. Plan 1 柔光液态玻璃岛屿与高清晰阅读卡层次分明，四档材质（液态柔光/冰晶超透/柔雾微透/极简纯色）切换无闪烁；\n2. 7 套 Apple 浅深主题在实底与合成玻璃表面均通过 WCAG >= 4.5:1 对比度自动化校验；\n3. 移动端悬浮胶囊底栏与操作热区均满足 44x44px 触控标准。",
       isRead: true,
       isStarred: false,
       isArchived: false,

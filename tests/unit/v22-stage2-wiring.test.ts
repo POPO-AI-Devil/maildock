@@ -76,15 +76,15 @@ function buildLocalAuthedRequest(
 }
 
 describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
-  describe("SettingsModal: 6 themes, GlassStylePicker, 0/30/60/120s Undo Send with roving radiogroup, Notifications tab & 740x580 opaque geometry", () => {
+  describe("SettingsModal: 7 themes, GlassStylePicker, 0/30/60/120s Undo Send with roving radiogroup, Notifications tab & 740x580 opaque geometry", () => {
     const settingsSrc = readComponent("SettingsModal.tsx");
     const composeSrc = readComponent("ComposeModal.tsx");
     const wizardSrc = readComponent("AccountWizardModal.tsx");
     const notifyPanelSrc = readComponent("NotificationSettingsPanel.tsx");
 
-    it("mounts 6 curated Apple themes (4 light + 2 dark) without redundant ThemePicker popover and mounts GlassStylePicker", () => {
-      expect(THEME_LIST.length).toBe(6);
-      expect(LIGHT_THEMES.length).toBe(4);
+    it("mounts 7 curated Apple themes (5 light + 2 dark) without redundant ThemePicker popover and mounts GlassStylePicker", () => {
+      expect(THEME_LIST.length).toBe(7);
+      expect(LIGHT_THEMES.length).toBe(5);
       expect(DARK_THEMES.length).toBe(2);
 
       expect(settingsSrc).not.toContain("<ThemePicker");
