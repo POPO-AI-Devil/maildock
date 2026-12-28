@@ -3,9 +3,23 @@ import path from "node:path";
 import vm from "node:vm";
 import { describe, expect, it } from "vitest";
 import manifest from "@/app/manifest";
+import { BRAND_LOGO_SRC } from "@/components/BrandLogo";
 
-describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () => {
-  it("exports valid Maildock Web App Manifest pointing to /icon.svg", () => {
+const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+
+function readPngDimensions(relPath: string): { width: number; height: number } {
+  const buf = fs.readFileSync(path.resolve(process.cwd(), relPath));
+  expect(buf.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+  // IHDR chunk starts at byte 8 (4 length + 4 "IHDR"), width at 16, height at 20
+  expect(buf.subarray(12, 16).toString("ascii")).toBe("IHDR");
+  return {
+    width: buf.readUInt32BE(16),
+    height: buf.readUInt32BE(20),
+  };
+}
+
+describe("PWA Manifest, Safe Service Worker, Brand Icons & Mobile Responsive Components", () => {
+  it("exports valid Maildock Web App Manifest pointing to high-res PNG PWA icons", () => {
     const m = manifest();
     expect(m.name).toBe("Maildock");
     expect(m.display).toBe("standalone");
@@ -14,11 +28,82 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     expect(m.icons).toEqual(
       expect.arrayContaining([
         expect.objectContaining({
-          src: "/icon.svg",
-          type: "image/svg+xml",
+          src: "/icons/icon-192.png",
+          sizes: "192x192",
+          type: "image/png",
+          purpose: "any",
+        }),
+        expect.objectContaining({
+          src: "/icons/icon-192.png",
+          sizes: "192x192",
+          type: "image/png",
+          purpose: "maskable",
+        }),
+        expect.objectContaining({
+          src: "/icons/icon-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "any",
+        }),
+        expect.objectContaining({
+          src: "/icons/icon-512.png",
+          sizes: "512x512",
+          type: "image/png",
+          purpose: "maskable",
         }),
       ])
     );
+  });
+
+  it("ships complete, dimension-verified brand icon assets and wires BrandLogo & layout metadata consistently", () => {
+    expect(readPngDimensions("src/app/icon.png")).toEqual({ width: 256, height: 256 });
+    expect(readPngDimensions("src/app/apple-icon.png")).toEqual({ width: 180, height: 180 });
+    expect(readPngDimensions("public/icons/icon-192.png")).toEqual({ width: 192, height: 192 });
+    expect(readPngDimensions("public/icons/icon-512.png")).toEqual({ width: 512, height: 512 });
+    expect(readPngDimensions("public/icons/brand-logo.png")).toEqual({ width: 192, height: 192 });
+    expect(readPngDimensions("docs/assets/maildock-icon.png")).toEqual({ width: 256, height: 256 });
+
+    // Legacy SVG app icon should be removed so browsers do not override the custom PNG brand icon
+    expect(fs.existsSync(path.resolve(process.cwd(), "src/app/icon.svg"))).toBe(false);
+
+    // Verify real multi-resolution ICO (16x16, 32x32, 48x48)
+    const ico = fs.readFileSync(path.resolve(process.cwd(), "src/app/favicon.ico"));
+    expect(ico.readUInt16LE(0)).toBe(0); // reserved
+    expect(ico.readUInt16LE(2)).toBe(1); // type = ICO
+    const count = ico.readUInt16LE(4);
+    expect(count).toBe(3);
+    const sizes: number[] = [];
+    for (let i = 0; i < count; i++) {
+      const entryOffset = 6 + i * 16;
+      const w = ico.readUInt8(entryOffset);
+      const h = ico.readUInt8(entryOffset + 1);
+      expect(w).toBe(h);
+      sizes.push(w);
+    }
+    expect(sizes.sort((a, b) => a - b)).toEqual([16, 32, 48]);
+
+    // Verify BrandLogo points to existing public asset and keeps crisp hairline border for light/dark themes
+    expect(BRAND_LOGO_SRC).toBe("/icons/brand-logo.png");
+    expect(
+      fs.existsSync(path.resolve(process.cwd(), "public", BRAND_LOGO_SRC.replace(/^\//, "")))
+    ).toBe(true);
+    const brandLogoSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/BrandLogo.tsx"),
+      "utf8"
+    );
+    expect(brandLogoSrc).toContain('data-brand-logo="true"');
+    expect(brandLogoSrc).toContain("rounded-[22%]");
+    expect(brandLogoSrc).toContain("border-black/10");
+    expect(brandLogoSrc).toContain("dark:border-white/15");
+
+    // Verify layout metadata icons point to new favicon, icon.png, and apple-icon.png
+    const layoutSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/app/layout.tsx"),
+      "utf8"
+    );
+    expect(layoutSrc).toContain("/favicon.ico");
+    expect(layoutSrc).toContain("/icon.png");
+    expect(layoutSrc).toContain("/apple-icon.png");
   });
 
   it("enforces strict static-shell-only caching in public/sw.js and leaves /api/*, HTML, and cookie requests network-only", async () => {
@@ -50,12 +135,20 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
       },
     };
 
+    const pngPaths = new Set([
+      "/icon.png",
+      "/apple-icon.png",
+      "/icons/icon-192.png",
+      "/icons/icon-512.png",
+      "/icons/brand-logo.png",
+    ]);
+
     const fetchMock = async (req: Request) => {
       const u = new URL(req.url);
-      if (u.pathname === "/icon.svg") {
-        const res = new Response("<svg/>", {
+      if (pngPaths.has(u.pathname)) {
+        const res = new Response(`png:${u.pathname}`, {
           status: 200,
-          headers: { "content-type": "image/svg+xml; charset=utf-8" },
+          headers: { "content-type": "image/png" },
         });
         Object.defineProperty(res, "type", { value: "basic" });
         return res;
@@ -101,7 +194,7 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
       Promise,
     });
 
-    // 1. Install caches ONLY /icon.svg and /manifest.webmanifest
+    // 1. Install caches ONLY allowlisted static shell PNG icons and /manifest.webmanifest
     const installHandler = listeners.get("install");
     expect(installHandler).toBeDefined();
     let installPromise: Promise<unknown> = Promise.resolve();
@@ -113,7 +206,11 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     await installPromise;
 
     expect(cachePutCalls.map((c) => c.key).sort()).toEqual([
-      "/icon.svg",
+      "/apple-icon.png",
+      "/icon.png",
+      "/icons/brand-logo.png",
+      "/icons/icon-192.png",
+      "/icons/icon-512.png",
       "/manifest.webmanifest",
     ]);
 
@@ -156,13 +253,14 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
       makeFetchEvent("https://mail.example.com/api/accounts"),
       makeFetchEvent("https://mail.example.com/", { mode: "navigate", destination: "document" }),
       makeFetchEvent("https://mail.example.com/login", { mode: "navigate", destination: "document" }),
-      makeFetchEvent("https://mail.example.com/icon.svg?v=1"),
+      makeFetchEvent("https://mail.example.com/icon.png?v=1"),
+      makeFetchEvent("https://mail.example.com/icons/brand-logo.png?v=1"),
       makeFetchEvent("https://mail.example.com/manifest.webmanifest?token=abc"),
-      makeFetchEvent("https://mail.example.com/icon.svg", {
+      makeFetchEvent("https://mail.example.com/icon.png", {
         headers: { cookie: "maildock_session=secret" },
       }),
-      makeFetchEvent("https://mail.example.com/icon.svg", { method: "POST" }),
-      makeFetchEvent("https://evil.example.com/icon.svg"),
+      makeFetchEvent("https://mail.example.com/icon.png", { method: "POST" }),
+      makeFetchEvent("https://evil.example.com/icon.png"),
     ];
 
     for (const evt of networkOnlyRequests) {
@@ -172,11 +270,17 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     expect(cachePutCalls.length).toBe(putCountBefore);
 
     // 3. Static shell icon & manifest GET without cookies/query ARE served from allowlisted shell cache
-    const iconEvt = makeFetchEvent("https://mail.example.com/icon.svg");
+    const iconEvt = makeFetchEvent("https://mail.example.com/icon.png");
     fetchHandler!(iconEvt);
     expect(iconEvt.wasIntercepted()).toBe(true);
     const iconRes = await iconEvt.getResponse()!;
-    expect(await iconRes.text()).toBe("<svg/>");
+    expect(await iconRes.text()).toBe("png:/icon.png");
+
+    const logoEvt = makeFetchEvent("https://mail.example.com/icons/brand-logo.png");
+    fetchHandler!(logoEvt);
+    expect(logoEvt.wasIntercepted()).toBe(true);
+    const logoRes = await logoEvt.getResponse()!;
+    expect(await logoRes.text()).toBe("png:/icons/brand-logo.png");
 
     const manifestEvt = makeFetchEvent("https://mail.example.com/manifest.webmanifest");
     fetchHandler!(manifestEvt);
@@ -213,11 +317,11 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
     const fetchMock = async (req: Request) => {
       const u = new URL(req.url);
       if (mode === "redirected") {
-        const res = new Response("<svg/>", {
+        const res = new Response("binary-png", {
           status: 200,
           headers: {
             "content-type":
-              u.pathname === "/icon.svg" ? "image/svg+xml" : "application/manifest+json",
+              u.pathname === "/manifest.webmanifest" ? "application/manifest+json" : "image/png",
           },
         });
         Object.defineProperty(res, "type", { value: "basic" });
@@ -271,7 +375,7 @@ describe("PWA Manifest, Safe Service Worker & Mobile Responsive Components", () 
 
     mode = "wrong-mime";
     const fetchHandler = listeners.get("fetch")!;
-    for (const pth of ["/icon.svg", "/manifest.webmanifest"]) {
+    for (const pth of ["/icon.png", "/icons/brand-logo.png", "/manifest.webmanifest"]) {
       let respProm: Promise<Response> | null = null;
       fetchHandler({
         request: new MockRequest(`https://mail.example.com${pth}`),

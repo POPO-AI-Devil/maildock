@@ -1,4 +1,7 @@
-# Maildock
+<h1 align="left">
+  <img src="docs/assets/maildock-icon.png" alt="Maildock icon" width="44" height="44" align="absmiddle" />
+  &nbsp;Maildock
+</h1>
 
 **A lightweight, security-hardened, self-hosted single-user multi-account webmail client.**
 
@@ -83,8 +86,8 @@ Want to explore the Liquid Glass three-pane workbench, structured FTS5 bilingual
 # Local dev sandbox
 MAILDOCK_DEMO=1 npm run dev
 
-# Or run the prebuilt GHCR multi-arch image directly (linux/amd64 & linux/arm64)
-docker run --rm -p 127.0.0.1:3000:3000 -e MAILDOCK_DEMO=1 ghcr.io/popo-ai-devil/maildock:latest
+# Or run the prebuilt GHCR multi-arch image directly in one command (linux/amd64 & linux/arm64)
+docker run -d -p 127.0.0.1:3000:3000 -e MAILDOCK_DEMO=1 ghcr.io/popo-ai-devil/maildock:latest
 ```
 
 Open `http://127.0.0.1:3000`.
@@ -107,7 +110,7 @@ Open `http://127.0.0.1:3000`. In `local` mode, requests from non-loopback `Host`
 
 ### Option 3: Docker Compose (Local Single-Machine — Prebuilt GHCR Image)
 
-Runs as a hardened, non-root, read-only container bound strictly to `127.0.0.1:3000` with physically separated data (`maildock_data`) and key (`maildock_keys`) volumes. `docker-compose.yml` pulls the prebuilt multi-arch image **`ghcr.io/popo-ai-devil/maildock:latest`** (`linux/amd64` + `linux/arm64`) by default—zero on-host compilation required:
+Runs as a hardened, non-root, read-only container bound strictly to `127.0.0.1:3000` with physically separated data (`maildock_data`) and key (`maildock_keys`) volumes. `docker-compose.yml` configures `pull_policy: missing` with the prebuilt multi-arch image **`ghcr.io/popo-ai-devil/maildock:latest`** (`linux/amd64` + `linux/arm64`, or pin `:v2.2.0` via `MAILDOCK_IMAGE`)—zero local compilation required even on low-RAM hosts:
 
 ```bash
 docker compose pull
@@ -145,7 +148,7 @@ npm run init:online -- --domain 203.0.113.10 --username admin
 > Prefer manual setup without Node.js on the VPS? Run `npm run hash-password` locally to generate a `scrypt:16384:8:1:...` hash, then `cp .env.online.example .env.online` and fill in `CADDYFILE_PATH` (`./deploy/Caddyfile` for domain or `./deploy/Caddyfile.ip` for bare IP), `MAILDOCK_DOMAIN`, `CADDY_ACME_EMAIL`, `MAILDOCK_AUTH_USERNAME`, and `MAILDOCK_AUTH_PASSWORD_HASH`.
 
 #### 3. Pull Prebuilt Image & Start the Online Stack
-`docker-compose.online.yml` uses **`ghcr.io/popo-ai-devil/maildock:latest`** by default (multi-arch `linux/amd64` + `linux/arm64`, with SBOM and build provenance attestations):
+`docker-compose.online.yml` uses **`ghcr.io/popo-ai-devil/maildock:latest`** (or pin `:v2.2.0` via `MAILDOCK_IMAGE`) with `pull_policy: missing` by default—pulling the prebuilt multi-arch image (`linux/amd64` + `linux/arm64`, with SBOM and build provenance attestations) without forcing low-RAM VPS hosts to run `docker compose build`:
 
 ```bash
 docker compose --env-file .env.online -f docker-compose.online.yml pull
