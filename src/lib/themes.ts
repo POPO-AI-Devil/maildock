@@ -577,12 +577,27 @@ export function applyGlassStyleToDocument(style: GlassStyle): void {
   document.documentElement.dataset.glass = parseGlassStyle(style);
 }
 
-export function setMaildockGlassStyle(next: GlassStyle): GlassStyle {
+export interface PreferenceWriteOptions {
+  /** When false, updates DOM and in-memory state without writing to localStorage. Defaults to true. */
+  persist?: boolean;
+  /** When true together with persist: false, removes the key from localStorage on rollback. */
+  clearStorage?: boolean;
+}
+
+export function setMaildockGlassStyle(
+  next: GlassStyle,
+  options?: PreferenceWriteOptions
+): GlassStyle {
   const safe = parseGlassStyle(next);
+  const persist = options?.persist ?? true;
   inMemoryGlassStyleFallback = safe;
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(GLASS_STYLE_STORAGE_KEY, safe);
+      if (persist) {
+        window.localStorage.setItem(GLASS_STYLE_STORAGE_KEY, safe);
+      } else if (options?.clearStorage) {
+        window.localStorage.removeItem(GLASS_STYLE_STORAGE_KEY);
+      }
     } catch {
       // Ignore storage quota or strict privacy errors; keep in-memory fallback
     }
@@ -631,12 +646,20 @@ export function applyAmbientBackdrop(backdrop: AmbientBackdropId): void {
   document.documentElement.dataset.backdrop = parseAmbientBackdrop(backdrop);
 }
 
-export function setMaildockAmbientBackdrop(next: AmbientBackdropId): AmbientBackdropId {
+export function setMaildockAmbientBackdrop(
+  next: AmbientBackdropId,
+  options?: PreferenceWriteOptions
+): AmbientBackdropId {
   const safe = parseAmbientBackdrop(next);
+  const persist = options?.persist ?? true;
   inMemoryAmbientBackdropFallback = safe;
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(AMBIENT_BACKDROP_STORAGE_KEY, safe);
+      if (persist) {
+        window.localStorage.setItem(AMBIENT_BACKDROP_STORAGE_KEY, safe);
+      } else if (options?.clearStorage) {
+        window.localStorage.removeItem(AMBIENT_BACKDROP_STORAGE_KEY);
+      }
     } catch {
       // Ignore storage quota or strict privacy errors; keep in-memory fallback
     }

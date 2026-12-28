@@ -296,6 +296,9 @@ describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", 
           setItem: (k: string, v: string) => {
             store.set(k, v);
           },
+          removeItem: (k: string) => {
+            store.delete(k);
+          },
         },
         addEventListener: target.addEventListener.bind(target),
         removeEventListener: target.removeEventListener.bind(target),
@@ -358,6 +361,19 @@ describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", 
       applyAmbientBackdrop("sky");
       expect(dataset.backdrop).toBe("sky");
 
+      // Non-persisting rollback clears localStorage when no prior local preference existed
+      expect(setMaildockGlassStyle("liquid", { persist: false, clearStorage: true })).toBe("liquid");
+      expect(store.has("maildock.glass")).toBe(false);
+      expect(dataset.glass).toBe("liquid");
+      expect(readGlassStyle()).toBe("liquid");
+
+      expect(setMaildockAmbientBackdrop("aurora", { persist: false, clearStorage: true })).toBe(
+        "aurora"
+      );
+      expect(store.has("maildock.backdrop")).toBe(false);
+      expect(dataset.backdrop).toBe("aurora");
+      expect(readAmbientBackdrop()).toBe("aurora");
+
       unsubscribe();
       unsubscribeBackdrop();
 
@@ -418,7 +434,17 @@ describe("v2.2.0 Apple 6-Theme Roster, Legacy Migration & Liquid Glass System", 
     expect(glassPickerSrc).toContain('role="radio"');
     expect(glassPickerSrc).toContain("AmbientBackdropPicker");
     expect(glassPickerSrc).toContain("aria-disabled={disabled}");
+    expect(glassPickerSrc).toContain("aria-describedby={descId}");
+    expect(glassPickerSrc).toContain('className="sr-only"');
     expect(glassPickerSrc).toContain("min-h-[44px]");
+
+    const settingsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/SettingsModal.tsx"),
+      "utf8"
+    );
+    expect(settingsSrc).toContain("glassReqSeqRef");
+    expect(settingsSrc).toContain("backdropReqSeqRef");
+    expect(settingsSrc).toContain("clearStorage: true");
     expect(glassPickerSrc).not.toContain("<kbd");
     expect(glassPickerSrc).not.toMatch(/text-\[\d+(?:\.\d+)?px\]/);
 

@@ -20,6 +20,10 @@ interface Rgba {
 
 const WHITE: Rgba = { r: 255, g: 255, b: 255, a: 1 };
 
+function clampChannel(v: number): number {
+  return Math.max(0, Math.min(255, v));
+}
+
 /** Parse #rgb, #rrggbb, rgb(), or rgba() into { r, g, b, a } (channels 0-255, alpha 0-1). */
 function parseColor(input: string): Rgba {
   const s = String(input).trim().toLowerCase();
@@ -62,6 +66,73 @@ function composite(fg: Rgba, bg: Rgba = WHITE): Rgba {
     b: a * fg.b + (1 - a) * bg.b,
     a: 1,
   };
+}
+
+/** W3C Filter Effects Level 1 sRGB saturate() matrix transform. */
+function applySaturateFilter(c: Rgba, satPercent: number): Rgba {
+  const s = satPercent / 100;
+  const r =
+    (0.2126 + 0.7874 * s) * c.r + (0.7152 - 0.7152 * s) * c.g + (0.0722 - 0.0722 * s) * c.b;
+  const g =
+    (0.2126 - 0.2126 * s) * c.r + (0.7152 + 0.2848 * s) * c.g + (0.0722 - 0.0722 * s) * c.b;
+  const b =
+    (0.2126 - 0.2126 * s) * c.r + (0.7152 - 0.7152 * s) * c.g + (0.0722 + 0.9278 * s) * c.b;
+  return { r: clampChannel(r), g: clampChannel(g), b: clampChannel(b), a: 1 };
+}
+
+/** W3C Filter Effects Level 1 sRGB brightness() multiplier. */
+function applyBrightnessFilter(c: Rgba, factor: number): Rgba {
+  return {
+    r: clampChannel(c.r * factor),
+    g: clampChannel(c.g * factor),
+    b: clampChannel(c.b * factor),
+    a: 1,
+  };
+}
+
+/** Parses a CSS percentage string like "220%" into its numeric percent (220). */
+function parsePercentVar(raw: string | undefined, fallback: number): number {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (trimmed.endsWith("%")) {
+    const num = Number(trimmed.slice(0, -1));
+    if (Number.isFinite(num)) return num;
+  }
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num * 100 : fallback;
+}
+
+/** Interpolates the 50% vertical midline rgba() of a CSS linear-gradient sheen. */
+function parseSheenMidline(sheenCss: string | undefined): Rgba | null {
+  if (!sheenCss || sheenCss.trim() === "none") return null;
+  const matches = [
+    ...sheenCss.matchAll(
+      /rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)\s*\)\s*([\d.]+)%/gi
+    ),
+  ];
+  if (matches.length === 0) return null;
+  const stops = matches.map((m) => ({
+    r: Number(m[1]),
+    g: Number(m[2]),
+    b: Number(m[3]),
+    a: Number(m[4]),
+    pct: Number(m[5]),
+  }));
+  for (let i = 0; i < stops.length - 1; i++) {
+    const a = stops[i]!;
+    const b = stops[i + 1]!;
+    if (50 >= a.pct && 50 <= b.pct && b.pct > a.pct) {
+      const t = (50 - a.pct) / (b.pct - a.pct);
+      return {
+        r: a.r + (b.r - a.r) * t,
+        g: a.g + (b.g - a.g) * t,
+        b: a.b + (b.b - a.b) * t,
+        a: a.a + (b.a - a.a) * t,
+      };
+    }
+  }
+  const mid = stops[Math.floor(stops.length / 2)]!;
+  return { r: mid.r, g: mid.g, b: mid.b, a: mid.a };
 }
 
 function channel(c: number): number {
@@ -213,18 +284,27 @@ function resolveCssVarsForState(
 }
 
 /**
- * Extracts linear-gradient hex stops and radial-gradient peak rgba() colors from CSS custom properties,
- * then computes the worst-case dual-orb overlap hotspots (darkest and lightest pixels).
+ * Extracts all backdrop pixel combinations from CSS custom properties:
+ *   canvas gradient stops -> optional .md-ambient-ribbon (scaled by --md-ambient-ribbon-opacity)
+ *   -> single peak orb -> 50% dual-orb overlap.
+ * Returns every sample so per-layer backdrop-filter (saturate + brightness) can be applied
+ * to each pixel before computing the true worst-case contrast ratio.
  */
 function extractBackdropHotspots(
   vars: Record<string, string>,
   orbOpacityMultiplier = 1
-): { darkest: Rgba; lightest: Rgba } {
+): { samples: Rgba[]; darkest: Rgba; lightest: Rgba } {
   const canvas = vars["--md-ambient-canvas"] ?? "";
   const stopMatches = canvas.match(/#[0-9a-f]{6}/gi) ?? [];
   if (stopMatches.length === 0) {
     throw new Error(`No gradient hex stops found in --md-ambient-canvas: ${canvas}`);
   }
+
+  const ribbonCss = vars["--md-ambient-ribbon"] ?? "";
+  const ribbonOpacity = Number(vars["--md-ambient-ribbon-opacity"] ?? "0");
+  const ribbonStopColors = [
+    ...ribbonCss.matchAll(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*(?:,\s*[\d.]+\s*)?\)/gi),
+  ].map((m) => parseColor(m[0]));
 
   const orbColors: Rgba[] = [];
   for (const key of ["--md-ambient-orb-1", "--md-ambient-orb-2", "--md-ambient-orb-3"] as const) {
@@ -237,10 +317,23 @@ function extractBackdropHotspots(
   }
 
   const orbOp = Number(vars["--md-ambient-orb-opacity"] ?? "0.84") * orbOpacityMultiplier;
-  const samples: Rgba[] = [];
 
+  // DOM order: canvas -> .md-ambient-ribbon -> .md-ambient-orb-1..3
+  const baseWithOptionalRibbon: Rgba[] = [];
   for (const stopHex of stopMatches) {
-    const base = parseColor(stopHex);
+    const canvasBase = parseColor(stopHex);
+    baseWithOptionalRibbon.push(canvasBase);
+    if (ribbonOpacity > 0) {
+      for (const ribbonStop of ribbonStopColors) {
+        baseWithOptionalRibbon.push(
+          composite({ ...ribbonStop, a: ribbonStop.a * ribbonOpacity }, canvasBase)
+        );
+      }
+    }
+  }
+
+  const samples: Rgba[] = [];
+  for (const base of baseWithOptionalRibbon) {
     samples.push(base);
     for (let i = 0; i < orbColors.length; i++) {
       const o1 = orbColors[i]!;
@@ -255,8 +348,8 @@ function extractBackdropHotspots(
     }
   }
 
-  samples.sort((a, b) => luminance(a) - luminance(b));
-  return { darkest: samples[0]!, lightest: samples[samples.length - 1]! };
+  const sorted = [...samples].sort((a, b) => luminance(a) - luminance(b));
+  return { samples, darkest: sorted[0]!, lightest: sorted[sorted.length - 1]! };
 }
 
 describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Accessibility Regression Suite", () => {
@@ -320,7 +413,6 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
       expect(css["--md-glass-rgb"]).toBeTruthy();
       expect(css["--md-glass-selected-rgb"]).toBeTruthy();
       expect(css["--md-glass-hover-rgb"]).toBeTruthy();
-      expect(css["--md-crystal-bg"]).toBeTruthy();
       expect(css["--md-crystal-surface"]).toBeTruthy();
       expect(css["--md-crystal-list-bg"]).toBeTruthy();
       expect(css["--md-crystal-card-bg"]).toBeTruthy();
@@ -432,7 +524,7 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
     expect(failures).toEqual([]);
   });
 
-  it("enforces worst-case dual-orb hotspot WCAG >= 4.5:1 (and star >= 3.0:1) across 6 themes × liquid/crystal/mica × 4 adaptive backdrops", () => {
+  it("enforces worst-case ribbon + dual-orb + saturate/brightness + sheen WCAG >= 4.5:1 (and star >= 3.0:1) across 6 themes × liquid/crystal/mica × 4 adaptive backdrops", () => {
     const MIN_TEXT_RATIO = 4.5;
     const MIN_STAR_RATIO = 3.0;
     const failures: string[] = [];
@@ -452,9 +544,8 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
 
         for (const backdropId of AMBIENT_BACKDROPS) {
           const vars = resolveCssVarsForState(cssBlocks, themeId, glassMode, backdropId);
-          const hotspots = extractBackdropHotspots(vars, orbMult);
-          const worstBg = isDark ? hotspots.lightest : hotspots.darkest;
-          const bestBg = isDark ? hotspots.darkest : hotspots.lightest;
+          const { samples, darkest, lightest } = extractBackdropHotspots(vars, orbMult);
+          const rawWorstBg = isDark ? lightest : darkest;
 
           const glassRgb = vars["--md-glass-rgb"]!;
           const selRgb = vars["--md-glass-selected-rgb"]!;
@@ -469,57 +560,110 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
           };
           const starColor = parseColor(vars["--md-star"]!);
 
-          const islandAlphas = [
-            ["bar", Number(vars["--md-alpha-bar"])],
-            ["side", Number(vars["--md-alpha-side"])],
-            ["list", Number(vars["--md-alpha-list"])],
-            ["reader", Number(vars["--md-alpha-reader"])],
+          const sheenBarMid = parseSheenMidline(vars["--md-glass-sheen"]);
+          const sheenSoftMid = parseSheenMidline(vars["--md-glass-sheen-soft"]);
+
+          const islandSpecs = [
+            {
+              name: "bar",
+              alpha: Number(vars["--md-alpha-bar"]),
+              sat: parsePercentVar(vars["--md-bar-saturate"], 180),
+              bri: Number(vars["--md-bar-brightness"] ?? "1"),
+              sheenMid: sheenBarMid,
+            },
+            {
+              name: "side",
+              alpha: Number(vars["--md-alpha-side"]),
+              sat: parsePercentVar(vars["--md-side-saturate"], 180),
+              bri: Number(vars["--md-side-brightness"] ?? "1"),
+              sheenMid: sheenBarMid,
+            },
+            {
+              name: "list",
+              alpha: Number(vars["--md-alpha-list"]),
+              sat: parsePercentVar(vars["--md-list-saturate"], 165),
+              bri: Number(vars["--md-list-brightness"] ?? "1"),
+              sheenMid: sheenSoftMid,
+            },
+            {
+              name: "reader",
+              alpha: Number(vars["--md-alpha-reader"]),
+              sat: parsePercentVar(vars["--md-reader-saturate"], 155),
+              bri: Number(vars["--md-reader-brightness"] ?? "1"),
+              sheenMid: sheenSoftMid,
+            },
           ] as const;
 
-          for (const [layerName, alpha] of islandAlphas) {
-            expect(alpha, `${themeId}/${glassMode}/${layerName} alpha`).toBeGreaterThan(0);
-            expect(alpha, `${themeId}/${glassMode}/${layerName} alpha`).toBeLessThan(1);
+          const worstEffByLayer: Record<string, Rgba> = {};
 
-            for (const [bgName, basePx] of [
-              ["worstHotspot", worstBg],
-              ["bestHotspot", bestBg],
-            ] as const) {
-              const eff = composite(parseRgbTuple(glassRgb, alpha), basePx);
+          for (const layer of islandSpecs) {
+            expect(layer.alpha, `${themeId}/${glassMode}/${layer.name} alpha`).toBeGreaterThan(0);
+            expect(layer.alpha, `${themeId}/${glassMode}/${layer.name} alpha`).toBeLessThan(1);
+
+            const tint = parseRgbTuple(glassRgb, layer.alpha);
+
+            // Model A: deterministic ribbon + dual-orb without filter/sheen
+            const effRawWorst = composite(tint, rawWorstBg);
+
+            // Model B & C: apply actual per-layer sRGB saturate() + brightness() to every backdrop sample,
+            // pick the worst post-filter pixel, and verify both without sheen AND with 50% sheen midline
+            const filteredSamples = samples.map((px) =>
+              applyBrightnessFilter(applySaturateFilter(px, layer.sat), layer.bri)
+            );
+            filteredSamples.sort((a, b) => luminance(a) - luminance(b));
+            const filteredWorstBg = isDark
+              ? filteredSamples[filteredSamples.length - 1]!
+              : filteredSamples[0]!;
+
+            const effFilteredNoSheen = composite(tint, filteredWorstBg);
+            const effFilteredWithSheen = layer.sheenMid
+              ? composite(layer.sheenMid, effFilteredNoSheen)
+              : effFilteredNoSheen;
+
+            worstEffByLayer[layer.name] = isDark ? effFilteredWithSheen : effFilteredNoSheen;
+
+            const surfaceVariants: Array<[string, Rgba]> = [
+              ["rawRibbonWorst", effRawWorst],
+              ["filteredNoSheen", effFilteredNoSheen],
+              ["filteredSheenMid", effFilteredWithSheen],
+            ];
+
+            for (const [variantName, effPx] of surfaceVariants) {
               for (const [fgName, fgPx] of Object.entries(fgColors)) {
                 totalChecks += 1;
-                const r = contrastRatio(fgPx, eff);
+                const r = contrastRatio(fgPx, effPx);
                 if (r < MIN_TEXT_RATIO) {
                   failures.push(
-                    `[${themeId}/${glassMode}/${backdropId}] ${fgName} on ${layerName}@${bgName} = ${r.toFixed(2)}:1 (< ${MIN_TEXT_RATIO}:1)`
+                    `[${themeId}/${glassMode}/${backdropId}] ${fgName} on ${layer.name}@${variantName} = ${r.toFixed(2)}:1 (< ${MIN_TEXT_RATIO}:1)`
                   );
                 }
               }
 
               totalChecks += 1;
-              const starR = contrastRatio(starColor, eff);
+              const starR = contrastRatio(starColor, effPx);
               if (starR < MIN_STAR_RATIO) {
                 failures.push(
-                  `[${themeId}/${glassMode}/${backdropId}] star on ${layerName}@${bgName} = ${starR.toFixed(2)}:1 (< ${MIN_STAR_RATIO}:1)`
+                  `[${themeId}/${glassMode}/${backdropId}] star on ${layer.name}@${variantName} = ${starR.toFixed(2)}:1 (< ${MIN_STAR_RATIO}:1)`
                 );
               }
             }
           }
 
-          // Translucent selected row, hover item, search input, and reader footer over worst hotspot
+          // Translucent selected row, hover item, search input, and reader footer over worst filtered islands
           const selAlpha = Number(vars["--md-alpha-sel"]);
           const hoverAlpha = Number(vars["--md-alpha-hover"]);
           const inputAlpha = Number(vars["--md-alpha-input"]);
           const footerAlpha = Number(vars["--md-alpha-footer"]);
 
-          const barEff = composite(parseRgbTuple(glassRgb, Number(vars["--md-alpha-bar"])), worstBg);
-          const sideEff = composite(parseRgbTuple(glassRgb, Number(vars["--md-alpha-side"])), worstBg);
-          const readerEff = composite(parseRgbTuple(glassRgb, Number(vars["--md-alpha-reader"])), worstBg);
-
           const interiorChecks: Array<[string, Rgba]> = [
-            ["selected", composite(parseRgbTuple(selRgb, selAlpha), worstBg)],
-            ["hoverOnSide", composite(parseRgbTuple(hoverRgb, hoverAlpha), sideEff)],
-            ["inputOnBar", composite(parseRgbTuple(glassRgb, inputAlpha), barEff)],
-            ["footerOnReader", composite(parseRgbTuple(glassRgb, footerAlpha), readerEff)],
+            ["selectedOnList", composite(parseRgbTuple(selRgb, selAlpha), worstEffByLayer.list!)],
+            ["selectedOnRawWorst", composite(parseRgbTuple(selRgb, selAlpha), rawWorstBg)],
+            ["hoverOnSide", composite(parseRgbTuple(hoverRgb, hoverAlpha), worstEffByLayer.side!)],
+            ["inputOnBar", composite(parseRgbTuple(glassRgb, inputAlpha), worstEffByLayer.bar!)],
+            [
+              "footerOnReader",
+              composite(parseRgbTuple(glassRgb, footerAlpha), worstEffByLayer.reader!),
+            ],
           ];
 
           for (const [surfaceName, surfPx] of interiorChecks) {
@@ -537,11 +681,11 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
       }
     }
 
-    expect(totalChecks).toBeGreaterThanOrEqual(4500);
+    expect(totalChecks).toBeGreaterThanOrEqual(6500);
     expect(failures).toEqual([]);
   });
 
-  it("includes v2.3.0 Liquid 2.0, Crystal Clear, Mica 2.0, 4 adaptive backdrops, static GPU compositing, and all 3 accessibility media query fallbacks", () => {
+  it("includes v2.3.0 Liquid 2.0, Crystal Clear, Mica 2.0, 4 adaptive backdrops, static GPU compositing, layered a11y fallbacks, and zero dead glass classes", () => {
     expect(globalsCss).toContain("--md-ease-apple: cubic-bezier(0.32, 0.72, 0, 1)");
     expect(globalsCss).toContain("--md-ambient-canvas:");
     expect(globalsCss).toContain("--md-ambient-orb-1:");
@@ -549,6 +693,8 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
     expect(globalsCss).toContain("--md-ambient-orb-3:");
     expect(globalsCss).toContain("--md-ambient-ribbon:");
     expect(globalsCss).toContain("--md-ambient-orb-opacity:");
+    expect(globalsCss).toContain("--md-bar-saturate:");
+    expect(globalsCss).toContain("--md-bar-brightness:");
     expect(globalsCss).toContain("--md-glass-specular:");
     expect(globalsCss).toContain("--md-glass-sheen:");
     expect(globalsCss).toContain("--md-glass-input:");
@@ -557,6 +703,9 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
     expect(globalsCss).toContain("--md-reader-footer-bg:");
     expect(globalsCss).toContain("contain: strict;");
     expect(globalsCss).not.toContain("will-change: transform");
+    expect(globalsCss).not.toContain("translate3d");
+    expect(globalsCss).not.toContain(".md-glass-panel");
+    expect(globalsCss).not.toContain(".md-glass-bar");
     expect(globalsCss).toContain(".md-ambient-shell");
     expect(globalsCss).toContain(".md-ambient-ribbon");
     expect(globalsCss).toContain(".md-island-bar");
@@ -572,13 +721,36 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Acc
     expect(globalsCss).toContain('html[data-scheme="dark"][data-backdrop="prism"]');
     expect(globalsCss).toContain('html[data-scheme="light"][data-backdrop="nebula"]');
     expect(globalsCss).toContain('html[data-scheme="dark"][data-backdrop="nebula"]');
-    expect(globalsCss).toContain("@media (prefers-reduced-transparency: reduce)");
-    expect(globalsCss).toContain("@media (prefers-contrast: more)");
-    expect(globalsCss).toContain("@media (prefers-reduced-motion: reduce)");
+    expect(globalsCss).toContain('html[data-glass="mica"] .md-island-list');
     expect(globalsCss).toContain("@layer base");
     expect(globalsCss).toContain("@layer components");
     expect(globalsCss).toContain(":focus-visible");
     expect(globalsCss).toContain("inset: -12px");
+
+    // All 3 accessibility media queries must live inside @layer components (strict Tailwind v4 discipline)
+    const a11yContexts = cssBlocks
+      .filter((b) =>
+        b.context.some(
+          (c) =>
+            c.includes("prefers-reduced-transparency: reduce") ||
+            c.includes("prefers-contrast: more") ||
+            c.includes("prefers-reduced-motion: reduce")
+        )
+      )
+      .map((b) => b.context);
+    expect(a11yContexts.length).toBeGreaterThan(0);
+    for (const ctx of a11yContexts) {
+      expect(ctx[0]).toBe("@layer components");
+    }
+
+    // Dark crystal high-contrast border selector must match specificity (0,2,1) so 0.50 border wins
+    const darkCrystalContrastBlock = cssBlocks.find(
+      (b) =>
+        b.context.includes("@media (prefers-contrast: more)") &&
+        b.selector.includes('html[data-scheme="dark"][data-glass="crystal"]') &&
+        b.decls["--md-glass-border"] === "rgba(241, 245, 249, 0.5)"
+    );
+    expect(darkCrystalContrastBlock).toBeDefined();
   });
 
   it("enforces zero double-glass stacking across all modals, popovers, dropdowns, and UndoSendToast", () => {

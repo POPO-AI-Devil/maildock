@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import {
   AMBIENT_BACKDROP_OPTIONS,
@@ -18,6 +18,7 @@ import {
   type AmbientBackdropId,
   type GlassStyle,
   type Locale,
+  type PreferenceWriteOptions,
 } from "@/lib/themes";
 import { CheckIcon } from "./Icons";
 
@@ -40,9 +41,12 @@ export function useMaildockGlassStyle() {
     applyGlassStyleToDocument(glassStyle);
   }, [glassStyle]);
 
-  const setGlassStyle = useCallback((next: GlassStyle) => {
-    setMaildockGlassStyle(next);
-  }, []);
+  const setGlassStyle = useCallback(
+    (next: GlassStyle, options?: PreferenceWriteOptions) => {
+      setMaildockGlassStyle(next, options);
+    },
+    []
+  );
 
   return { glassStyle, setGlassStyle };
 }
@@ -58,9 +62,12 @@ export function useMaildockAmbientBackdrop() {
     applyAmbientBackdrop(ambientBackdrop);
   }, [ambientBackdrop]);
 
-  const setAmbientBackdrop = useCallback((next: AmbientBackdropId) => {
-    setMaildockAmbientBackdrop(next);
-  }, []);
+  const setAmbientBackdrop = useCallback(
+    (next: AmbientBackdropId, options?: PreferenceWriteOptions) => {
+      setMaildockAmbientBackdrop(next, options);
+    },
+    []
+  );
 
   return { ambientBackdrop, setAmbientBackdrop };
 }
@@ -433,6 +440,7 @@ export function AmbientBackdropPicker({
   const locale = localeProp ?? storedLocale;
   const isEn = locale === "en";
   const optionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const idPrefix = useId();
 
   const handleSelect = (next: AmbientBackdropId) => {
     if (disabled) return;
@@ -469,6 +477,7 @@ export function AmbientBackdropPicker({
         const active = currentBackdrop === opt.id;
         const label = isEn ? opt.labelEn : opt.labelZh;
         const desc = isEn ? opt.descEn : opt.descZh;
+        const descId = `${idPrefix}-backdrop-desc-${opt.id}`;
         const [c1, c2, c3] = isDark ? opt.previewDark : opt.previewLight;
 
         return (
@@ -481,6 +490,7 @@ export function AmbientBackdropPicker({
             role="radio"
             aria-checked={active}
             aria-disabled={disabled}
+            aria-describedby={descId}
             tabIndex={active ? 0 : -1}
             title={desc}
             onClick={() => handleSelect(opt.id)}
@@ -491,6 +501,9 @@ export function AmbientBackdropPicker({
                 : "border-[var(--md-border)] bg-[var(--md-surface)] hover:bg-[var(--md-hover)]/65"
             }`}
           >
+            <span id={descId} className="sr-only">
+              {desc}
+            </span>
             {/* Color swatch preview bar */}
             <div
               aria-hidden="true"

@@ -14,7 +14,14 @@ import {
   fetchPreferencesApi,
   updatePreferencesApi,
 } from "@/lib/client/v22-undo-api";
-import type { AmbientBackdropId, Density, GlassStyle, Locale } from "@/lib/themes";
+import {
+  AMBIENT_BACKDROP_STORAGE_KEY,
+  GLASS_STYLE_STORAGE_KEY,
+  type AmbientBackdropId,
+  type Density,
+  type GlassStyle,
+  type Locale,
+} from "@/lib/themes";
 import {
   DEFAULT_UNDO_SEND_SECONDS,
   UNDO_SEND_OPTIONS,
@@ -114,6 +121,10 @@ function SettingsModalContent({
     text: string;
   } | null>(null);
   const undoOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const glassReqSeqRef = useRef(0);
+  const glassRollbackRef = useRef<{ prev: GlassStyle; hadLocal: boolean } | null>(null);
+  const backdropReqSeqRef = useRef(0);
+  const backdropRollbackRef = useRef<{ prev: AmbientBackdropId; hadLocal: boolean } | null>(null);
   const { themeId, isDark, setTheme } = useMaildockTheme();
   const { glassStyle, setGlassStyle } = useMaildockGlassStyle();
   const { ambientBackdrop, setAmbientBackdrop } = useMaildockAmbientBackdrop();
@@ -144,21 +155,50 @@ function SettingsModalContent({
     };
   }, [onUndoSendSecondsChange]);
 
+  const hasStoredKey = (key: string): boolean => {
+    if (typeof window === "undefined") return false;
+    try {
+      return window.localStorage.getItem(key) !== null;
+    } catch {
+      return false;
+    }
+  };
+
   const handleGlassStyleChange = async (next: GlassStyle) => {
-    const prev = glassStyle;
+    const seq = ++glassReqSeqRef.current;
+    if (glassRollbackRef.current === null) {
+      glassRollbackRef.current = {
+        prev: glassStyle,
+        hadLocal: hasStoredKey(GLASS_STYLE_STORAGE_KEY),
+      };
+    }
     setGlassStyle(next);
     setGlassNotice(null);
     if (demoMode) {
+      glassRollbackRef.current = null;
       setGlassNotice({ type: "warn", text: tr("settings.appearance.glassDemoLocalOnly") });
       return;
     }
     try {
       await updatePreferencesApi({ glassStyle: next });
+      if (seq === glassReqSeqRef.current) {
+        glassRollbackRef.current = null;
+      }
     } catch (err) {
+      if (seq !== glassReqSeqRef.current) return;
+      const snap = glassRollbackRef.current;
+      glassRollbackRef.current = null;
       if (err instanceof ApiRequestError && err.status === 403) {
         setGlassNotice({ type: "warn", text: tr("settings.appearance.glassDemoLocalOnly") });
       } else {
-        setGlassStyle(prev);
+        if (snap) {
+          const prev = snap.prev;
+          if (snap.hadLocal) {
+            setGlassStyle(prev);
+          } else {
+            setGlassStyle(prev, { persist: false, clearStorage: true });
+          }
+        }
         setGlassNotice({
           type: "err",
           text: err instanceof Error ? err.message : tr("workspace.toastActionFail"),
@@ -168,23 +208,43 @@ function SettingsModalContent({
   };
 
   const handleAmbientBackdropChange = async (next: AmbientBackdropId) => {
-    const prev = ambientBackdrop;
+    const seq = ++backdropReqSeqRef.current;
+    if (backdropRollbackRef.current === null) {
+      backdropRollbackRef.current = {
+        prev: ambientBackdrop,
+        hadLocal: hasStoredKey(AMBIENT_BACKDROP_STORAGE_KEY),
+      };
+    }
     setAmbientBackdrop(next);
     setBackdropNotice(null);
     if (demoMode) {
+      backdropRollbackRef.current = null;
       setBackdropNotice({ type: "warn", text: tr("settings.appearance.backdropDemoLocalOnly") });
       return;
     }
     try {
       await updatePreferencesApi({ ambientBackdrop: next });
+      if (seq === backdropReqSeqRef.current) {
+        backdropRollbackRef.current = null;
+      }
     } catch (err) {
+      if (seq !== backdropReqSeqRef.current) return;
+      const snap = backdropRollbackRef.current;
+      backdropRollbackRef.current = null;
       if (err instanceof ApiRequestError && err.status === 403) {
         setBackdropNotice({
           type: "warn",
           text: tr("settings.appearance.backdropDemoLocalOnly"),
         });
       } else {
-        setAmbientBackdrop(prev);
+        if (snap) {
+          const prev = snap.prev;
+          if (snap.hadLocal) {
+            setAmbientBackdrop(prev);
+          } else {
+            setAmbientBackdrop(prev, { persist: false, clearStorage: true });
+          }
+        }
         setBackdropNotice({
           type: "err",
           text: err instanceof Error ? err.message : tr("workspace.toastActionFail"),
