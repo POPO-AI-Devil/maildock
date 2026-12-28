@@ -14,7 +14,8 @@
     "test:watch": "vitest",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "hash-password": "node scripts/hash-password.mjs"
+    "hash-password": "node scripts/hash-password.mjs",
+    "init:online": "node scripts/init-online-env.mjs"
   },
   "dependencies": {
     "better-sqlite3": "^13.2.0",
