@@ -3,7 +3,7 @@
  * Consumed across W1-W4 feature tracks without UI coupling.
  */
 
-export const GLASS_STYLES = ["solid", "liquid", "mica"] as const;
+export const GLASS_STYLES = ["solid", "liquid", "mica", "crystal"] as const;
 export type GlassStyle = (typeof GLASS_STYLES)[number];
 export const DEFAULT_GLASS_STYLE: GlassStyle = "liquid";
 
@@ -22,6 +22,27 @@ export function parseGlassStyle(raw: unknown): GlassStyle {
     return normalized as GlassStyle;
   }
   return DEFAULT_GLASS_STYLE;
+}
+
+export const AMBIENT_BACKDROPS = ["aurora", "sky", "prism", "nebula"] as const;
+export type AmbientBackdropId = (typeof AMBIENT_BACKDROPS)[number];
+export const DEFAULT_AMBIENT_BACKDROP: AmbientBackdropId = "aurora";
+
+const AMBIENT_BACKDROP_SET: ReadonlySet<string> = new Set(AMBIENT_BACKDROPS);
+
+/**
+ * Strictly validates an ambient backdrop preset against AMBIENT_BACKDROPS.
+ * Uses a Set allowlist (prototype-chain safe) and falls back to DEFAULT_AMBIENT_BACKDROP ("aurora").
+ */
+export function parseAmbientBackdrop(raw: unknown): AmbientBackdropId {
+  if (typeof raw !== "string") {
+    return DEFAULT_AMBIENT_BACKDROP;
+  }
+  const normalized = raw.trim().toLowerCase();
+  if (AMBIENT_BACKDROP_SET.has(normalized)) {
+    return normalized as AmbientBackdropId;
+  }
+  return DEFAULT_AMBIENT_BACKDROP;
 }
 
 export const UNDO_SEND_OPTIONS = [0, 30, 60, 120] as const;

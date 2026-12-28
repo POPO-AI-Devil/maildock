@@ -14,14 +14,19 @@ import {
   fetchPreferencesApi,
   updatePreferencesApi,
 } from "@/lib/client/v22-undo-api";
-import type { Density, GlassStyle, Locale } from "@/lib/themes";
+import type { AmbientBackdropId, Density, GlassStyle, Locale } from "@/lib/themes";
 import {
   DEFAULT_UNDO_SEND_SECONDS,
   UNDO_SEND_OPTIONS,
   type UndoSendSeconds,
 } from "@/lib/v22-types";
 import { BrandLogo } from "./BrandLogo";
-import { GlassStylePicker, useMaildockGlassStyle } from "./GlassStylePicker";
+import {
+  AmbientBackdropPicker,
+  GlassStylePicker,
+  useMaildockAmbientBackdrop,
+  useMaildockGlassStyle,
+} from "./GlassStylePicker";
 import {
   BellIcon,
   CheckCircleIcon,
@@ -104,9 +109,14 @@ function SettingsModalContent({
   const [glassNotice, setGlassNotice] = useState<{ type: "warn" | "err"; text: string } | null>(
     null
   );
+  const [backdropNotice, setBackdropNotice] = useState<{
+    type: "warn" | "err";
+    text: string;
+  } | null>(null);
   const undoOptionRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const { themeId, setTheme } = useMaildockTheme();
+  const { themeId, isDark, setTheme } = useMaildockTheme();
   const { glassStyle, setGlassStyle } = useMaildockGlassStyle();
+  const { ambientBackdrop, setAmbientBackdrop } = useMaildockAmbientBackdrop();
   const {
     locale,
     setLocale,
@@ -150,6 +160,32 @@ function SettingsModalContent({
       } else {
         setGlassStyle(prev);
         setGlassNotice({
+          type: "err",
+          text: err instanceof Error ? err.message : tr("workspace.toastActionFail"),
+        });
+      }
+    }
+  };
+
+  const handleAmbientBackdropChange = async (next: AmbientBackdropId) => {
+    const prev = ambientBackdrop;
+    setAmbientBackdrop(next);
+    setBackdropNotice(null);
+    if (demoMode) {
+      setBackdropNotice({ type: "warn", text: tr("settings.appearance.backdropDemoLocalOnly") });
+      return;
+    }
+    try {
+      await updatePreferencesApi({ ambientBackdrop: next });
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 403) {
+        setBackdropNotice({
+          type: "warn",
+          text: tr("settings.appearance.backdropDemoLocalOnly"),
+        });
+      } else {
+        setAmbientBackdrop(prev);
+        setBackdropNotice({
           type: "err",
           text: err instanceof Error ? err.message : tr("workspace.toastActionFail"),
         });
@@ -514,6 +550,42 @@ function SettingsModalContent({
                         {glassNotice.text}
                       </p>
                     )}
+
+                    <div className="my-3.5 border-t border-[var(--md-separator)]" />
+
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[0.75rem] font-semibold text-[var(--md-text-2)]">
+                          {tr("settings.appearance.backdropHeading")}
+                        </span>
+                        <span className="text-[0.6875rem] text-[var(--md-text-3)]">
+                          {glassStyle === "solid"
+                            ? tr("settings.appearance.backdropSolidHint")
+                            : tr("settings.appearance.backdropDesc")}
+                        </span>
+                      </div>
+                      <AmbientBackdropPicker
+                        value={ambientBackdrop}
+                        onChange={(next) => void handleAmbientBackdropChange(next)}
+                        locale={locale}
+                        isDark={isDark}
+                        disabled={glassStyle === "solid"}
+                      />
+                      {backdropNotice && (
+                        <p
+                          role={backdropNotice.type === "err" ? "alert" : "status"}
+                          style={{
+                            color:
+                              backdropNotice.type === "err"
+                                ? "var(--md-danger-text)"
+                                : "var(--md-warn-text)",
+                          }}
+                          className="text-[0.75rem] font-medium"
+                        >
+                          {backdropNotice.text}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
 

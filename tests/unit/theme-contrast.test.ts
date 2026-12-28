@@ -2,7 +2,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { ACCOUNT_BADGE_THEMES } from "@/lib/presets";
-import { THEME_IDS, THEMES, type ThemeId } from "@/lib/themes";
+import {
+  AMBIENT_BACKDROPS,
+  THEME_IDS,
+  THEMES,
+  type AmbientBackdropId,
+  type GlassStyle,
+  type ThemeId,
+} from "@/lib/themes";
 
 interface Rgba {
   r: number;
@@ -36,6 +43,14 @@ function parseColor(input: string): Rgba {
     };
   }
   throw new Error(`Unrecognized color: ${input}`);
+}
+
+function parseRgbTuple(tuple: string, alpha: number): Rgba {
+  const parts = tuple.split(",").map((p) => Number(p.trim()));
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) {
+    throw new Error(`Unrecognized RGB tuple: ${tuple}`);
+  }
+  return { r: parts[0]!, g: parts[1]!, b: parts[2]!, a: alpha };
 }
 
 /** Alpha-composite a foreground color over an opaque background (WCAG 2.1). */
@@ -118,47 +133,140 @@ function readCssBlocks(css: string): CssBlock[] {
   return out;
 }
 
-function resolveCssThemeVars(css: string): Record<ThemeId, Record<string, string>> {
-  const blocks = readCssBlocks(css);
-  const rootVars: Record<string, string> = {};
-  const darkShared: Record<string, string> = {};
-  const perTheme: Record<string, Record<string, string>> = {};
+function selectorMatchesExact(
+  selectorList: string,
+  predicate: (singleSelector: string) => boolean
+): boolean {
+  return selectorList
+    .split(",")
+    .map((s) => s.trim())
+    .some(predicate);
+}
+
+/**
+ * Resolves CSS custom properties for a given (themeId, glassStyle, backdropId) combination
+ * mirroring the actual top-level CSS cascade in src/app/globals.css.
+ */
+function resolveCssVarsForState(
+  blocks: CssBlock[],
+  themeId: ThemeId,
+  glassStyle: GlassStyle,
+  backdropId: AmbientBackdropId
+): Record<string, string> {
+  const scheme = THEMES[themeId].scheme;
+  const result: Record<string, string> = {};
 
   for (const block of blocks) {
     if (block.context.length !== 0) continue;
-    if (block.selector === ":root") {
-      Object.assign(rootVars, block.decls);
+    const sel = block.selector;
+
+    const matchesRoot = selectorMatchesExact(sel, (s) => s === ":root");
+    const matchesBaseScheme = selectorMatchesExact(
+      sel,
+      (s) =>
+        (scheme === "dark" && (s === 'html[data-scheme="dark"]' || s === "html.dark")) ||
+        (scheme === "light" && s === 'html[data-scheme="light"]')
+    );
+    const matchesBaseTheme = selectorMatchesExact(
+      sel,
+      (s) =>
+        s === `html[data-theme="${themeId}"]` ||
+        (themeId === "graphite-dark" && s === "html.dark:not([data-theme])")
+    );
+    const matchesThemeGlass = selectorMatchesExact(
+      sel,
+      (s) => s === `html[data-theme="${themeId}"][data-glass="${glassStyle}"]`
+    );
+    const matchesGlassOnly = selectorMatchesExact(
+      sel,
+      (s) => s === `html[data-glass="${glassStyle}"]`
+    );
+    const matchesSchemeGlass = selectorMatchesExact(
+      sel,
+      (s) =>
+        s === `html[data-scheme="${scheme}"][data-glass="${glassStyle}"]` ||
+        (scheme === "dark" && s === `html.dark[data-glass="${glassStyle}"]`)
+    );
+    const matchesBackdrop =
+      backdropId !== "aurora" &&
+      selectorMatchesExact(
+        sel,
+        (s) =>
+          s === `html[data-scheme="${scheme}"][data-backdrop="${backdropId}"]` ||
+          (scheme === "dark" && s === `html.dark[data-backdrop="${backdropId}"]`)
+      );
+
+    if (
+      matchesRoot ||
+      matchesBaseScheme ||
+      matchesBaseTheme ||
+      matchesThemeGlass ||
+      matchesGlassOnly ||
+      matchesSchemeGlass ||
+      matchesBackdrop
+    ) {
+      Object.assign(result, block.decls);
     }
-    if (block.selector.includes('html[data-scheme="dark"]')) {
-      Object.assign(darkShared, block.decls);
+  }
+
+  return result;
+}
+
+/**
+ * Extracts linear-gradient hex stops and radial-gradient peak rgba() colors from CSS custom properties,
+ * then computes the worst-case dual-orb overlap hotspots (darkest and lightest pixels).
+ */
+function extractBackdropHotspots(
+  vars: Record<string, string>,
+  orbOpacityMultiplier = 1
+): { darkest: Rgba; lightest: Rgba } {
+  const canvas = vars["--md-ambient-canvas"] ?? "";
+  const stopMatches = canvas.match(/#[0-9a-f]{6}/gi) ?? [];
+  if (stopMatches.length === 0) {
+    throw new Error(`No gradient hex stops found in --md-ambient-canvas: ${canvas}`);
+  }
+
+  const orbColors: Rgba[] = [];
+  for (const key of ["--md-ambient-orb-1", "--md-ambient-orb-2", "--md-ambient-orb-3"] as const) {
+    const orbVal = vars[key] ?? "";
+    const m = orbVal.match(/rgba?\(\s*[\d.]+\s*,\s*[\d.]+\s*,\s*[\d.]+\s*(?:,\s*[\d.]+\s*)?\)/i);
+    if (!m) {
+      throw new Error(`No peak rgba() color found in ${key}: ${orbVal}`);
     }
-    for (const id of THEME_IDS) {
-      if (block.selector.includes(`html[data-theme="${id}"]`)) {
-        perTheme[id] = { ...(perTheme[id] ?? {}), ...block.decls };
+    orbColors.push(parseColor(m[0]));
+  }
+
+  const orbOp = Number(vars["--md-ambient-orb-opacity"] ?? "0.84") * orbOpacityMultiplier;
+  const samples: Rgba[] = [];
+
+  for (const stopHex of stopMatches) {
+    const base = parseColor(stopHex);
+    samples.push(base);
+    for (let i = 0; i < orbColors.length; i++) {
+      const o1 = orbColors[i]!;
+      const single = composite({ ...o1, a: o1.a * orbOp }, base);
+      samples.push(single);
+      for (let j = 0; j < orbColors.length; j++) {
+        if (i === j) continue;
+        const o2 = orbColors[j]!;
+        const dual = composite({ ...o2, a: o2.a * orbOp * 0.5 }, single);
+        samples.push(dual);
       }
     }
   }
 
-  const resolved = {} as Record<ThemeId, Record<string, string>>;
-  for (const id of THEME_IDS) {
-    const isDark = THEMES[id].scheme === "dark";
-    resolved[id] = {
-      ...rootVars,
-      ...(isDark ? darkShared : {}),
-      ...(perTheme[id] ?? {}),
-    };
-  }
-  return resolved;
+  samples.sort((a, b) => luminance(a) - luminance(b));
+  return { darkest: samples[0]!, lightest: samples[samples.length - 1]! };
 }
 
-describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression Suite", () => {
+describe("6-Theme Apple WCAG >= 4.5:1 Contrast & v2.3.0 Crystal/Liquid Glass Accessibility Regression Suite", () => {
   const globalsCss = fs.readFileSync(
     path.resolve(process.cwd(), "src/app/globals.css"),
     "utf8"
   );
-  const cssVarsByTheme = resolveCssThemeVars(globalsCss);
+  const cssBlocks = readCssBlocks(globalsCss);
 
-  it("enforces WCAG >= 4.5:1 across all solid, Liquid Glass, Mica, accent, primary, danger, warning, success, and badge surfaces for all 6 Apple themes", () => {
+  it("enforces WCAG >= 4.5:1 across all solid surfaces, accent, primary, danger, warning, success, and badge pairs for all 6 Apple themes", () => {
     const MIN_RATIO = 4.5;
     const failures: string[] = [];
 
@@ -176,9 +284,9 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
     for (const id of THEME_IDS) {
       const def = THEMES[id];
       const t = def.tokens;
-      const css = cssVarsByTheme[id];
+      const css = resolveCssVarsForState(cssBlocks, id, "solid", "aurora");
 
-      // 1. Keep TS tokens and CSS custom properties synchronized
+      // 1. Keep TS base tokens and CSS solid custom properties synchronized
       expect(css["--md-bg"]).toBe(t.bg);
       expect(css["--md-sidebar"]).toBe(t.sidebar);
       expect(css["--md-list"]).toBe(t.list);
@@ -202,20 +310,20 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
       expect(css["--md-warn-bg"]).toBe(t.warnBg);
       expect(css["--md-warn-text"]).toBe(t.warnText);
 
-      // 1b. Every theme defines dedicated Plan 1 ambient & 3-tier glass CSS variables
+      // 1b. Every theme defines v2.3.0 ambient, ribbon & 4-tier glass CSS variables
       expect(css["--md-ambient-canvas"]).toContain("gradient");
       expect(css["--md-ambient-orb-1"]).toContain("radial-gradient");
       expect(css["--md-ambient-orb-2"]).toContain("radial-gradient");
       expect(css["--md-ambient-orb-3"]).toContain("radial-gradient");
-      expect(Number(css["--md-ambient-orb-opacity"])).toBeGreaterThan(0);
-      expect(css["--md-glass-bg"]).toBeTruthy();
-      expect(css["--md-glass-surface"]).toBeTruthy();
-      expect(css["--md-list-glass-bg"]).toBeTruthy();
-      expect(css["--md-card-glass-bg"]).toBeTruthy();
-      expect(css["--md-mica-bg"]).toBeTruthy();
-      expect(css["--md-mica-surface"]).toBeTruthy();
-      expect(css["--md-mica-list-bg"]).toBeTruthy();
-      expect(css["--md-mica-card-bg"]).toBeTruthy();
+      expect(css["--md-ambient-ribbon"]).toContain("linear-gradient");
+      expect(Number(css["--md-ambient-orb-opacity"])).toBeGreaterThanOrEqual(0.8);
+      expect(css["--md-glass-rgb"]).toBeTruthy();
+      expect(css["--md-glass-selected-rgb"]).toBeTruthy();
+      expect(css["--md-glass-hover-rgb"]).toBeTruthy();
+      expect(css["--md-crystal-bg"]).toBeTruthy();
+      expect(css["--md-crystal-surface"]).toBeTruthy();
+      expect(css["--md-crystal-list-bg"]).toBeTruthy();
+      expect(css["--md-crystal-card-bg"]).toBeTruthy();
 
       // 2. text / text2 / text3 on all solid interactive and reading surfaces
       const surfaceKeys = [
@@ -233,37 +341,6 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
       for (const fgKey of ["text", "text2", "text3"] as const) {
         for (const bgKey of surfaceKeys) {
           check(id, `${fgKey} on ${bgKey}`, t[fgKey], t[bgKey]);
-        }
-      }
-
-      // 2b. Liquid Glass & Mica composited backgrounds (both lightest and darkest ambient bounds)
-      const translucentSurfaceVars = [
-        "--md-glass-bg",
-        "--md-glass-surface",
-        "--md-list-glass-bg",
-        "--md-card-glass-bg",
-        "--md-mica-bg",
-        "--md-mica-surface",
-        "--md-mica-list-bg",
-        "--md-mica-card-bg",
-      ] as const;
-      const ambientExtremes = [
-        ["ambientLightest", def.ambientBounds.lightest],
-        ["ambientDarkest", def.ambientBounds.darkest],
-      ] as const;
-
-      for (const surfaceVar of translucentSurfaceVars) {
-        const glassColor = css[surfaceVar]!;
-        for (const [boundName, boundHex] of ambientExtremes) {
-          for (const fgKey of ["text", "text2", "text3", "accent", "selectedBar"] as const) {
-            check(id, `${fgKey} on ${surfaceVar}@${boundName}`, t[fgKey], glassColor, boundHex);
-          }
-          const starLiquidRatio = measureContrast(css["--md-star"]!, glassColor, boundHex);
-          if (starLiquidRatio < 3.0) {
-            failures.push(
-              `[${id}] --md-star (${css["--md-star"]}) on ${surfaceVar}@${boundName} (${boundHex}) = ${starLiquidRatio.toFixed(2)}:1 (< 3.0:1)`
-            );
-          }
         }
       }
 
@@ -355,29 +432,146 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
     expect(failures).toEqual([]);
   });
 
-  it("includes Plan 1 Liquid Glass islands, 3-tier glass styles, Apple motion curve, and all 3 accessibility media query fallbacks", () => {
-    expect(globalsCss).toContain("blur(28px) saturate(190%)");
+  it("enforces worst-case dual-orb hotspot WCAG >= 4.5:1 (and star >= 3.0:1) across 6 themes × liquid/crystal/mica × 4 adaptive backdrops", () => {
+    const MIN_TEXT_RATIO = 4.5;
+    const MIN_STAR_RATIO = 3.0;
+    const failures: string[] = [];
+    let totalChecks = 0;
+
+    const translucentModes: ReadonlyArray<Exclude<GlassStyle, "solid">> = [
+      "liquid",
+      "crystal",
+      "mica",
+    ];
+
+    for (const themeId of THEME_IDS) {
+      const isDark = THEMES[themeId].scheme === "dark";
+
+      for (const glassMode of translucentModes) {
+        const orbMult = glassMode === "mica" ? 0.72 : 1;
+
+        for (const backdropId of AMBIENT_BACKDROPS) {
+          const vars = resolveCssVarsForState(cssBlocks, themeId, glassMode, backdropId);
+          const hotspots = extractBackdropHotspots(vars, orbMult);
+          const worstBg = isDark ? hotspots.lightest : hotspots.darkest;
+          const bestBg = isDark ? hotspots.darkest : hotspots.lightest;
+
+          const glassRgb = vars["--md-glass-rgb"]!;
+          const selRgb = vars["--md-glass-selected-rgb"]!;
+          const hoverRgb = vars["--md-glass-hover-rgb"]!;
+
+          const fgColors = {
+            text: parseColor(vars["--md-text"]!),
+            text2: parseColor(vars["--md-text-2"]!),
+            text3: parseColor(vars["--md-text-3"]!),
+            accent: parseColor(vars["--md-accent"]!),
+            selectedBar: parseColor(vars["--md-selected-bar"]!),
+          };
+          const starColor = parseColor(vars["--md-star"]!);
+
+          const islandAlphas = [
+            ["bar", Number(vars["--md-alpha-bar"])],
+            ["side", Number(vars["--md-alpha-side"])],
+            ["list", Number(vars["--md-alpha-list"])],
+            ["reader", Number(vars["--md-alpha-reader"])],
+          ] as const;
+
+          for (const [layerName, alpha] of islandAlphas) {
+            expect(alpha, `${themeId}/${glassMode}/${layerName} alpha`).toBeGreaterThan(0);
+            expect(alpha, `${themeId}/${glassMode}/${layerName} alpha`).toBeLessThan(1);
+
+            for (const [bgName, basePx] of [
+              ["worstHotspot", worstBg],
+              ["bestHotspot", bestBg],
+            ] as const) {
+              const eff = composite(parseRgbTuple(glassRgb, alpha), basePx);
+              for (const [fgName, fgPx] of Object.entries(fgColors)) {
+                totalChecks += 1;
+                const r = contrastRatio(fgPx, eff);
+                if (r < MIN_TEXT_RATIO) {
+                  failures.push(
+                    `[${themeId}/${glassMode}/${backdropId}] ${fgName} on ${layerName}@${bgName} = ${r.toFixed(2)}:1 (< ${MIN_TEXT_RATIO}:1)`
+                  );
+                }
+              }
+
+              totalChecks += 1;
+              const starR = contrastRatio(starColor, eff);
+              if (starR < MIN_STAR_RATIO) {
+                failures.push(
+                  `[${themeId}/${glassMode}/${backdropId}] star on ${layerName}@${bgName} = ${starR.toFixed(2)}:1 (< ${MIN_STAR_RATIO}:1)`
+                );
+              }
+            }
+          }
+
+          // Translucent selected row, hover item, search input, and reader footer over worst hotspot
+          const selAlpha = Number(vars["--md-alpha-sel"]);
+          const hoverAlpha = Number(vars["--md-alpha-hover"]);
+          const inputAlpha = Number(vars["--md-alpha-input"]);
+          const footerAlpha = Number(vars["--md-alpha-footer"]);
+
+          const barEff = composite(parseRgbTuple(glassRgb, Number(vars["--md-alpha-bar"])), worstBg);
+          const sideEff = composite(parseRgbTuple(glassRgb, Number(vars["--md-alpha-side"])), worstBg);
+          const readerEff = composite(parseRgbTuple(glassRgb, Number(vars["--md-alpha-reader"])), worstBg);
+
+          const interiorChecks: Array<[string, Rgba]> = [
+            ["selected", composite(parseRgbTuple(selRgb, selAlpha), worstBg)],
+            ["hoverOnSide", composite(parseRgbTuple(hoverRgb, hoverAlpha), sideEff)],
+            ["inputOnBar", composite(parseRgbTuple(glassRgb, inputAlpha), barEff)],
+            ["footerOnReader", composite(parseRgbTuple(glassRgb, footerAlpha), readerEff)],
+          ];
+
+          for (const [surfaceName, surfPx] of interiorChecks) {
+            for (const [fgName, fgPx] of Object.entries(fgColors)) {
+              totalChecks += 1;
+              const r = contrastRatio(fgPx, surfPx);
+              if (r < MIN_TEXT_RATIO) {
+                failures.push(
+                  `[${themeId}/${glassMode}/${backdropId}] ${fgName} on ${surfaceName} = ${r.toFixed(2)}:1 (< ${MIN_TEXT_RATIO}:1)`
+                );
+              }
+            }
+          }
+        }
+      }
+    }
+
+    expect(totalChecks).toBeGreaterThanOrEqual(4500);
+    expect(failures).toEqual([]);
+  });
+
+  it("includes v2.3.0 Liquid 2.0, Crystal Clear, Mica 2.0, 4 adaptive backdrops, static GPU compositing, and all 3 accessibility media query fallbacks", () => {
     expect(globalsCss).toContain("--md-ease-apple: cubic-bezier(0.32, 0.72, 0, 1)");
     expect(globalsCss).toContain("--md-ambient-canvas:");
     expect(globalsCss).toContain("--md-ambient-orb-1:");
     expect(globalsCss).toContain("--md-ambient-orb-2:");
     expect(globalsCss).toContain("--md-ambient-orb-3:");
+    expect(globalsCss).toContain("--md-ambient-ribbon:");
     expect(globalsCss).toContain("--md-ambient-orb-opacity:");
-    expect(globalsCss).toContain("--md-list-glass-bg:");
-    expect(globalsCss).toContain("--md-card-glass-bg:");
-    expect(globalsCss).toContain("--md-glass-border:");
-    expect(globalsCss).toContain("--md-glass-highlight:");
-    expect(globalsCss).toContain("--md-glass-shadow:");
-    expect(globalsCss).toContain("--md-danger-fill:");
-    expect(globalsCss).toContain("--md-grouped:");
-    expect(globalsCss).toContain("--md-elevated:");
+    expect(globalsCss).toContain("--md-glass-specular:");
+    expect(globalsCss).toContain("--md-glass-sheen:");
+    expect(globalsCss).toContain("--md-glass-input:");
+    expect(globalsCss).toContain("--md-glass-selected:");
+    expect(globalsCss).toContain("--md-glass-hover:");
+    expect(globalsCss).toContain("--md-reader-footer-bg:");
+    expect(globalsCss).toContain("contain: strict;");
+    expect(globalsCss).not.toContain("will-change: transform");
     expect(globalsCss).toContain(".md-ambient-shell");
+    expect(globalsCss).toContain(".md-ambient-ribbon");
     expect(globalsCss).toContain(".md-island-bar");
     expect(globalsCss).toContain(".md-island-sidebar");
     expect(globalsCss).toContain(".md-island-list");
     expect(globalsCss).toContain(".md-island-reader");
-    expect(globalsCss).toContain('html[data-glass="solid"]');
+    expect(globalsCss).toContain('html[data-glass="crystal"]');
     expect(globalsCss).toContain('html[data-glass="mica"]');
+    expect(globalsCss).toContain('html[data-glass="solid"]');
+    expect(globalsCss).toContain('html[data-scheme="light"][data-backdrop="sky"]');
+    expect(globalsCss).toContain('html[data-scheme="dark"][data-backdrop="sky"]');
+    expect(globalsCss).toContain('html[data-scheme="light"][data-backdrop="prism"]');
+    expect(globalsCss).toContain('html[data-scheme="dark"][data-backdrop="prism"]');
+    expect(globalsCss).toContain('html[data-scheme="light"][data-backdrop="nebula"]');
+    expect(globalsCss).toContain('html[data-scheme="dark"][data-backdrop="nebula"]');
     expect(globalsCss).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(globalsCss).toContain("@media (prefers-contrast: more)");
     expect(globalsCss).toContain("@media (prefers-reduced-motion: reduce)");
@@ -385,6 +579,46 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
     expect(globalsCss).toContain("@layer components");
     expect(globalsCss).toContain(":focus-visible");
     expect(globalsCss).toContain("inset: -12px");
+  });
+
+  it("enforces zero double-glass stacking across all modals, popovers, dropdowns, and UndoSendToast", () => {
+    const componentsDir = path.resolve(process.cwd(), "src/components");
+
+    const opaqueOverlayFiles = [
+      "ThemePicker.tsx",
+      "ShortcutsModal.tsx",
+      "AttachmentPreviewModal.tsx",
+      "RecipientChipInput.tsx",
+      "UndoSendToast.tsx",
+      "AnchoredPopover.tsx",
+      "SettingsModal.tsx",
+      "ComposeModal.tsx",
+      "AccountWizardModal.tsx",
+    ] as const;
+
+    for (const file of opaqueOverlayFiles) {
+      const src = fs.readFileSync(path.join(componentsDir, file), "utf8");
+      expect(src, `${file} must NOT use .md-glass-panel (zero glass-on-glass)`).not.toContain(
+        "md-glass-panel"
+      );
+      expect(src, `${file} must NOT add backdrop-blur`).not.toContain("backdrop-blur");
+    }
+
+    expect(
+      fs.readFileSync(path.join(componentsDir, "ThemePicker.tsx"), "utf8")
+    ).toContain("bg-[var(--md-surface)]");
+    expect(
+      fs.readFileSync(path.join(componentsDir, "ShortcutsModal.tsx"), "utf8")
+    ).toContain("bg-[var(--md-surface)]");
+    expect(
+      fs.readFileSync(path.join(componentsDir, "AttachmentPreviewModal.tsx"), "utf8")
+    ).toContain("bg-[var(--md-surface)]");
+    expect(
+      fs.readFileSync(path.join(componentsDir, "RecipientChipInput.tsx"), "utf8")
+    ).toContain("bg-[var(--md-surface)]");
+    expect(
+      fs.readFileSync(path.join(componentsDir, "UndoSendToast.tsx"), "utf8")
+    ).toContain("bg-[var(--md-elevated)]");
   });
 
   it("enforces >= 0.6875rem (11px) typography floor, non-hover-only controls, floating mobile pill, grouped settings, and DESIGN.md", () => {
@@ -423,6 +657,8 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
 
     const settingsSrc = fs.readFileSync(path.join(componentsDir, "SettingsModal.tsx"), "utf8");
     expect(settingsSrc).toContain("rounded-[22px]");
+    expect(settingsSrc).toContain("h-[580px]");
+    expect(settingsSrc).toContain("w-[740px]");
     expect(settingsSrc).toContain("bg-[var(--md-grouped)]");
     expect(settingsSrc).toContain("md-inset-group");
     expect(settingsSrc).toContain("md-inset-row");
@@ -444,5 +680,7 @@ describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regr
     expect(designMd).toContain("## Colors");
     expect(designMd).toContain("## Elevation & Depth");
     expect(designMd).toContain("## Do's and Don'ts");
+    expect(designMd).toContain("crystal");
+    expect(designMd).toContain("nebula");
   });
 });

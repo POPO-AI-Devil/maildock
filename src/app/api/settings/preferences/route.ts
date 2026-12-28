@@ -10,12 +10,16 @@ import {
   readBoundedJsonBody,
 } from "@/lib/security/http-guard";
 import {
+  AMBIENT_BACKDROPS,
+  DEFAULT_AMBIENT_BACKDROP,
   DEFAULT_GLASS_STYLE,
   DEFAULT_UNDO_SEND_SECONDS,
   GLASS_STYLES,
   UNDO_SEND_OPTIONS,
+  parseAmbientBackdrop,
   parseGlassStyle,
   parseUndoSendSeconds,
+  type AmbientBackdropId,
   type GlassStyle,
   type UndoSendSeconds,
 } from "@/lib/v22-types";
@@ -24,6 +28,7 @@ const PREF_KEY_UNDO_SEND_SECONDS = "undo_send_seconds";
 const PREF_KEY_IMAP_IDLE_ENABLED = "imap_idle_enabled";
 const PREF_KEY_BROWSER_NOTIFICATIONS_ENABLED = "browser_notifications_enabled";
 const PREF_KEY_GLASS_STYLE = "glass_style";
+const PREF_KEY_AMBIENT_BACKDROP = "ambient_backdrop";
 const PREF_KEY_SSE_ENABLED = "sse_enabled";
 
 const DEFAULT_IMAP_IDLE_ENABLED = true;
@@ -32,6 +37,7 @@ const DEFAULT_SSE_ENABLED = true;
 
 const UNDO_SEND_SET = new Set<number>(UNDO_SEND_OPTIONS);
 const GLASS_STYLE_SET = new Set<string>(GLASS_STYLES);
+const AMBIENT_BACKDROP_SET = new Set<string>(AMBIENT_BACKDROPS);
 
 const patchPreferencesSchema = z
   .object({
@@ -51,7 +57,13 @@ const patchPreferencesSchema = z
     glassStyle: z
       .string()
       .refine((val): val is GlassStyle => GLASS_STYLE_SET.has(val), {
-        message: "玻璃材质风格仅支持 solid、liquid 或 mica",
+        message: "玻璃材质风格仅支持 solid、liquid、mica 或 crystal",
+      })
+      .optional(),
+    ambientBackdrop: z
+      .string()
+      .refine((val): val is AmbientBackdropId => AMBIENT_BACKDROP_SET.has(val), {
+        message: "底布光景仅支持 aurora、sky、prism 或 nebula",
       })
       .optional(),
     imapIdleEnabled: z.boolean().optional(),
@@ -85,6 +97,7 @@ function writeSettingJson(key: string, value: unknown, nowMs: number): void {
 function readAllPreferences(): {
   undoSendSeconds: UndoSendSeconds;
   glassStyle: GlassStyle;
+  ambientBackdrop: AmbientBackdropId;
   imapIdleEnabled: boolean;
   browserNotificationsEnabled: boolean;
   sseEnabled: boolean;
@@ -95,6 +108,10 @@ function readAllPreferences(): {
 
   const rawGlass = readSettingJson(PREF_KEY_GLASS_STYLE);
   const glassStyle = rawGlass === undefined ? DEFAULT_GLASS_STYLE : parseGlassStyle(rawGlass);
+
+  const rawBackdrop = readSettingJson(PREF_KEY_AMBIENT_BACKDROP);
+  const ambientBackdrop =
+    rawBackdrop === undefined ? DEFAULT_AMBIENT_BACKDROP : parseAmbientBackdrop(rawBackdrop);
 
   const rawIdle = readSettingJson(PREF_KEY_IMAP_IDLE_ENABLED);
   const imapIdleEnabled = typeof rawIdle === "boolean" ? rawIdle : DEFAULT_IMAP_IDLE_ENABLED;
@@ -111,6 +128,7 @@ function readAllPreferences(): {
   return {
     undoSendSeconds,
     glassStyle,
+    ambientBackdrop,
     imapIdleEnabled,
     browserNotificationsEnabled,
     sseEnabled,
@@ -150,6 +168,9 @@ export async function PATCH(req: NextRequest): Promise<NextResponse> {
     }
     if (parsed.glassStyle !== undefined) {
       writeSettingJson(PREF_KEY_GLASS_STYLE, parsed.glassStyle, now);
+    }
+    if (parsed.ambientBackdrop !== undefined) {
+      writeSettingJson(PREF_KEY_AMBIENT_BACKDROP, parsed.ambientBackdrop, now);
     }
     if (parsed.imapIdleEnabled !== undefined) {
       writeSettingJson(PREF_KEY_IMAP_IDLE_ENABLED, parsed.imapIdleEnabled, now);

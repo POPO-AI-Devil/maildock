@@ -67,14 +67,20 @@ import {
   type RealtimeEventPayload,
   type UndoSendSeconds,
 } from "@/lib/v22-types";
-import { GLASS_STYLE_STORAGE_KEY } from "@/lib/themes";
+import {
+  AMBIENT_BACKDROP_STORAGE_KEY,
+  GLASS_STYLE_STORAGE_KEY,
+} from "@/lib/themes";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
 import { AmbientBackdrop } from "./AmbientBackdrop";
 import { AnchoredPopover } from "./AnchoredPopover";
 import { BrandLogo } from "./BrandLogo";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
-import { useMaildockGlassStyle } from "./GlassStylePicker";
+import {
+  useMaildockAmbientBackdrop,
+  useMaildockGlassStyle,
+} from "./GlassStylePicker";
 import {
   AlertTriangleIcon,
   ArchiveIcon,
@@ -218,6 +224,7 @@ export function MaildockWorkspace({
   const router = useRouter();
   const { isDark, themeId } = useMaildockTheme();
   const { setGlassStyle } = useMaildockGlassStyle();
+  const { setAmbientBackdrop } = useMaildockAmbientBackdrop();
   const { locale, shortcutsEnabled } = useMaildockPreferences();
   const tr = getTranslator(locale);
 
@@ -687,6 +694,19 @@ export function MaildockWorkspace({
               setGlassStyle(prefs.glassStyle);
             }
           }
+          if (!isDemo && prefs.ambientBackdrop) {
+            let hasLocalBackdrop = false;
+            try {
+              hasLocalBackdrop = Boolean(
+                window.localStorage.getItem(AMBIENT_BACKDROP_STORAGE_KEY)
+              );
+            } catch {
+              hasLocalBackdrop = false;
+            }
+            if (!hasLocalBackdrop) {
+              setAmbientBackdrop(prefs.ambientBackdrop);
+            }
+          }
         }
         if (!isDemo) {
           void fetchPendingUndoSendsApi()
@@ -707,7 +727,7 @@ export function MaildockWorkspace({
     return () => {
       active = false;
     };
-  }, [setGlassStyle, showToast, tr]);
+  }, [setAmbientBackdrop, setGlassStyle, showToast, tr]);
 
   // Keep realtime/browser notification settings synchronized when changed inside SettingsModal
   useEffect(() => {
@@ -2044,7 +2064,7 @@ export function MaildockWorkspace({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={tr("workspace.searchPlaceholder")}
-            className={`min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px] ${
+            className={`min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-glass-input)] py-1.5 pl-9 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px] ${
               searchInput ? "pr-20" : "pr-11"
             }`}
           />
@@ -2071,8 +2091,8 @@ export function MaildockWorkspace({
               }
               className={`inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] transition md:min-h-[28px] md:min-w-[28px] ${
                 searchSyntaxOpen || searchChips.length > 0
-                  ? "bg-[var(--md-selected)] text-[var(--md-accent)]"
-                  : "text-[var(--md-text-3)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                  ? "bg-[var(--md-glass-selected)] text-[var(--md-accent)]"
+                  : "text-[var(--md-text-3)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
               }`}
             >
               <FilterIcon className="h-3.5 w-3.5" />
@@ -2213,8 +2233,8 @@ export function MaildockWorkspace({
                 <span
                   className={`inline-flex h-8 w-8 items-center justify-center rounded-full border text-[0.75rem] font-semibold transition ${
                     accountMenuOpen
-                      ? "border-[var(--md-accent)] bg-[var(--md-selected)] text-[var(--md-text)]"
-                      : "border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                      ? "border-[var(--md-accent)] bg-[var(--md-glass-selected)] text-[var(--md-text)]"
+                      : "border-[var(--md-border)] bg-[var(--md-glass-input)] text-[var(--md-text)] hover:bg-[var(--md-glass-hover)]"
                   }`}
                 >
                   {userInitial || <UserIcon className="h-4 w-4" />}
@@ -2223,8 +2243,8 @@ export function MaildockWorkspace({
                 <span
                   className={`inline-flex h-8 w-8 items-center justify-center rounded-full transition ${
                     accountMenuOpen
-                      ? "bg-[var(--md-selected)] text-[var(--md-accent)]"
-                      : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                      ? "bg-[var(--md-glass-selected)] text-[var(--md-accent)]"
+                      : "text-[var(--md-text-2)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
                   }`}
                 >
                   <SettingsIcon className="h-4 w-4" />
@@ -2371,14 +2391,14 @@ export function MaildockWorkspace({
         <div
           role="region"
           aria-label={tr("workspace.searchSyntaxTitle")}
-          className={`z-20 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--md-border-soft)] bg-[var(--md-surface)]/90 px-3 py-1.5 md:rounded-[14px] md:border md:px-3.5 ${
+          className={`z-20 flex shrink-0 flex-wrap items-center gap-1.5 border-b border-[var(--md-border-soft)] bg-[var(--md-glass-input)] px-3 py-1.5 md:rounded-[14px] md:border md:px-3.5 ${
             mobilePane === "reader" ? "hidden md:flex" : ""
           }`}
         >
           {searchChips.map((chip) => (
             <span
               key={chip.id}
-              className="inline-flex items-center gap-1 rounded-full border border-[var(--md-selected-bar)]/30 bg-[var(--md-selected)] pl-2.5 pr-1 text-[0.75rem] font-medium text-[var(--md-text)]"
+              className="inline-flex items-center gap-1 rounded-full border border-[var(--md-selected-bar)]/30 bg-[var(--md-glass-selected)] pl-2.5 pr-1 text-[0.75rem] font-medium text-[var(--md-text)]"
             >
               <span className="max-w-[220px] truncate">{chip.label}</span>
               <button
@@ -2485,10 +2505,10 @@ export function MaildockWorkspace({
                     }}
                     className={`flex min-h-[28px] w-full items-center justify-between rounded-[10px] px-2.5 text-[0.8125rem] transition ${
                       isDragOver
-                        ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
+                        ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
                         : active
-                          ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                          : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                          ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)]"
+                          : "text-[var(--md-text-2)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
                     }`}
                   >
                     <span className="flex min-w-0 items-center gap-2">
@@ -2532,7 +2552,7 @@ export function MaildockWorkspace({
                     }
                   }}
                   onClick={() => toggleSidebarSection("moreMailboxes")}
-                  className="flex min-h-[28px] w-full items-center gap-1 rounded-[10px] px-2 text-left text-[0.6875rem] font-semibold text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text-2)]"
+                  className="flex min-h-[28px] w-full items-center gap-1 rounded-[10px] px-2 text-left text-[0.6875rem] font-semibold text-[var(--md-text-3)] transition hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text-2)]"
                 >
                   <ChevronDownIcon
                     className={`h-3 w-3 shrink-0 transition-transform duration-150 ${
@@ -2599,10 +2619,10 @@ export function MaildockWorkspace({
                             }}
                             className={`flex min-h-[28px] w-full items-center justify-between rounded-[10px] px-2.5 text-[0.8125rem] transition ${
                               isDragOver
-                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
+                                ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
                                 : active
-                                  ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                                  : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                                  ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)]"
+                                  : "text-[var(--md-text-2)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
                             <span className="flex min-w-0 items-center gap-2">
@@ -2674,7 +2694,7 @@ export function MaildockWorkspace({
                           }
                         }}
                         placeholder={tr("workspace.customFolderPlaceholder")}
-                        className="min-h-[28px] min-w-0 flex-1 rounded-[6px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-1 text-[0.75rem] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
+                        className="min-h-[28px] min-w-0 flex-1 rounded-[6px] border border-[var(--md-border)] bg-[var(--md-glass-input)] px-2 py-1 text-[0.75rem] text-[var(--md-text)] outline-none focus:border-[var(--md-accent)]"
                       />
                       <button
                         type="button"
@@ -2729,10 +2749,10 @@ export function MaildockWorkspace({
                             }}
                             className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
                               isDragOver
-                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
+                                ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)] ring-2 ring-inset ring-[var(--md-accent)]"
                                 : active
-                                  ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                                  : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                                  ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)]"
+                                  : "text-[var(--md-text-2)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
                             <button
@@ -2826,8 +2846,8 @@ export function MaildockWorkspace({
                             }}
                             className={`flex min-h-[28px] w-full items-center justify-between gap-1.5 rounded-[10px] px-2.5 text-left text-[0.8125rem] transition ${
                               active
-                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                                ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)]"
+                                : "text-[var(--md-text-2)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
                             <span className="flex min-w-0 items-center gap-2">
@@ -2934,8 +2954,8 @@ export function MaildockWorkspace({
                             }}
                             className={`md-sidebar-row group flex min-h-[28px] items-center rounded-[10px] text-[0.8125rem] transition ${
                               selected
-                                ? "bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                                : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                                ? "bg-[var(--md-glass-selected)] font-semibold text-[var(--md-text)]"
+                                : "text-[var(--md-text-2)] hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)]"
                             }`}
                           >
                             <button

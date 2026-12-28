@@ -467,7 +467,10 @@ export function MessageReaderPane({
 
       {/* Sandboxed Body */}
       {viewMode === "html" ? (
-        <div className="min-h-[260px] flex-1 overflow-hidden rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)]">
+        <div
+          style={{ boxShadow: "var(--md-sheet-shadow)" }}
+          className="min-h-[260px] flex-1 overflow-hidden rounded-[12px] border border-[var(--md-border-soft)] bg-[var(--md-surface)]"
+        >
           <iframe
             key={`${msg.id}-${msg.allowRemoteImages ? "remote" : "safe"}-${themeId}`}
             title={tr("reader.iframeTitle")}
@@ -480,8 +483,8 @@ export function MessageReaderPane({
         </div>
       ) : (
         <pre
-          style={{ fontFamily: "var(--md-font-sans)" }}
-          className="flex-1 whitespace-pre-wrap break-words rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 text-[var(--md-font-size-base)] leading-relaxed text-[var(--md-text)]"
+          style={{ fontFamily: "var(--md-font-sans)", boxShadow: "var(--md-sheet-shadow)" }}
+          className="flex-1 whitespace-pre-wrap break-words rounded-[12px] border border-[var(--md-border-soft)] bg-[var(--md-surface)] p-4 text-[var(--md-font-size-base)] leading-relaxed text-[var(--md-text)]"
         >
           {msg.textBody || tr("reader.emptyBody")}
         </pre>
@@ -536,7 +539,7 @@ export function MessageReaderPane({
               ) : (
                 <div
                   key={att.id}
-                  className="flex min-h-[44px] max-w-full items-center gap-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 text-[0.75rem] text-[var(--md-text)] md:min-h-0"
+                  className="flex min-h-[44px] max-w-full items-center gap-2 rounded-xl border border-[var(--md-border)] bg-[var(--md-glass-input)] px-3 py-2 text-[0.75rem] text-[var(--md-text)] md:min-h-0"
                 >
                   <div className="min-w-0">
                     <div className="max-w-[200px] truncate font-medium">{att.filename}</div>
@@ -1337,7 +1340,7 @@ export function MessageReaderPane({
       {!isDraft && (
         <div
           style={{ paddingBottom: "max(0.75rem, env(safe-area-inset-bottom))" }}
-          className="border-t border-[var(--md-border)] bg-[var(--md-list)] px-3 pt-2.5 md:px-5 md:pt-3"
+          className="border-t border-[var(--md-border)] bg-[var(--md-reader-footer-bg)] px-3 pt-2.5 md:px-5 md:pt-3"
         >
           <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-[11.5px]">
             <div className="flex min-w-0 items-center gap-1.5 text-[var(--md-text-2)]">
@@ -1382,7 +1385,7 @@ export function MessageReaderPane({
               placeholder={`${tr("reader.quickReplyToPrefix")} ${
                 activeReplyTarget.fromAddress || tr("reader.quickReplyRecipientFallback")
               }${tr("reader.quickReplyPlaceholderSuffix")}`}
-              className="min-w-0 flex-1 resize-none rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 py-2 text-[0.78125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+              className="min-w-0 flex-1 resize-none rounded-[10px] border border-[var(--md-border)] bg-[var(--md-glass-input)] px-3 py-2 text-[0.78125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
             />
             <button
               type="button"

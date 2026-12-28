@@ -689,9 +689,13 @@ export const I18N_DICTIONARY = {
 
     // v2.2.0 Stage 2: Appearance Glass, Notifications, Undo Send, Search Syntax, Drag-and-Drop & Remote Folders
     "settings.tab.notifications": "通知与推送",
-    "settings.appearance.glassHeading": "玻璃材质与漫反射风格",
-    "settings.appearance.glassDesc": "切换 Plan 1 柔光液态玻璃、深邃磨砂或极简纯色；遵循系统「减少透明度」无障碍设置",
+    "settings.appearance.glassHeading": "玻璃材质与光景底布",
+    "settings.appearance.glassDesc": "切换液态柔光、冰晶超透、柔雾微透或极简纯色；遵循系统「减少透明度」无障碍设置",
     "settings.appearance.glassDemoLocalOnly": "演示模式已即时预览当前材质（仅保存在本机浏览器）",
+    "settings.appearance.backdropHeading": "底布光景",
+    "settings.appearance.backdropDesc": "4 套明暗自适应光景，透过通透玻璃岛屿自然显色",
+    "settings.appearance.backdropSolidHint": "纯色模式下不显示光景",
+    "settings.appearance.backdropDemoLocalOnly": "演示模式已即时预览当前光景（仅保存在本机浏览器）",
     "settings.reading.undoSendHeading": "发信撤回缓冲时间",
     "settings.reading.undoSendDesc": "点击发送后暂缓投递，允许在倒计时内撤回并重新编辑（合计 4MB 以内附件与行内图自动恢复，超出上限将明确提示重传），或一键立即发出",
     "settings.reading.undoOption0": "0 秒（关闭）",
@@ -1426,9 +1430,13 @@ export const I18N_DICTIONARY = {
 
     // v2.2.0 Stage 2: Appearance Glass, Notifications, Undo Send, Search Syntax, Drag-and-Drop & Remote Folders
     "settings.tab.notifications": "Notifications",
-    "settings.appearance.glassHeading": "Glass Material & Ambient Style",
-    "settings.appearance.glassDesc": "Switch between Plan 1 Liquid Glass, Frosted Mica, or Pure Solid; respects system Reduce Transparency",
+    "settings.appearance.glassHeading": "Glass Material & Ambient Backdrop",
+    "settings.appearance.glassDesc": "Switch between Liquid Glass, Crystal Clear, Frosted Mica, or Pure Solid; respects system Reduce Transparency",
     "settings.appearance.glassDemoLocalOnly": "Demo mode preview updated locally in this browser",
+    "settings.appearance.backdropHeading": "Ambient Backdrop",
+    "settings.appearance.backdropDesc": "4 light/dark-adaptive scenes softly refracted behind floating glass islands",
+    "settings.appearance.backdropSolidHint": "Hidden in Pure Solid mode",
+    "settings.appearance.backdropDemoLocalOnly": "Demo mode backdrop preview updated locally in this browser",
     "settings.reading.undoSendHeading": "Undo Send Grace Window",
     "settings.reading.undoSendDesc": "Hold outgoing messages briefly to cancel and re-edit (attachments & inline images up to 4MB in total auto-restore; larger files are clearly flagged), or send immediately",
     "settings.reading.undoOption0": "0s (Off)",

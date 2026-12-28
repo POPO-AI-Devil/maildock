@@ -492,7 +492,7 @@ export function MessageListPane({
 
         {/* Conditional Active Filter Status Bar */}
         {quickFilter !== "all" && checkedIds.size === 0 && (
-          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-[var(--md-selected)] px-2.5 py-0.5 text-[0.75rem]">
+          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-[var(--md-glass-selected)] px-2.5 py-0.5 text-[0.75rem]">
             <span className="truncate font-medium text-[var(--md-text)]">
               {tr("list.activeFilterPrefix")}
               {quickFilter === "unread"
@@ -504,7 +504,7 @@ export function MessageListPane({
               onClick={() => onChangeQuickFilter("all")}
               aria-label={tr("list.clearFilter")}
               title={tr("list.clearFilter")}
-              className="-mr-1.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:mr-0 md:min-h-[28px] md:min-w-[28px]"
+              className="-mr-1.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-[var(--md-text-2)] transition hover:bg-[var(--md-glass-hover)] hover:text-[var(--md-text)] md:mr-0 md:min-h-[28px] md:min-w-[28px]"
             >
               <CloseIcon className="h-3.5 w-3.5" />
             </button>
@@ -513,7 +513,7 @@ export function MessageListPane({
 
         {/* Conditional Batch Action Bar */}
         {checkedIds.size > 0 && (
-          <div className="mt-1.5 flex items-center justify-between rounded-[10px] border border-[var(--md-selected-bar)]/40 bg-[var(--md-selected)] px-2.5 py-1 text-[0.6875rem]">
+          <div className="mt-1.5 flex items-center justify-between rounded-[10px] border border-[var(--md-selected-bar)]/40 bg-[var(--md-glass-selected)] px-2.5 py-1 text-[0.6875rem]">
             <span className="tabular-nums font-semibold text-[var(--md-text)]">
               {tr("list.selectedPrefix")} {checkedIds.size} {tr("list.countUnit")}
             </span>
@@ -554,6 +554,7 @@ export function MessageListPane({
       {/* Scrollable Virtualized Message Rows */}
       <div
         ref={listScrollRef}
+        style={{ contain: "content" }}
         className="flex-1 overflow-y-auto overflow-x-hidden pb-[calc(env(safe-area-inset-bottom)+6rem)] md:pb-0"
       >
         {loading && messages.length === 0 ? (
@@ -654,8 +655,8 @@ export function MessageListPane({
                     }}
                     className={`group relative cursor-pointer border-l-[3px] px-3 transition focus-visible:-outline-offset-[3px] ${
                       selected
-                        ? "border-l-[var(--md-selected-bar)] bg-[var(--md-selected)]"
-                        : "border-l-transparent hover:bg-[var(--md-hover)]"
+                        ? "border-l-[var(--md-selected-bar)] bg-[var(--md-glass-selected)]"
+                        : "border-l-transparent hover:bg-[var(--md-glass-hover)]"
                     } ${isDragging ? "opacity-60 ring-1 ring-inset ring-[var(--md-accent)]/40" : ""}`}
                   >
                     {/* Row 1: checkbox / unread dot / sender / thread badge / date */}
