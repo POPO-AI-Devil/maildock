@@ -36,6 +36,7 @@ export default function RootLayout({
       data-theme="paper-light"
       data-scheme="light"
       data-density="comfortable"
+      data-glass="liquid"
       suppressHydrationWarning
     >
       <head>
