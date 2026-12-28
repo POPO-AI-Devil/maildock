@@ -52,25 +52,23 @@ import {
 import { createIsolatedTestEnv, type IsolatedTestEnv } from "../helpers/test-env";
 
 describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
-  it("defines 8 complete themes (4 light + 4 dark) with all required tokens and provider badges", () => {
-    expect(THEME_IDS).toHaveLength(8);
-    expect(THEME_LIST).toHaveLength(8);
+  it("defines 6 complete Apple themes (4 light + 2 dark) with all required tokens and provider badges", () => {
+    expect(THEME_IDS).toHaveLength(6);
+    expect(THEME_LIST).toHaveLength(6);
     expect(CLIENT_THEME_IDS).toEqual(THEME_IDS);
-    expect(CLIENT_THEME_LIST).toHaveLength(8);
+    expect(CLIENT_THEME_LIST).toHaveLength(6);
     expect(LIGHT_THEMES).toHaveLength(4);
-    expect(DARK_THEMES).toHaveLength(4);
+    expect(DARK_THEMES).toHaveLength(2);
 
     expect(LIGHT_THEMES.map((item) => item.id)).toEqual([
       "paper-light",
       "rose-pine-dawn",
-      "catppuccin-latte",
       "arc-frost",
+      "apple-mint",
     ]);
     expect(DARK_THEMES.map((item) => item.id)).toEqual([
       "graphite-dark",
-      "catppuccin-mocha",
       "tokyo-night",
-      "everforest-dark",
     ]);
 
     const hexRe = /^#[0-9a-f]{6}$/i;
@@ -126,24 +124,29 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
       expect(globalsCss).toContain(`--md-badge-sky-text: ${def.badges.qq.text}`);
     }
 
-    // Spot-check key WCAG-calibrated theme hex colors
+    // Spot-check key WCAG-calibrated Apple theme hex colors
     expect(THEMES["paper-light"].tokens.bg).toBe("#ffffff");
     expect(THEMES["paper-light"].tokens.accent).toBe("#0062ce");
-    expect(THEMES["rose-pine-dawn"].tokens.accent).toBe("#9e445e");
-    expect(THEMES["catppuccin-latte"].tokens.selectedBar).toBe("#314ef5");
-    expect(THEMES["arc-frost"].tokens.sidebar).toBe("#eceff4");
-    expect(THEMES["arc-frost"].tokens.accent).toBe("#3e5f87");
+    expect(THEMES["rose-pine-dawn"].tokens.accent).toBe("#9c3f5a");
+    expect(THEMES["arc-frost"].tokens.sidebar).toBe("#eef2f7");
+    expect(THEMES["arc-frost"].tokens.accent).toBe("#355b88");
+    expect(THEMES["apple-mint"].tokens.selectedBar).toBe("#046c56");
     expect(THEMES["graphite-dark"].tokens.bg).toBe("#111317");
-    expect(THEMES["catppuccin-mocha"].tokens.primary).toBe("#cba6f7");
+    expect(THEMES["graphite-dark"].tokens.accent).toBe("#52a9ff");
     expect(THEMES["tokyo-night"].tokens.surface).toBe("#1f2335");
-    expect(THEMES["everforest-dark"].tokens.warnText).toBe("#dbbc7f");
   });
 
-  it("migrates legacy light/dark themes seamlessly and keeps early init script intact", () => {
+  it("migrates legacy themes seamlessly and keeps early init script intact", () => {
     expect(migrateLegacyThemeId("light")).toBe("paper-light");
     expect(migrateLegacyThemeId("dark")).toBe("graphite-dark");
+    expect(migrateLegacyThemeId("catppuccin-latte")).toBe("apple-mint");
+    expect(migrateLegacyThemeId("catppuccin-mocha")).toBe("tokyo-night");
+    expect(migrateLegacyThemeId("everforest-dark")).toBe("graphite-dark");
     expect(clientMigrateLegacyThemeId("light")).toBe("paper-light");
     expect(clientMigrateLegacyThemeId("dark")).toBe("graphite-dark");
+    expect(clientMigrateLegacyThemeId("catppuccin-latte")).toBe("apple-mint");
+    expect(clientMigrateLegacyThemeId("catppuccin-mocha")).toBe("tokyo-night");
+    expect(clientMigrateLegacyThemeId("everforest-dark")).toBe("graphite-dark");
 
     for (const id of THEME_IDS) {
       expect(migrateLegacyThemeId(id)).toBe(id);
@@ -154,8 +157,12 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(migrateLegacyThemeId(undefined)).toBe("paper-light");
     expect(migrateLegacyThemeId("unknown-theme")).toBe("paper-light");
 
-    // Early init script uses explicit legacy comparison (no prototype property lookup) + all 8 themes
-    expect(THEME_EARLY_INIT_SCRIPT).toContain('r==="light"?"paper-light":r==="dark"?"graphite-dark":r');
+    // Early init script uses strict hasOwnProperty legacy mapping (zero prototype lookup) + all 6 themes
+    expect(THEME_EARLY_INIT_SCRIPT).toContain("Object.prototype.hasOwnProperty.call(m,r)");
+    expect(THEME_EARLY_INIT_SCRIPT).toContain('"catppuccin-latte":"apple-mint"');
+    expect(THEME_EARLY_INIT_SCRIPT).toContain('"catppuccin-mocha":"tokyo-night"');
+    expect(THEME_EARLY_INIT_SCRIPT).toContain('"everforest-dark":"graphite-dark"');
+    expect(THEME_EARLY_INIT_SCRIPT).toContain("maildock.glass");
     for (const id of THEME_IDS) {
       expect(THEME_EARLY_INIT_SCRIPT).toContain(id);
     }
@@ -275,9 +282,9 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     );
     expect(darkDoc).toContain('data-theme="tokyo-night"');
     expect(darkDoc).toContain("background: #1f2335");
-    expect(darkDoc).toContain("color: #c0caf5");
+    expect(darkDoc).toContain("color: #c8d3f5");
     expect(darkDoc).toContain("a { color: #7aa2f7;");
-    expect(darkDoc).toContain("style=\"color: #c0caf5\"");
+    expect(darkDoc).toContain('style="color: #c8d3f5"');
     expect(darkDoc).toContain("script-src 'none'");
 
     // Explicit light background card keeps dark ink inside card
@@ -907,7 +914,7 @@ describe("API /api/messages/[id]/body?theme=... Allowlist Security", () => {
     const darkHtml = await darkRes.text();
     expect(darkHtml).toContain('data-theme="tokyo-night"');
     expect(darkHtml).toContain("background: #1f2335");
-    expect(darkHtml).toContain("color: #c0caf5");
+    expect(darkHtml).toContain("color: #c8d3f5");
 
     // 2. Valid warm light theme
     const dawnRes = await getMessageBodyRoute(
@@ -921,7 +928,7 @@ describe("API /api/messages/[id]/body?theme=... Allowlist Security", () => {
     const dawnHtml = await dawnRes.text();
     expect(dawnHtml).toContain('data-theme="rose-pine-dawn"');
     expect(dawnHtml).toContain("background: #fffaf3");
-    expect(dawnHtml).toContain("color: #494468");
+    expect(dawnHtml).toContain("color: #433d5e");
 
     // 3. CSS-injection attempt strictly falls back to paper-light and is never echoed
     const injectedTheme = encodeURIComponent("tokyo-night;}body{background:url(//attacker.evil)}");

@@ -1,12 +1,19 @@
+import {
+  DEFAULT_GLASS_STYLE,
+  GLASS_STYLES,
+  parseGlassStyle,
+  type GlassStyle,
+} from "./v22-types";
+
+export { DEFAULT_GLASS_STYLE, GLASS_STYLES, parseGlassStyle, type GlassStyle };
+
 export const THEME_IDS = [
   "paper-light",
   "rose-pine-dawn",
-  "catppuccin-latte",
   "arc-frost",
+  "apple-mint",
   "graphite-dark",
-  "catppuccin-mocha",
   "tokyo-night",
-  "everforest-dark",
 ] as const;
 
 export type ThemeId = (typeof THEME_IDS)[number];
@@ -17,6 +24,9 @@ export const DEFAULT_DARK_THEME_ID: ThemeId = "graphite-dark";
 export const THEME_STORAGE_KEY = "maildock_theme";
 export const LAST_LIGHT_THEME_STORAGE_KEY = "maildock_last_light_theme";
 export const LAST_DARK_THEME_STORAGE_KEY = "maildock_last_dark_theme";
+
+export const GLASS_STYLE_STORAGE_KEY = "maildock.glass";
+export const GLASS_STYLE_CHANGE_EVENT = "maildock-glass-change";
 
 export const LOCALES = ["zh-CN", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -33,6 +43,42 @@ export type DefaultEmailView = (typeof DEFAULT_EMAIL_VIEWS)[number];
 export const DEFAULT_VIEW_STORAGE_KEY = "maildock_default_view";
 
 export const SHORTCUTS_ENABLED_STORAGE_KEY = "maildock_shortcuts_enabled";
+
+export interface GlassStyleOption {
+  id: GlassStyle;
+  labelZh: string;
+  labelEn: string;
+  badgeZh?: string;
+  badgeEn?: string;
+  descZh: string;
+  descEn: string;
+}
+
+export const GLASS_STYLE_OPTIONS: readonly GlassStyleOption[] = [
+  {
+    id: "liquid",
+    labelZh: "柔光液态玻璃",
+    labelEn: "Liquid Glass",
+    badgeZh: "默认",
+    badgeEn: "Default",
+    descZh: "柔和漫反射底布 + 通透悬浮岛屿 + 高清晰护眼阅读卡",
+    descEn: "Soft ambient canvas, translucent floating islands, high-clarity reader card",
+  },
+  {
+    id: "mica",
+    labelZh: "深邃磨砂",
+    labelEn: "Frosted Mica",
+    descZh: "更深一层的半透明磨砂沉浸感，柔和柔焦降低背景干扰",
+    descEn: "Deeper frosted blur with muted ambient glow for calm focus",
+  },
+  {
+    id: "solid",
+    labelZh: "极简纯色",
+    labelEn: "Pure Solid",
+    descZh: "关闭漫反射光斑与半透明效果，回归极致纯净实色界面",
+    descEn: "Disables ambient glow and translucency for crisp opaque surfaces",
+  },
+] as const;
 
 export interface ThemeTokens {
   bg: string;
@@ -68,6 +114,11 @@ export interface ProviderBadgePalette {
   qq: { text: string; bg: string };
 }
 
+export interface ThemeAmbientBounds {
+  lightest: string;
+  darkest: string;
+}
+
 export interface ThemeDefinition {
   id: ThemeId;
   scheme: ThemeScheme;
@@ -78,37 +129,39 @@ export interface ThemeDefinition {
   tokens: ThemeTokens;
   badges: ProviderBadgePalette;
   previewSwatches: [string, string, string, string];
+  ambientPreview: [string, string, string];
+  ambientBounds: ThemeAmbientBounds;
 }
 
 export const THEMES: Record<ThemeId, ThemeDefinition> = {
   "paper-light": {
     id: "paper-light",
     scheme: "light",
-    nameZh: "极简纸感",
-    nameEn: "Paper Light",
-    taglineZh: "纯净纸张 · 默认浅色",
-    taglineEn: "Crisp neutral paper",
+    nameZh: "晴空浅白",
+    nameEn: "Apple Cloud",
+    taglineZh: "纯净苹果白 · 天蓝珍珠柔光",
+    taglineEn: "Pure Apple white · Sky pearl ambient",
     tokens: {
       bg: "#ffffff",
-      sidebar: "#f5f5f7",
-      list: "#fbfbfd",
+      sidebar: "#f5f6f9",
+      list: "#fbfcfe",
       surface: "#ffffff",
-      surface2: "#eeeef2",
-      grouped: "#f2f2f7",
-      elevated: "#f5f5f7",
-      hover: "#ebebef",
-      selected: "#eaf2ff",
+      surface2: "#eeeef3",
+      grouped: "#f2f3f8",
+      elevated: "#f6f7fa",
+      hover: "#eaecef",
+      selected: "#e8f1ff",
       selectedBar: "#0062ce",
-      border: "#dcdce0",
-      borderSoft: "#ececf0",
+      border: "#dcdce4",
+      borderSoft: "#ececf2",
       text: "#18181b",
-      text2: "#4a4a52",
-      text3: "#63636c",
-      primary: "#18181b",
+      text2: "#484852",
+      text3: "#5e5e68",
+      primary: "#0068da",
       primaryFg: "#ffffff",
-      primaryHover: "#2c2c31",
+      primaryHover: "#0055b8",
       accent: "#0062ce",
-      dangerFill: "#de332a",
+      dangerFill: "#d92d20",
       dangerText: "#b91c1c",
       okText: "#046c4e",
       warnBg: "#fffbeb",
@@ -120,15 +173,17 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       gmail: { text: "#be123c", bg: "#fff0f3" },
       qq: { text: "#0062ce", bg: "#edf4ff" },
     },
-    previewSwatches: ["#ffffff", "#f5f5f7", "#eaf2ff", "#0062ce"],
+    previewSwatches: ["#ffffff", "#f5f6f9", "#e8f1ff", "#0062ce"],
+    ambientPreview: ["#d8e9ff", "#f3f7ff", "#e6f2ff"],
+    ambientBounds: { lightest: "#f7faff", darkest: "#d4e6fd" },
   },
   "rose-pine-dawn": {
     id: "rose-pine-dawn",
     scheme: "light",
-    nameZh: "晨雾玫瑰纸",
-    nameEn: "Rosé Pine Dawn",
-    taglineZh: "暖杏纸韵 · 温润护眼",
-    taglineEn: "Warm dawn paper",
+    nameZh: "暖纸柔光",
+    nameEn: "Apple Warm Paper",
+    taglineZh: "Apple Books 暖纸 · 晨曦香槟",
+    taglineEn: "Apple Books warm paper · Champagne dawn",
     tokens: {
       bg: "#fffaf3",
       sidebar: "#f7f0e8",
@@ -137,18 +192,18 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       surface2: "#efe5dc",
       grouped: "#f5ede4",
       elevated: "#f7f0e8",
-      hover: "#efe5dc",
+      hover: "#eee4da",
       selected: "#f7e7eb",
-      selectedBar: "#9e445e",
+      selectedBar: "#9c3f5a",
       border: "#e2d6cc",
       borderSoft: "#eee4da",
-      text: "#494468",
-      text2: "#5d5879",
-      text3: "#68627e",
-      primary: "#9e445e",
+      text: "#433d5e",
+      text2: "#585272",
+      text3: "#635d7a",
+      primary: "#9c3f5a",
       primaryFg: "#fffaf3",
-      primaryHover: "#8a3850",
-      accent: "#9e445e",
+      primaryHover: "#86334c",
+      accent: "#9c3f5a",
       dangerFill: "#c8324a",
       dangerText: "#a3243b",
       okText: "#23645b",
@@ -161,76 +216,37 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       gmail: { text: "#9c3e58", bg: "#f8e8ec" },
       qq: { text: "#2e6773", bg: "#e8f3f5" },
     },
-    previewSwatches: ["#fffaf3", "#f7f0e8", "#f7e7eb", "#9e445e"],
-  },
-  "catppuccin-latte": {
-    id: "catppuccin-latte",
-    scheme: "light",
-    nameZh: "拿铁粉彩",
-    nameEn: "Catppuccin Latte",
-    taglineZh: "柔和薰衣草 · 清爽粉彩",
-    taglineEn: "Soft pastel lavender",
-    tokens: {
-      bg: "#f8f9fc",
-      sidebar: "#eef0f5",
-      list: "#f4f6fa",
-      surface: "#ffffff",
-      surface2: "#e6e9ef",
-      grouped: "#eff1f5",
-      elevated: "#eff1f5",
-      hover: "#e6e9ef",
-      selected: "#e8ecff",
-      selectedBar: "#314ef5",
-      border: "#d5dae4",
-      borderSoft: "#e6e9ef",
-      text: "#3f425c",
-      text2: "#555873",
-      text3: "#60647c",
-      primary: "#314ef5",
-      primaryFg: "#ffffff",
-      primaryHover: "#233dd9",
-      accent: "#314ef5",
-      dangerFill: "#cf263e",
-      dangerText: "#b51735",
-      okText: "#2d751f",
-      warnBg: "#fef7e8",
-      warnBorder: "#df8e1d",
-      warnText: "#8f5408",
-    },
-    badges: {
-      "163": { text: "#2d751f", bg: "#eaf6e7" },
-      gmail: { text: "#bd1338", bg: "#fce9ed" },
-      qq: { text: "#1a56db", bg: "#e9f0fe" },
-    },
-    previewSwatches: ["#f8f9fc", "#eef0f5", "#e8ecff", "#314ef5"],
+    previewSwatches: ["#fffaf3", "#f7f0e8", "#f7e7eb", "#9c3f5a"],
+    ambientPreview: ["#fbe1d0", "#fcf4eb", "#f7dce2"],
+    ambientBounds: { lightest: "#fff9f2", darkest: "#f4dfd2" },
   },
   "arc-frost": {
     id: "arc-frost",
     scheme: "light",
-    nameZh: "北欧冰雾白",
-    nameEn: "Arc Frost",
-    taglineZh: "极简冰蓝 · 商务通透",
-    taglineEn: "Nordic crisp frost",
+    nameZh: "冰川晨雾",
+    nameEn: "Apple Glacier",
+    taglineZh: "macOS 冰川银白 · 极光冷雾",
+    taglineEn: "macOS glacial silver · Arctic mist",
     tokens: {
       bg: "#ffffff",
-      sidebar: "#eceff4",
-      list: "#f5f7fa",
+      sidebar: "#eef2f7",
+      list: "#f6f8fb",
       surface: "#ffffff",
-      surface2: "#e5e9f0",
-      grouped: "#eef1f6",
-      elevated: "#eceff4",
-      hover: "#e5e9f0",
-      selected: "#e5eff9",
-      selectedBar: "#3e5f87",
-      border: "#d5dce8",
-      borderSoft: "#e9edf4",
-      text: "#262c36",
-      text2: "#454f63",
-      text3: "#59647a",
-      primary: "#2e3440",
+      surface2: "#e5ebf3",
+      grouped: "#eef2f8",
+      elevated: "#f1f5fa",
+      hover: "#e4eaf2",
+      selected: "#e5effa",
+      selectedBar: "#355b88",
+      border: "#d4dce8",
+      borderSoft: "#e7edf5",
+      text: "#222833",
+      text2: "#424c60",
+      text3: "#556076",
+      primary: "#2c3442",
       primaryFg: "#ffffff",
-      primaryHover: "#3b4252",
-      accent: "#3e5f87",
+      primaryHover: "#3a4456",
+      accent: "#355b88",
       dangerFill: "#c93640",
       dangerText: "#a52d38",
       okText: "#216b46",
@@ -241,37 +257,82 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     badges: {
       "163": { text: "#216b46", bg: "#e8f5ee" },
       gmail: { text: "#a53540", bg: "#f9ecef" },
-      qq: { text: "#395e87", bg: "#e8f0f8" },
+      qq: { text: "#355b88", bg: "#e8f0f8" },
     },
-    previewSwatches: ["#ffffff", "#eceff4", "#e5eff9", "#3e5f87"],
+    previewSwatches: ["#ffffff", "#eef2f7", "#e5effa", "#355b88"],
+    ambientPreview: ["#d7e8f9", "#eff6fc", "#daf0f5"],
+    ambientBounds: { lightest: "#f4f8fc", darkest: "#d3e3f4" },
+  },
+  "apple-mint": {
+    id: "apple-mint",
+    scheme: "light",
+    nameZh: "青提薄荷",
+    nameEn: "Apple Mint Mist",
+    taglineZh: "iOS 26 清新薄荷 · 翡翠青雾",
+    taglineEn: "iOS 26 fresh mint · Jade mist",
+    tokens: {
+      bg: "#ffffff",
+      sidebar: "#edf7f2",
+      list: "#f6fcf9",
+      surface: "#ffffff",
+      surface2: "#e4f1eb",
+      grouped: "#ecf6f1",
+      elevated: "#f0f9f5",
+      hover: "#e2efe9",
+      selected: "#dff3ea",
+      selectedBar: "#046c56",
+      border: "#c8dfd5",
+      borderSoft: "#e1efe9",
+      text: "#132a24",
+      text2: "#325048",
+      text3: "#45625a",
+      primary: "#046c56",
+      primaryFg: "#ffffff",
+      primaryHover: "#035846",
+      accent: "#046c56",
+      dangerFill: "#cc2f3b",
+      dangerText: "#a82430",
+      okText: "#046c56",
+      warnBg: "#fef8e6",
+      warnBorder: "#dfa534",
+      warnText: "#82530d",
+    },
+    badges: {
+      "163": { text: "#046c56", bg: "#e4f7f0" },
+      gmail: { text: "#b32645", bg: "#fcecef" },
+      qq: { text: "#0b5fb8", bg: "#e9f3ff" },
+    },
+    previewSwatches: ["#ffffff", "#edf7f2", "#dff3ea", "#046c56"],
+    ambientPreview: ["#cdf2e3", "#eefbf6", "#d2eff4"],
+    ambientBounds: { lightest: "#f3fbf8", darkest: "#cdece0" },
   },
   "graphite-dark": {
     id: "graphite-dark",
     scheme: "dark",
-    nameZh: "护眼石墨",
-    nameEn: "Graphite Dark",
-    taglineZh: "Linear 质感 · 经典暗黑",
-    taglineEn: "Balanced studio graphite",
+    nameZh: "石墨深空",
+    nameEn: "Apple Space Gray",
+    taglineZh: "macOS 深空炭黑 · 深海星云",
+    taglineEn: "macOS Space Gray · Deep sea nebula",
     tokens: {
       bg: "#111317",
       sidebar: "#15181e",
-      list: "#13161b",
+      list: "#13161c",
       surface: "#181c24",
       surface2: "#202530",
       grouped: "#0e1014",
       elevated: "#1c212b",
       hover: "#222834",
-      selected: "#192844",
-      selectedBar: "#60a5fa",
+      selected: "#192945",
+      selectedBar: "#52a9ff",
       border: "#2a3140",
       borderSoft: "#1f2531",
       text: "#f1f5f9",
-      text2: "#b4bfd1",
-      text3: "#94a3b8",
-      primary: "#f8fafc",
-      primaryFg: "#0f172a",
-      primaryHover: "#e2e8f0",
-      accent: "#60a5fa",
+      text2: "#b7c2d4",
+      text3: "#96a5ba",
+      primary: "#0974df",
+      primaryFg: "#ffffff",
+      primaryHover: "#0763bf",
+      accent: "#52a9ff",
       dangerFill: "#d83b31",
       dangerText: "#fda4af",
       okText: "#6ee7b7",
@@ -282,77 +343,38 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
     badges: {
       "163": { text: "#34d399", bg: "#113026" },
       gmail: { text: "#fb7185", bg: "#3b1520" },
-      qq: { text: "#60a5fa", bg: "#172a4a" },
+      qq: { text: "#52a9ff", bg: "#162a49" },
     },
-    previewSwatches: ["#111317", "#15181e", "#192844", "#60a5fa"],
-  },
-  "catppuccin-mocha": {
-    id: "catppuccin-mocha",
-    scheme: "dark",
-    nameZh: "摩卡丝绒",
-    nameEn: "Catppuccin Mocha",
-    taglineZh: "紫调丝绒 · 柔润暗色",
-    taglineEn: "Velvet dark mauve",
-    tokens: {
-      bg: "#1e1e2e",
-      sidebar: "#181825",
-      list: "#1b1b29",
-      surface: "#242437",
-      surface2: "#313244",
-      grouped: "#161622",
-      elevated: "#26263b",
-      hover: "#2b2b3f",
-      selected: "#312c4b",
-      selectedBar: "#cba6f7",
-      border: "#36384d",
-      borderSoft: "#28283c",
-      text: "#cdd6f4",
-      text2: "#b2bad6",
-      text3: "#9ca3be",
-      primary: "#cba6f7",
-      primaryFg: "#11111b",
-      primaryHover: "#d8b9fb",
-      accent: "#cba6f7",
-      dangerFill: "#d23850",
-      dangerText: "#f7a8be",
-      okText: "#a6e3a1",
-      warnBg: "#332c22",
-      warnBorder: "#6e5c3a",
-      warnText: "#f9e2af",
-    },
-    badges: {
-      "163": { text: "#a6e3a1", bg: "#1f3327" },
-      gmail: { text: "#f38ba8", bg: "#3a202c" },
-      qq: { text: "#89b4fa", bg: "#1f2b45" },
-    },
-    previewSwatches: ["#1e1e2e", "#181825", "#312c4b", "#cba6f7"],
+    previewSwatches: ["#111317", "#15181e", "#192945", "#52a9ff"],
+    ambientPreview: ["#112645", "#131822", "#102838"],
+    ambientBounds: { lightest: "#1c2e4a", darkest: "#090d14" },
   },
   "tokyo-night": {
     id: "tokyo-night",
     scheme: "dark",
-    nameZh: "东京午夜",
-    nameEn: "Tokyo Night",
-    taglineZh: "极客深蓝 · 霓虹夜色",
-    taglineEn: "Deep midnight indigo",
+    nameZh: "午夜靛蓝",
+    nameEn: "Apple Midnight",
+    taglineZh: "macOS 午夜蓝黑 · 幽蓝极光",
+    taglineEn: "macOS Midnight · Aurora indigo",
     tokens: {
-      bg: "#1a1b26",
-      sidebar: "#16161e",
-      list: "#181923",
+      bg: "#161824",
+      sidebar: "#131520",
+      list: "#151722",
       surface: "#1f2335",
-      surface2: "#292e42",
-      grouped: "#13141c",
-      elevated: "#22263a",
-      hover: "#24283b",
-      selected: "#243052",
+      surface2: "#282d42",
+      grouped: "#10121c",
+      elevated: "#21263a",
+      hover: "#252a3f",
+      selected: "#223154",
       selectedBar: "#7aa2f7",
-      border: "#2e344a",
-      borderSoft: "#222638",
-      text: "#c0caf5",
-      text2: "#a8b4de",
-      text3: "#95a2cd",
+      border: "#2e354c",
+      borderSoft: "#22273a",
+      text: "#c8d3f5",
+      text2: "#acb8e0",
+      text3: "#97a5cf",
       primary: "#7aa2f7",
-      primaryFg: "#15161e",
-      primaryHover: "#93b4fa",
+      primaryFg: "#11131e",
+      primaryHover: "#91b4fa",
       accent: "#7aa2f7",
       dangerFill: "#d63b52",
       dangerText: "#ff99ab",
@@ -366,48 +388,9 @@ export const THEMES: Record<ThemeId, ThemeDefinition> = {
       gmail: { text: "#f7768e", bg: "#381c27" },
       qq: { text: "#7aa2f7", bg: "#1b2847" },
     },
-    previewSwatches: ["#1a1b26", "#16161e", "#243052", "#7aa2f7"],
-  },
-  "everforest-dark": {
-    id: "everforest-dark",
-    scheme: "dark",
-    nameZh: "迷雾森林",
-    nameEn: "Everforest Dark",
-    taglineZh: "低蓝光绿 · 零疲劳暗色",
-    taglineEn: "Calm low-blue-light moss",
-    tokens: {
-      bg: "#272e33",
-      sidebar: "#232a2e",
-      list: "#252c30",
-      surface: "#2e383c",
-      surface2: "#374145",
-      grouped: "#1f2529",
-      elevated: "#2f393d",
-      hover: "#333d42",
-      selected: "#344439",
-      selectedBar: "#a7c080",
-      border: "#414e47",
-      borderSoft: "#333e3a",
-      text: "#ded2b8",
-      text2: "#bec8be",
-      text3: "#a7b3a8",
-      primary: "#a7c080",
-      primaryFg: "#232a2e",
-      primaryHover: "#b6ce91",
-      accent: "#a7c080",
-      dangerFill: "#c84649",
-      dangerText: "#f2a2a4",
-      okText: "#b8d094",
-      warnBg: "#3b3526",
-      warnBorder: "#6f5f3b",
-      warnText: "#dbbc7f",
-    },
-    badges: {
-      "163": { text: "#b5cc90", bg: "#2d3b2c" },
-      gmail: { text: "#ee9395", bg: "#40282a" },
-      qq: { text: "#8ac7bf", bg: "#243938" },
-    },
-    previewSwatches: ["#272e33", "#232a2e", "#344439", "#a7c080"],
+    previewSwatches: ["#161824", "#1f2335", "#223154", "#7aa2f7"],
+    ambientPreview: ["#1b3263", "#161a2e", "#11394f"],
+    ambientBounds: { lightest: "#213561", darkest: "#0b0f1e" },
   },
 };
 
@@ -416,17 +399,32 @@ export const LIGHT_THEMES: ThemeDefinition[] = THEME_LIST.filter((t) => t.scheme
 export const DARK_THEMES: ThemeDefinition[] = THEME_LIST.filter((t) => t.scheme === "dark");
 
 const THEME_ID_SET = new Set<string>(THEME_IDS);
+const LEGACY_THEME_MAP = new Map<string, ThemeId>([
+  ["light", "paper-light"],
+  ["dark", "graphite-dark"],
+  ["catppuccin-latte", "apple-mint"],
+  ["catppuccin-mocha", "tokyo-night"],
+  ["everforest-dark", "graphite-dark"],
+]);
 const LOCALE_SET = new Set<string>(LOCALES);
 const DENSITY_SET = new Set<string>(DENSITIES);
 const DEFAULT_VIEW_SET = new Set<string>(DEFAULT_EMAIL_VIEWS);
+
+export const LEGACY_THEME_MIGRATIONS: Readonly<Record<string, ThemeId>> = Object.freeze({
+  light: "paper-light",
+  dark: "graphite-dark",
+  "catppuccin-latte": "apple-mint",
+  "catppuccin-mocha": "tokyo-night",
+  "everforest-dark": "graphite-dark",
+});
 
 export function isValidThemeId(value: unknown): value is ThemeId {
   return typeof value === "string" && THEME_ID_SET.has(value);
 }
 
 /**
- * Strictly validates against the 8 fixed theme IDs; any invalid or untrusted value
- * safely falls back to "paper-light". Never returns unvalidated input.
+ * Strictly validates against the 6 fixed Apple theme IDs; any invalid, legacy,
+ * or untrusted value safely falls back to "paper-light". Never returns unvalidated input.
  */
 export function resolveStrictThemeId(value: unknown): ThemeId {
   if (typeof value !== "string") return DEFAULT_THEME_ID;
@@ -435,15 +433,20 @@ export function resolveStrictThemeId(value: unknown): ThemeId {
 }
 
 /**
- * Resolves stored theme IDs with seamless legacy migration ("light" -> "paper-light",
- * "dark" -> "graphite-dark"). Invalid values fall back to "paper-light".
+ * Resolves stored or query theme IDs with strict allowlist + seamless legacy migration:
+ *   "light"            -> "paper-light"
+ *   "dark"             -> "graphite-dark"
+ *   "catppuccin-latte" -> "apple-mint"
+ *   "catppuccin-mocha" -> "tokyo-night"
+ *   "everforest-dark"  -> "graphite-dark"
+ * Any invalid, prototype-key, or untrusted value safely falls back to "paper-light".
  */
 export function migrateLegacyThemeId(value: unknown): ThemeId {
   if (typeof value !== "string") return DEFAULT_THEME_ID;
   const trimmed = value.trim();
-  if (trimmed === "light") return "paper-light";
-  if (trimmed === "dark") return "graphite-dark";
-  return resolveStrictThemeId(trimmed);
+  if (THEME_ID_SET.has(trimmed)) return trimmed as ThemeId;
+  const migrated = LEGACY_THEME_MAP.get(trimmed);
+  return migrated ?? DEFAULT_THEME_ID;
 }
 
 export function getThemeDefinition(id: unknown): ThemeDefinition {
@@ -473,8 +476,64 @@ export function resolveShortcutsEnabled(value: unknown): boolean {
   return true;
 }
 
+let inMemoryGlassStyleFallback: GlassStyle = DEFAULT_GLASS_STYLE;
+
+export function resetGlassStyleFallbackForTest(): void {
+  inMemoryGlassStyleFallback = DEFAULT_GLASS_STYLE;
+}
+
+export function readGlassStyle(): GlassStyle {
+  if (typeof window === "undefined") return DEFAULT_GLASS_STYLE;
+  try {
+    const raw = window.localStorage.getItem(GLASS_STYLE_STORAGE_KEY);
+    if (raw === null) return inMemoryGlassStyleFallback;
+    const parsed = parseGlassStyle(raw);
+    inMemoryGlassStyleFallback = parsed;
+    return parsed;
+  } catch {
+    return inMemoryGlassStyleFallback;
+  }
+}
+
+export function applyGlassStyleToDocument(style: GlassStyle): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.glass = parseGlassStyle(style);
+}
+
+export function setMaildockGlassStyle(next: GlassStyle): GlassStyle {
+  const safe = parseGlassStyle(next);
+  inMemoryGlassStyleFallback = safe;
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(GLASS_STYLE_STORAGE_KEY, safe);
+    } catch {
+      // Ignore storage quota or strict privacy errors; keep in-memory fallback
+    }
+    applyGlassStyleToDocument(safe);
+    window.dispatchEvent(new Event(GLASS_STYLE_CHANGE_EVENT));
+  } else {
+    applyGlassStyleToDocument(safe);
+  }
+  return safe;
+}
+
+export function subscribeGlassStyle(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key === GLASS_STYLE_STORAGE_KEY) callback();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(GLASS_STYLE_CHANGE_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(GLASS_STYLE_CHANGE_EVENT, callback);
+  };
+}
+
 /**
- * Static, CSP-safe early initialization script executed before hydration in RootLayout
- * to eliminate light/dark/theme FOUC and seamlessly migrate legacy "light"/"dark" values.
+ * Static, CSP-safe early initialization script executed before hydration in RootLayout.
+ * Strictly allowlists the 6 Apple themes, seamlessly migrates legacy theme IDs
+ * (light, dark, catppuccin-latte, catppuccin-mocha, everforest-dark), and applies
+ * theme, scheme, locale, density, and glass style to <html> before first paint.
  */
-export const THEME_EARLY_INIT_SCRIPT = `(function(){try{var v={"paper-light":"light","rose-pine-dawn":"light","catppuccin-latte":"light","arc-frost":"light","graphite-dark":"dark","catppuccin-mocha":"dark","tokyo-night":"dark","everforest-dark":"dark"},r=localStorage.getItem("maildock_theme"),c=r==="light"?"paper-light":r==="dark"?"graphite-dark":r,t=Object.prototype.hasOwnProperty.call(v,c)?c:"paper-light",s=Object.prototype.hasOwnProperty.call(v,t)?v[t]:"light",e=document.documentElement;e.dataset.theme=t;e.dataset.scheme=s;e.style.colorScheme=s;e.classList.toggle("dark",s==="dark");if(r==="light"||r==="dark")localStorage.setItem("maildock_theme",t);var l=localStorage.getItem("maildock_locale");e.lang=(l==="en"||l==="zh-CN")?l:"zh-CN";var d=localStorage.getItem("maildock_density");e.dataset.density=(d==="compact"||d==="comfortable"||d==="relaxed")?d:"comfortable"}catch(a){}})();`;
+export const THEME_EARLY_INIT_SCRIPT = `(function(){try{var v={"paper-light":"light","rose-pine-dawn":"light","arc-frost":"light","apple-mint":"light","graphite-dark":"dark","tokyo-night":"dark"},m={"light":"paper-light","dark":"graphite-dark","catppuccin-latte":"apple-mint","catppuccin-mocha":"tokyo-night","everforest-dark":"graphite-dark"},r=localStorage.getItem("maildock_theme"),c=Object.prototype.hasOwnProperty.call(m,r)?m[r]:r,t=Object.prototype.hasOwnProperty.call(v,c)?c:"paper-light",s=Object.prototype.hasOwnProperty.call(v,t)?v[t]:"light",e=document.documentElement;e.dataset.theme=t;e.dataset.scheme=s;e.style.colorScheme=s;e.classList.toggle("dark",s==="dark");var l=localStorage.getItem("maildock_locale");e.lang=(l==="en"||l==="zh-CN")?l:"zh-CN";var d=localStorage.getItem("maildock_density");e.dataset.density=(d==="compact"||d==="comfortable"||d==="relaxed")?d:"comfortable";var g=localStorage.getItem("maildock.glass");e.dataset.glass=(g==="solid"||g==="liquid"||g==="mica")?g:"liquid";if(Object.prototype.hasOwnProperty.call(m,r)){try{localStorage.setItem("maildock_theme",t)}catch(b){}}}catch(a){}})();`;

@@ -151,14 +151,14 @@ function resolveCssThemeVars(css: string): Record<ThemeId, Record<string, string
   return resolved;
 }
 
-describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression Suite", () => {
+describe("6-Theme Apple WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression Suite", () => {
   const globalsCss = fs.readFileSync(
     path.resolve(process.cwd(), "src/app/globals.css"),
     "utf8"
   );
   const cssVarsByTheme = resolveCssThemeVars(globalsCss);
 
-  it("enforces WCAG >= 4.5:1 across all text, accent, primary, danger, warning, success, and badge surfaces for all 8 themes", () => {
+  it("enforces WCAG >= 4.5:1 across all solid, Liquid Glass, Mica, accent, primary, danger, warning, success, and badge surfaces for all 6 Apple themes", () => {
     const MIN_RATIO = 4.5;
     const failures: string[] = [];
 
@@ -166,10 +166,12 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       const ratio = measureContrast(fg, bg, base);
       if (ratio < MIN_RATIO) {
         failures.push(
-          `[${themeId}] ${label}: ${fg} on ${bg} = ${ratio.toFixed(2)}:1 (< ${MIN_RATIO}:1)`
+          `[${themeId}] ${label}: ${fg} on ${bg} (base ${base ?? "#ffffff"}) = ${ratio.toFixed(2)}:1 (< ${MIN_RATIO}:1)`
         );
       }
     };
+
+    expect(THEME_IDS).toHaveLength(6);
 
     for (const id of THEME_IDS) {
       const def = THEMES[id];
@@ -184,6 +186,7 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       expect(css["--md-surface-2"]).toBe(t.surface2);
       expect(css["--md-grouped"]).toBe(t.grouped);
       expect(css["--md-elevated"]).toBe(t.elevated);
+      expect(css["--md-hover"]).toBe(t.hover);
       expect(css["--md-selected"]).toBe(t.selected);
       expect(css["--md-selected-bar"]).toBe(t.selectedBar);
       expect(css["--md-text"]).toBe(t.text);
@@ -199,13 +202,29 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       expect(css["--md-warn-bg"]).toBe(t.warnBg);
       expect(css["--md-warn-text"]).toBe(t.warnText);
 
-      // 2. text / text2 / text3 on all interactive and reading surfaces
+      // 1b. Every theme defines dedicated Plan 1 ambient & 3-tier glass CSS variables
+      expect(css["--md-ambient-canvas"]).toContain("gradient");
+      expect(css["--md-ambient-orb-1"]).toContain("radial-gradient");
+      expect(css["--md-ambient-orb-2"]).toContain("radial-gradient");
+      expect(css["--md-ambient-orb-3"]).toContain("radial-gradient");
+      expect(Number(css["--md-ambient-orb-opacity"])).toBeGreaterThan(0);
+      expect(css["--md-glass-bg"]).toBeTruthy();
+      expect(css["--md-glass-surface"]).toBeTruthy();
+      expect(css["--md-list-glass-bg"]).toBeTruthy();
+      expect(css["--md-card-glass-bg"]).toBeTruthy();
+      expect(css["--md-mica-bg"]).toBeTruthy();
+      expect(css["--md-mica-surface"]).toBeTruthy();
+      expect(css["--md-mica-list-bg"]).toBeTruthy();
+      expect(css["--md-mica-card-bg"]).toBeTruthy();
+
+      // 2. text / text2 / text3 on all solid interactive and reading surfaces
       const surfaceKeys = [
         "bg",
         "list",
         "sidebar",
         "surface",
         "surface2",
+        "hover",
         "selected",
         "grouped",
         "elevated",
@@ -214,6 +233,37 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       for (const fgKey of ["text", "text2", "text3"] as const) {
         for (const bgKey of surfaceKeys) {
           check(id, `${fgKey} on ${bgKey}`, t[fgKey], t[bgKey]);
+        }
+      }
+
+      // 2b. Liquid Glass & Mica composited backgrounds (both lightest and darkest ambient bounds)
+      const translucentSurfaceVars = [
+        "--md-glass-bg",
+        "--md-glass-surface",
+        "--md-list-glass-bg",
+        "--md-card-glass-bg",
+        "--md-mica-bg",
+        "--md-mica-surface",
+        "--md-mica-list-bg",
+        "--md-mica-card-bg",
+      ] as const;
+      const ambientExtremes = [
+        ["ambientLightest", def.ambientBounds.lightest],
+        ["ambientDarkest", def.ambientBounds.darkest],
+      ] as const;
+
+      for (const surfaceVar of translucentSurfaceVars) {
+        const glassColor = css[surfaceVar]!;
+        for (const [boundName, boundHex] of ambientExtremes) {
+          for (const fgKey of ["text", "text2", "text3", "accent", "selectedBar"] as const) {
+            check(id, `${fgKey} on ${surfaceVar}@${boundName}`, t[fgKey], glassColor, boundHex);
+          }
+          const starLiquidRatio = measureContrast(css["--md-star"]!, glassColor, boundHex);
+          if (starLiquidRatio < 3.0) {
+            failures.push(
+              `[${id}] --md-star (${css["--md-star"]}) on ${surfaceVar}@${boundName} (${boundHex}) = ${starLiquidRatio.toFixed(2)}:1 (< 3.0:1)`
+            );
+          }
         }
       }
 
@@ -259,7 +309,13 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       // 6. Semantic alert pairs (warn / ok / danger)
       check(id, "warnText on warnBg", t.warnText, t.warnBg, t.surface);
       check(id, "okText on okBg", css["--md-ok-text"]!, css["--md-ok-bg"]!, t.surface);
-      check(id, "dangerText on dangerBg", css["--md-danger-text"]!, css["--md-danger-bg"]!, t.surface);
+      check(
+        id,
+        "dangerText on dangerBg",
+        css["--md-danger-text"]!,
+        css["--md-danger-bg"]!,
+        t.surface
+      );
 
       // 7. Provider badges (163 / Gmail / QQ) in TS
       for (const provider of ["163", "gmail", "qq"] as const) {
@@ -272,7 +328,15 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
       }
 
       // 8. All 7 CSS account badges
-      for (const badge of ["emerald", "coral", "sky", "amber", "violet", "cyan", "slate"] as const) {
+      for (const badge of [
+        "emerald",
+        "coral",
+        "sky",
+        "amber",
+        "violet",
+        "cyan",
+        "slate",
+      ] as const) {
         check(
           id,
           `css badge ${badge}`,
@@ -291,15 +355,29 @@ describe("8-Theme WCAG >= 4.5:1 Contrast & Liquid Glass Accessibility Regression
     expect(failures).toEqual([]);
   });
 
-  it("includes Liquid Glass dual-layer tokens, Apple motion curve, and all 3 accessibility media query fallbacks", () => {
-    expect(globalsCss).toContain("blur(24px) saturate(180%)");
+  it("includes Plan 1 Liquid Glass islands, 3-tier glass styles, Apple motion curve, and all 3 accessibility media query fallbacks", () => {
+    expect(globalsCss).toContain("blur(28px) saturate(190%)");
     expect(globalsCss).toContain("--md-ease-apple: cubic-bezier(0.32, 0.72, 0, 1)");
+    expect(globalsCss).toContain("--md-ambient-canvas:");
+    expect(globalsCss).toContain("--md-ambient-orb-1:");
+    expect(globalsCss).toContain("--md-ambient-orb-2:");
+    expect(globalsCss).toContain("--md-ambient-orb-3:");
+    expect(globalsCss).toContain("--md-ambient-orb-opacity:");
+    expect(globalsCss).toContain("--md-list-glass-bg:");
+    expect(globalsCss).toContain("--md-card-glass-bg:");
     expect(globalsCss).toContain("--md-glass-border:");
     expect(globalsCss).toContain("--md-glass-highlight:");
     expect(globalsCss).toContain("--md-glass-shadow:");
     expect(globalsCss).toContain("--md-danger-fill:");
     expect(globalsCss).toContain("--md-grouped:");
     expect(globalsCss).toContain("--md-elevated:");
+    expect(globalsCss).toContain(".md-ambient-shell");
+    expect(globalsCss).toContain(".md-island-bar");
+    expect(globalsCss).toContain(".md-island-sidebar");
+    expect(globalsCss).toContain(".md-island-list");
+    expect(globalsCss).toContain(".md-island-reader");
+    expect(globalsCss).toContain('html[data-glass="solid"]');
+    expect(globalsCss).toContain('html[data-glass="mica"]');
     expect(globalsCss).toContain("@media (prefers-reduced-transparency: reduce)");
     expect(globalsCss).toContain("@media (prefers-contrast: more)");
     expect(globalsCss).toContain("@media (prefers-reduced-motion: reduce)");
