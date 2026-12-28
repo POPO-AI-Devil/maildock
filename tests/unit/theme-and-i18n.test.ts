@@ -353,9 +353,21 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(loginSrc).toContain("<ThemePicker");
   });
 
-  it("omits comma kbd badge on sidebar settings button while keeping comma shortcuts and ShortcutsModal help", () => {
+  it("enforces Plan B Apple Mail minimal topbar, single-row list header, streamlined reader toolbar, and unified popover coordination", () => {
     const workspaceSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/MaildockWorkspace.tsx"),
+      "utf8"
+    );
+    const listSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MessageListPane.tsx"),
+      "utf8"
+    );
+    const readerSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MessageReaderPane.tsx"),
+      "utf8"
+    );
+    const iconsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/Icons.tsx"),
       "utf8"
     );
     const mobileDrawerSrc = fs.readFileSync(
@@ -367,13 +379,37 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
       "utf8"
     );
 
-    const sidebarSettingsBtnMatch = workspaceSrc.match(
-      /<button(?:(?!<button|<\/button>)[\s\S])*?<span>\{tr\("workspace\.settings"\)\}<\/span>(?:(?!<\/button>)[\s\S])*?<\/button>/
-    );
-    expect(sidebarSettingsBtnMatch).not.toBeNull();
-    expect(sidebarSettingsBtnMatch?.[0]).not.toContain("<kbd");
-    expect(workspaceSrc).not.toMatch(/<kbd[^>]*>\s*,\s*<\/kbd>/);
+    // 1. Icons.tsx exports MoreHorizontalIcon and FilterIcon
+    expect(iconsSrc).toContain("export function MoreHorizontalIcon");
+    expect(iconsSrc).toContain("export function FilterIcon");
+
+    // 2. Topbar: no duplicate ONLINE/LOCAL header badge, no compose text "(C)" inside button,
+    //    tablet-only drawer button, single shared popover state, and right-aligned account menu
+    const headerMatch = workspaceSrc.match(/<header[\s\S]*?<\/header>/);
+    expect(headerMatch).not.toBeNull();
+    const headerSrc = headerMatch![0];
+    expect(headerSrc).not.toContain('initialAuthMode === "online" ? "ONLINE" : "LOCAL"');
+    expect(headerSrc).not.toContain('<span>{tr("workspace.composeBtn")}</span>');
+    expect(headerSrc).toContain('title={tr("workspace.composeBtn")}');
+    expect(headerSrc).toContain('aria-label={tr("workspace.composeLabel")}');
+    expect(headerSrc).toContain("md:inline-flex lg:hidden");
+    expect(headerSrc).toContain('role="menu"');
+    expect(headerSrc).toContain("right-0 top-full");
+    expect(headerSrc).toContain('tr("workspace.securityCenter")');
+    expect(headerSrc).toContain('tr("workspace.manageAccounts")');
+    expect(headerSrc).toContain('tr("workspace.shortcutsLabel")');
+    expect(headerSrc).toContain("var(--md-danger-text)");
+
+    // Desktop sidebar no longer duplicates the Settings button (unified in top-right menu & , shortcut)
+    const asideMatch = workspaceSrc.match(/<aside[\s\S]*?<\/aside>/);
+    expect(asideMatch).not.toBeNull();
+    expect(asideMatch![0]).not.toContain('tr("workspace.settings")');
+    expect(asideMatch![0]).not.toContain("<kbd");
     expect(mobileDrawerSrc).not.toContain("<kbd");
+
+    // Coordinated single-popover state + Escape / click-outside handling
+    expect(workspaceSrc).toContain('"account" | "list-filter" | "reader-more" | null');
+    expect(workspaceSrc).toContain("if (activePopover !== null)");
 
     // Preserve Cmd/Ctrl + , and plain , shortcuts in workspace and documentation in ShortcutsModal
     expect(workspaceSrc).toContain(
@@ -381,6 +417,55 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     );
     expect(workspaceSrc).toContain('if (e.key === ",")');
     expect(shortcutsSrc).toContain('keys: [","], labelKey: "shortcuts.item.comma"');
+
+    // 3. MessageListPane: single-row header + FilterIcon popover (menuitemradio + loadOlder) + bottom loadOlder
+    expect(listSrc).toContain("<FilterIcon");
+    expect(listSrc).toContain('role="menu"');
+    expect(listSrc).toContain('role="menuitemradio"');
+    expect(listSrc).toContain("right-0 top-full");
+    expect(listSrc).toContain('tr("list.activeFilterPrefix")');
+    expect(listSrc).toContain('tr("list.clearFilter")');
+    // loadOlder appears both in the filter/view popover and in the bottom pagination footer
+    expect((listSrc.match(/tr\("list\.loadOlder"\)/g) ?? []).length).toBeGreaterThanOrEqual(2);
+
+    // 4. MessageReaderPane: zero-wrap single-row icon toolbar, no inline E/U/S/# <kbd> tags,
+    //    MoreHorizontalIcon (...) popover with snooze/move/view-mode/export, merged thread toggle
+    expect(readerSrc).toContain("<MoreHorizontalIcon");
+    expect(readerSrc).toContain("flex-nowrap items-center justify-between");
+    expect(readerSrc).toContain('role="menu"');
+    expect(readerSrc).toContain('role="menuitemradio"');
+    expect(readerSrc).toContain("right-0 top-full");
+    expect(readerSrc).toContain('tr("reader.safeHtmlMode")');
+    expect(readerSrc).toContain('tr("reader.plainTextMode")');
+    expect(readerSrc).toContain('tr("reader.exportEmlFull")');
+    expect(readerSrc).toContain("allThreadExpanded ? collapseOlderInThread : expandAllInThread");
+    // No inline single-letter shortcut <kbd>E</kbd>, U, S, # in reader toolbar
+    expect(readerSrc).not.toMatch(/<kbd[^>]*>\s*[EUS#]\s*<\/kbd>/);
+
+    // 5. Required Plan B i18n keys are non-empty in both zh-CN and en
+    const planBKeys = [
+      "workspace.composeLabel",
+      "workspace.accountMenuAria",
+      "workspace.modeOnlineLabel",
+      "workspace.modeLocalLabel",
+      "workspace.securityCenter",
+      "workspace.manageAccounts",
+      "workspace.shortcutsLabel",
+      "list.filterViewAria",
+      "list.filterSection",
+      "list.viewSection",
+      "list.activeFilterPrefix",
+      "list.clearFilter",
+      "reader.moreActions",
+      "reader.replyGroupAria",
+      "reader.safeHtmlMode",
+      "reader.plainTextMode",
+      "reader.exportEmlFull",
+    ] as const;
+    for (const key of planBKeys) {
+      expect(I18N_DICTIONARY["zh-CN"][key].trim().length).toBeGreaterThan(0);
+      expect(I18N_DICTIONARY.en[key].trim().length).toBeGreaterThan(0);
+    }
   });
 });
 

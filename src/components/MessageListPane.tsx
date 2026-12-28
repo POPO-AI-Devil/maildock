@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ClientMessageSummary } from "@/lib/client/api";
 import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
@@ -9,8 +9,11 @@ import { AccountBadge } from "./AccountBadge";
 import {
   ArchiveIcon,
   CalendarIcon,
+  CheckIcon,
   CheckSquareIcon,
   ClockIcon,
+  CloseIcon,
+  FilterIcon,
   FolderIcon,
   LayersIcon,
   LoaderIcon,
@@ -18,6 +21,7 @@ import {
   MailOpenIcon,
   PaperclipIcon,
   PlusIcon,
+  RefreshIcon,
   SquareIcon,
   StarIcon,
   TrashIcon,
@@ -67,6 +71,8 @@ export function MessageListPane({
   hasMore = false,
   loadingMore = false,
   mobileVisible = true,
+  filterMenuOpen,
+  onFilterMenuOpenChange,
   onClearAccountFilter,
   onOpenWizard,
   onChangeQuickFilter,
@@ -94,6 +100,8 @@ export function MessageListPane({
   hasMore?: boolean;
   loadingMore?: boolean;
   mobileVisible?: boolean;
+  filterMenuOpen?: boolean;
+  onFilterMenuOpenChange?: (open: boolean) => void;
   onClearAccountFilter: () => void;
   onOpenWizard: () => void;
   onChangeQuickFilter: (f: ListQuickFilter) => void;
@@ -111,6 +119,43 @@ export function MessageListPane({
   const allChecked = messages.length > 0 && messages.every((m) => checkedIds.has(m.id));
   const listScrollRef = useRef<HTMLDivElement>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
+  const filterMenuRef = useRef<HTMLDivElement>(null);
+  const [internalFilterOpen, setInternalFilterOpen] = useState(false);
+
+  const isFilterMenuOpen = filterMenuOpen ?? internalFilterOpen;
+  const setFilterMenuOpen = useCallback(
+    (open: boolean) => {
+      if (onFilterMenuOpenChange) {
+        onFilterMenuOpenChange(open);
+      } else {
+        setInternalFilterOpen(open);
+      }
+    },
+    [onFilterMenuOpenChange]
+  );
+
+  useEffect(() => {
+    if (!isFilterMenuOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (!filterMenuRef.current?.contains(e.target as Node)) {
+        setFilterMenuOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setFilterMenuOpen(false);
+      }
+    };
+    document.addEventListener("mousedown", onPointerDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => {
+      document.removeEventListener("mousedown", onPointerDown);
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
+  }, [isFilterMenuOpen, setFilterMenuOpen]);
 
   useEffect(() => {
     if (!hasMore || loadingMore || loading || !onLoadMore) return;
@@ -140,16 +185,16 @@ export function MessageListPane({
         mobileVisible ? "flex" : "hidden md:flex"
       } w-full min-w-0 shrink-0 flex-col border-[var(--md-border)] bg-[var(--md-list)] md:w-[300px] md:border-r lg:w-[344px]`}
     >
-      {/* List header + quick filters + thread/message toggle */}
-      <div className="space-y-2 border-b border-[var(--md-border)] px-3.5 py-2.5">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+      {/* Single-Row Minimal List Header (~46px default) + Conditional Active Filter / Batch Bars */}
+      <div className="relative z-20 border-b border-[var(--md-border)] px-3 py-1.5 md:px-3.5 md:py-2">
+        <div className="flex min-h-[30px] items-center justify-between gap-2">
+          <div className="flex min-w-0 items-center gap-1.5">
             <button
               type="button"
               onClick={onToggleCheckAll}
               title={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
               aria-label={allChecked ? tr("list.unselectAll") : tr("list.selectAll")}
-              className="-ml-2 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:ml-0 md:min-h-[28px] md:min-w-[28px]"
+              className="-ml-2 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:ml-0 md:min-h-[28px] md:min-w-[28px]"
             >
               {allChecked ? (
                 <CheckSquareIcon className="h-4 w-4 text-[var(--md-selected-bar)]" />
@@ -160,8 +205,15 @@ export function MessageListPane({
             <h2 className="truncate text-[0.8125rem] font-semibold tracking-apple text-[var(--md-text)]">
               {title}
             </h2>
+            <span
+              aria-label={`${total} ${tr("list.countUnit")}`}
+              className="shrink-0 tabular-nums text-[0.75rem] text-[var(--md-text-3)]"
+            >
+              · {total}
+            </span>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+
+          <div className="flex shrink-0 items-center gap-1">
             {hasAccountFilter && (
               <button
                 type="button"
@@ -171,59 +223,172 @@ export function MessageListPane({
                 {tr("list.allAccounts")}
               </button>
             )}
-            <span className="tabular-nums text-[var(--md-font-size-xs)] text-[var(--md-text-3)]">
-              {total} {tr("list.countUnit")}
+
+            {/* Filter & View Popover Trigger */}
+            <div ref={filterMenuRef} className="relative">
+              <button
+                type="button"
+                aria-haspopup="menu"
+                aria-expanded={isFilterMenuOpen}
+                aria-label={tr("list.filterViewAria")}
+                title={tr("list.filterViewAria")}
+                onClick={() => setFilterMenuOpen(!isFilterMenuOpen)}
+                className={`relative -mr-1.5 inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg transition md:mr-0 md:min-h-[28px] md:min-w-[28px] ${
+                  quickFilter !== "all" || isFilterMenuOpen
+                    ? "bg-[var(--md-selected)] text-[var(--md-accent)]"
+                    : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+                }`}
+              >
+                <FilterIcon className="h-3.5 w-3.5" />
+                {quickFilter !== "all" && (
+                  <span
+                    aria-hidden="true"
+                    className="absolute right-2 top-2 h-1.5 w-1.5 rounded-full bg-[var(--md-accent)] md:right-1 md:top-1"
+                  />
+                )}
+              </button>
+
+              {isFilterMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label={tr("list.filterViewAria")}
+                  style={{ boxShadow: "var(--md-shadow-popover)" }}
+                  className="md-glass-panel absolute right-0 top-full z-40 mt-1.5 max-h-[calc(100vh-8rem)] w-60 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-[14px] p-1.5"
+                >
+                  {/* Filter Scope */}
+                  <div className="px-2.5 pb-1 pt-1 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
+                    {tr("list.filterSection")}
+                  </div>
+                  <div className="space-y-0.5">
+                    {(
+                      [
+                        { id: "all", label: tr("list.filterAll") },
+                        { id: "unread", label: tr("list.filterUnread") },
+                        { id: "attachments", label: tr("list.filterAttachments") },
+                      ] as const
+                    ).map((item) => {
+                      const selected = quickFilter === item.id;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={selected}
+                          onClick={() => {
+                            onChangeQuickFilter(item.id);
+                            setFilterMenuOpen(false);
+                          }}
+                          className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
+                            selected
+                              ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                              : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                          }`}
+                        >
+                          <span>{item.label}</span>
+                          {selected && <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Group Mode */}
+                  <div className="my-1 border-t border-[var(--md-border-soft)] pt-1">
+                    <div className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
+                      {tr("list.viewSection")}
+                    </div>
+                    <div className="space-y-0.5">
+                      {(
+                        [
+                          { id: "thread", label: tr("list.modeThread"), icon: LayersIcon },
+                          { id: "message", label: tr("list.modeMessage"), icon: MailIcon },
+                        ] as const
+                      ).map((mode) => {
+                        const selected = groupMode === mode.id;
+                        const ModeIcon = mode.icon;
+                        return (
+                          <button
+                            key={mode.id}
+                            type="button"
+                            role="menuitemradio"
+                            aria-checked={selected}
+                            onClick={() => {
+                              onChangeGroupMode(mode.id);
+                              setFilterMenuOpen(false);
+                            }}
+                            className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
+                              selected
+                                ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                                : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                            }`}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ModeIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                              <span>{mode.label}</span>
+                            </span>
+                            {selected && (
+                              <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Backfill Older History */}
+                  {accountsCount > 0 && onLoadOlder && (
+                    <div className="mt-1 border-t border-[var(--md-border-soft)] pt-1">
+                      <button
+                        type="button"
+                        role="menuitem"
+                        disabled={loadingOlder}
+                        title={tr("list.loadOlderTitle")}
+                        onClick={() => {
+                          setFilterMenuOpen(false);
+                          onLoadOlder();
+                        }}
+                        className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 md:min-h-[30px]"
+                      >
+                        {loadingOlder ? (
+                          <LoaderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                        ) : (
+                          <RefreshIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                        )}
+                        <span className="truncate">
+                          {loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}
+                        </span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Conditional Active Filter Status Bar */}
+        {quickFilter !== "all" && checkedIds.size === 0 && (
+          <div className="mt-1.5 flex items-center justify-between gap-2 rounded-[10px] bg-[var(--md-selected)] px-2.5 py-0.5 text-[0.75rem]">
+            <span className="truncate font-medium text-[var(--md-text)]">
+              {tr("list.activeFilterPrefix")}
+              {quickFilter === "unread"
+                ? tr("list.filterUnread")
+                : tr("list.filterAttachments")}
             </span>
-          </div>
-        </div>
-
-        {/* Thread / Message view switch */}
-        <div className="flex items-center justify-between gap-2">
-          <div className="inline-flex items-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface-2)] p-0.5 text-[0.6875rem]">
             <button
               type="button"
-              onClick={() => onChangeGroupMode("thread")}
-              aria-pressed={groupMode === "thread"}
-              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
-                groupMode === "thread"
-                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
-                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
-              }`}
+              onClick={() => onChangeQuickFilter("all")}
+              aria-label={tr("list.clearFilter")}
+              title={tr("list.clearFilter")}
+              className="-mr-1.5 inline-flex min-h-[44px] min-w-[44px] shrink-0 items-center justify-center rounded-md text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:mr-0 md:min-h-[28px] md:min-w-[28px]"
             >
-              <LayersIcon className="h-3 w-3" />
-              <span>{tr("list.modeThread")}</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeGroupMode("message")}
-              aria-pressed={groupMode === "message"}
-              className={`inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 font-medium transition md:min-h-[28px] md:px-2 ${
-                groupMode === "message"
-                  ? "bg-[var(--md-surface)] text-[var(--md-text)] shadow-xs"
-                  : "text-[var(--md-text-3)] hover:text-[var(--md-text)]"
-              }`}
-            >
-              <MailIcon className="h-3 w-3" />
-              <span>{tr("list.modeMessage")}</span>
+              <CloseIcon className="h-3.5 w-3.5" />
             </button>
           </div>
+        )}
 
-          {accountsCount > 0 && onLoadOlder && (
-            <button
-              type="button"
-              disabled={loadingOlder}
-              onClick={onLoadOlder}
-              title={tr("list.loadOlderTitle")}
-              className="inline-flex min-h-[44px] items-center gap-1 rounded-[8px] px-2.5 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] disabled:opacity-50 md:min-h-[28px] md:px-2"
-            >
-              {loadingOlder && <LoaderIcon className="h-3 w-3" />}
-              <span>{loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}</span>
-            </button>
-          )}
-        </div>
-
-        {checkedIds.size > 0 ? (
-          <div className="flex items-center justify-between rounded-[10px] border border-[var(--md-selected-bar)]/40 bg-[var(--md-selected)] px-2.5 py-1.5 text-[0.6875rem]">
+        {/* Conditional Batch Action Bar */}
+        {checkedIds.size > 0 && (
+          <div className="mt-1.5 flex items-center justify-between rounded-[10px] border border-[var(--md-selected-bar)]/40 bg-[var(--md-selected)] px-2.5 py-1 text-[0.6875rem]">
             <span className="tabular-nums font-semibold text-[var(--md-text)]">
               {tr("list.selectedPrefix")} {checkedIds.size} {tr("list.countUnit")}
             </span>
@@ -257,32 +422,6 @@ export function MessageListPane({
                 <TrashIcon className="h-3.5 w-3.5" />
               </button>
             </div>
-          </div>
-        ) : (
-          <div className="flex items-center gap-1.5 overflow-x-auto">
-            {(
-              [
-                { id: "all", label: tr("list.filterAll") },
-                { id: "unread", label: tr("list.filterUnread") },
-                { id: "attachments", label: tr("list.filterAttachments") },
-              ] as const
-            ).map((chip) => {
-              const active = quickFilter === chip.id;
-              return (
-                <button
-                  key={chip.id}
-                  type="button"
-                  onClick={() => onChangeQuickFilter(chip.id)}
-                  className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-3 text-[0.75rem] font-medium transition md:min-h-[28px] md:px-2.5 md:py-0.5 md:text-[0.6875rem] ${
-                    active
-                      ? "bg-[var(--md-primary)] text-[var(--md-primary-fg)]"
-                      : "bg-[var(--md-surface-2)] text-[var(--md-text-2)] hover:text-[var(--md-text)]"
-                  }`}
-                >
-                  {chip.label}
-                </button>
-              );
-            })}
           </div>
         )}
       </div>
@@ -470,9 +609,9 @@ export function MessageListPane({
           })
         )}
 
-        {/* Pagination Footer: IntersectionObserver sentinel + explicit Load More button */}
+        {/* Pagination Footer: IntersectionObserver sentinel + Load More + Fetch Older from Server */}
         {messages.length > 0 && (
-          <div className="px-3.5 py-3">
+          <div className="space-y-2 px-3.5 py-3">
             {hasMore ? (
               <div className="space-y-1.5">
                 <div ref={loadMoreSentinelRef} aria-hidden="true" className="h-1 w-full" />
@@ -499,6 +638,23 @@ export function MessageListPane({
                   {tr("list.allShownSuffix")}
                 </div>
               )
+            )}
+
+            {accountsCount > 0 && onLoadOlder && (
+              <button
+                type="button"
+                disabled={loadingOlder}
+                onClick={onLoadOlder}
+                title={tr("list.loadOlderTitle")}
+                className="inline-flex min-h-[44px] w-full items-center justify-center gap-1.5 rounded-[10px] px-3 py-1.5 text-[0.75rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] disabled:opacity-50 md:min-h-[32px]"
+              >
+                {loadingOlder ? (
+                  <LoaderIcon className="h-3.5 w-3.5" />
+                ) : (
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                )}
+                <span>{loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}</span>
+              </button>
             )}
           </div>
         )}

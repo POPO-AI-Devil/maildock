@@ -542,3 +542,13 @@ export function JunkIcon(props: IconProps) {
     </svg>
   );
 }
+
+export function MoreHorizontalIcon(props: IconProps) {
+  return (
+    <svg {...baseProps(props)}>
+      <circle cx="4.75" cy="10" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="10" cy="10" r="1.25" fill="currentColor" stroke="none" />
+      <circle cx="15.25" cy="10" r="1.25" fill="currentColor" stroke="none" />
+    </svg>
+  );
+}
