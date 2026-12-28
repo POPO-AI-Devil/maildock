@@ -42,21 +42,29 @@ jobs:
       - name: Validate workflow_dispatch inputs
         id: dispatch
         if: github.event_name == 'workflow_dispatch'
+        shell: bash
         env:
           INPUT_TAG: ${{ inputs.tag }}
           INPUT_PUBLISH_LATEST: ${{ inputs.publish_latest }}
         run: |
           set -euo pipefail
-          trimmed_tag="$(printf '%s' "$INPUT_TAG" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
-          if [ -n "$trimmed_tag" ]; then
-            if ! printf '%s' "$trimmed_tag" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
-              echo "::error::Invalid custom Docker tag. Allowed pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
-              exit 1
-            fi
+          if [[ "$INPUT_TAG" == *$'\n'* || "$INPUT_TAG" == *$'\r'* || "$INPUT_TAG" =~ [[:cntrl:]] ]]; then
+            echo "::error::Invalid custom Docker tag: newlines and control characters are not allowed."
+            exit 1
+          fi
+          trimmed_tag="${INPUT_TAG#"${INPUT_TAG%%[! ]*}"}"
+          trimmed_tag="${trimmed_tag%"${trimmed_tag##*[! ]}"}"
+          if [ -n "$trimmed_tag" ] && [[ ! "$trimmed_tag" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$ ]]; then
+            echo "::error::Invalid custom Docker tag. Allowed pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+            exit 1
+          fi
+          if [ "$INPUT_PUBLISH_LATEST" != "true" ] && [ "$INPUT_PUBLISH_LATEST" != "false" ]; then
+            echo "::error::Invalid publish_latest value. Expected true or false."
+            exit 1
           fi
           {
-            echo "tag=$trimmed_tag"
-            echo "publish_latest=$INPUT_PUBLISH_LATEST"
+            printf 'tag=%s\n' "$trimmed_tag"
+            printf 'publish_latest=%s\n' "$INPUT_PUBLISH_LATEST"
           } >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU

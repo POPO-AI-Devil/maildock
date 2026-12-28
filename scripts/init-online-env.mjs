@@ -8,6 +8,7 @@ import readline from "node:readline";
 import { fileURLToPath } from "node:url";
 
 export const MIN_PASSWORD_LENGTH = 12;
+export const MAX_PASSWORD_LENGTH = 512;
 export const DEFAULT_GENERATED_PASSWORD_LENGTH = 24;
 export const DEFAULT_USERNAME = "admin";
 export const DEFAULT_OUT_PATH = ".env.online";
@@ -83,6 +84,12 @@ export function generateStrongPassword(length = DEFAULT_GENERATED_PASSWORD_LENGT
 export function hashPasswordScrypt(password) {
   if (typeof password !== "string" || password.length < MIN_PASSWORD_LENGTH) {
     throw new Error(`密码长度至少需要 ${MIN_PASSWORD_LENGTH} 个字符。`);
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    throw new Error(`密码长度不能超过 ${MAX_PASSWORD_LENGTH} 个字符。`);
+  }
+  if (password.trim().length === 0) {
+    throw new Error("密码不能全为空白字符。");
   }
   if (/[\r\n\0]/.test(password)) {
     throw new Error("密码不能包含换行符或空字节控制字符。");
@@ -287,9 +294,68 @@ export function buildOnlineEnvContent(options) {
   };
 }
 
+function assertSafeTargetPath(resolvedPath, force) {
+  let stat;
+  try {
+    stat = fs.lstatSync(resolvedPath);
+  } catch (err) {
+    if (err && typeof err === "object" && "code" in err && err.code === "ENOENT") {
+      return;
+    }
+    throw err;
+  }
+
+  if (stat.isDirectory()) {
+    throw new Error(`输出路径是目录而非文件: ${resolvedPath}`);
+  }
+  if (stat.isSymbolicLink()) {
+    throw new Error(`出于安全原因拒绝覆盖符号链接: ${resolvedPath}`);
+  }
+  if (!force) {
+    throw new Error(
+      `目标文件已存在，已拒绝覆盖以保护生产密钥: ${resolvedPath}（如确需覆盖请传入 --force）。`
+    );
+  }
+}
+
+function writeNewFileMode0600(filePath, content) {
+  const fd = fs.openSync(
+    filePath,
+    fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
+    0o600
+  );
+  let closed = false;
+  try {
+    try {
+      fs.fchmodSync(fd, 0o600);
+    } catch {
+      // Ignore on filesystems without POSIX fchmod support
+    }
+    fs.writeSync(fd, content, 0, "utf8");
+    fs.fsyncSync(fd);
+    fs.closeSync(fd);
+    closed = true;
+  } catch (err) {
+    if (!closed) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error during cleanup
+      }
+    }
+    try {
+      fs.rmSync(filePath, { force: true });
+    } catch {
+      // Ignore cleanup failure
+    }
+    throw err;
+  }
+}
+
 /**
  * Writes the generated .env.online file with strict 0o600 permissions,
- * refusing to overwrite existing files unless force === true.
+ * refusing to overwrite existing files or symlinks unless force === true.
+ * When force === true, writes to a sibling 0o600 temp file and atomically renames.
  */
 export function writeOnlineEnvFile(options) {
   const outPathRaw = options.outPath ?? DEFAULT_OUT_PATH;
@@ -305,60 +371,34 @@ export function writeOnlineEnvFile(options) {
 
   const parentDir = path.dirname(resolvedPath);
   fs.mkdirSync(parentDir, { recursive: true });
+  assertSafeTargetPath(resolvedPath, force);
 
   if (force) {
+    const tmpName = `.${path.basename(resolvedPath)}.tmp-${process.pid}-${crypto.randomBytes(8).toString("hex")}`;
+    const tmpPath = path.join(parentDir, tmpName);
+    writeNewFileMode0600(tmpPath, built.content);
     try {
-      const stat = fs.lstatSync(resolvedPath);
-      if (stat.isDirectory()) {
-        throw new Error(`输出路径是目录而非文件: ${resolvedPath}`);
-      }
-      if (stat.isSymbolicLink()) {
-        throw new Error(`出于安全原因拒绝覆盖符号链接: ${resolvedPath}`);
-      }
+      assertSafeTargetPath(resolvedPath, true);
+      fs.renameSync(tmpPath, resolvedPath);
     } catch (err) {
-      if (err && typeof err === "object" && "code" in err && err.code !== "ENOENT") {
-        throw err;
-      }
-      if (!(err && typeof err === "object" && "code" in err)) {
-        throw err;
-      }
-    }
-
-    const fd = fs.openSync(
-      resolvedPath,
-      fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC,
-      0o600
-    );
-    try {
-      fs.writeSync(fd, built.content, 0, "utf8");
-    } finally {
-      fs.closeSync(fd);
-    }
-  } else {
-    let fd;
-    try {
-      fd = fs.openSync(
-        resolvedPath,
-        fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_EXCL,
-        0o600
-      );
-    } catch (err) {
-      if (err && typeof err === "object" && "code" in err && err.code === "EEXIST") {
-        throw new Error(`目标文件已存在，已拒绝覆盖以保护生产密钥: ${resolvedPath}（如确需覆盖请传入 --force）。`);
+      try {
+        fs.rmSync(tmpPath, { force: true });
+      } catch {
+        // Ignore cleanup failure
       }
       throw err;
     }
+  } else {
     try {
-      fs.writeSync(fd, built.content, 0, "utf8");
-    } finally {
-      fs.closeSync(fd);
+      writeNewFileMode0600(resolvedPath, built.content);
+    } catch (err) {
+      if (err && typeof err === "object" && "code" in err && err.code === "EEXIST") {
+        throw new Error(
+          `目标文件已存在，已拒绝覆盖以保护生产密钥: ${resolvedPath}（如确需覆盖请传入 --force）。`
+        );
+      }
+      throw err;
     }
-  }
-
-  try {
-    fs.chmodSync(resolvedPath, 0o600);
-  } catch {
-    // Ignore on filesystems without POSIX chmod support
   }
 
   return {
@@ -496,7 +536,7 @@ function printHelp() {
   console.log("选项:");
   console.log("  --domain <domain-or-ip>  访问域名（如 mail.example.com）或服务器公网 IP（如 203.0.113.10）");
   console.log("  --username <user>        登录用户名（默认: admin）");
-  console.log("  --password <pw>          登录密码（至少 12 位；留空则自动生成 24 位高熵随机密码）");
+  console.log("  --password <pw>          登录密码（12-512 位；留空自动生成 24 位高熵密码，注意命令行传参可能进入 shell 历史）");
   console.log("  --email <acme-email>     Let's Encrypt 通知邮箱（仅域名模式需要；裸 IP 模式自动留空）");
   console.log("  --out <path>             输出文件路径（默认: .env.online）");
   console.log("  --force, -f              覆盖已存在的目标文件（默认拒绝覆盖以防误删生产密钥）");
@@ -562,8 +602,8 @@ async function main() {
   }
   console.log("");
   console.log("下一步：运行以下命令拉取预构建镜像并启动服务：");
-  console.log("  docker compose -f docker-compose.online.yml --env-file .env.online pull");
-  console.log("  docker compose -f docker-compose.online.yml --env-file .env.online up -d");
+  console.log(`  docker compose -f docker-compose.online.yml --env-file ${parsed.outPath} pull`);
+  console.log(`  docker compose -f docker-compose.online.yml --env-file ${parsed.outPath} up -d`);
 }
 
 const isMainModule =

@@ -54,6 +54,7 @@ interface ParsedCliArgs {
 
 interface InitOnlineEnvModule {
   MIN_PASSWORD_LENGTH: number;
+  MAX_PASSWORD_LENGTH: number;
   DEFAULT_GENERATED_PASSWORD_LENGTH: number;
   SCRYPT_PARAMS: Readonly<{
     N: number;
@@ -216,7 +217,7 @@ describe("scripts/init-online-env.mjs", () => {
     ).toThrow(/已存在|拒绝覆盖/);
     expect(fs.readFileSync(outFile, "utf8")).toBe(originalContent);
 
-    // Loosen permissions artificially, then overwrite with --force and verify 0600 restored
+    // Loosen permissions artificially, then atomically overwrite with --force and verify new inode + 0600 + no temp leftovers
     fs.chmodSync(outFile, 0o644);
     const second = mod.writeOnlineEnvFile({
       domain: "198.51.100.7",
@@ -228,26 +229,62 @@ describe("scripts/init-online-env.mjs", () => {
     expect(second.isIp).toBe(true);
     const stat2 = fs.statSync(outFile);
     expect(stat2.mode & 0o777).toBe(0o600);
+    expect(stat2.ino).not.toBe(stat1.ino);
+    expect(fs.readdirSync(tmpDir).filter((name) => name.includes(".tmp-"))).toEqual([]);
     const updatedContent = fs.readFileSync(outFile, "utf8");
     expect(updatedContent).toContain("MAILDOCK_DOMAIN=198.51.100.7\n");
     expect(updatedContent).toContain("CADDYFILE_PATH=./deploy/Caddyfile.ip\n");
     expect(updatedContent).toContain("MAILDOCK_AUTH_USERNAME=rotated\n");
 
-    // Refuse symlink overwrite even with --force
+    // Refuse symlink overwrite (valid and dangling) both with and without --force
     const symlinkTarget = path.join(tmpDir, "target.txt");
     const symlinkPath = path.join(tmpDir, "link.env");
     fs.writeFileSync(symlinkTarget, "keep-me", "utf8");
     fs.symlinkSync(symlinkTarget, symlinkPath);
-    expect(() =>
-      mod.writeOnlineEnvFile({
-        domain: "mail.example.com",
-        username: "admin",
-        password: "SymlinkPassword#2026!",
-        outPath: symlinkPath,
-        force: true,
-      })
-    ).toThrow(/符号链接/);
+    for (const force of [false, true]) {
+      expect(() =>
+        mod.writeOnlineEnvFile({
+          domain: "mail.example.com",
+          username: "admin",
+          password: "SymlinkPassword#2026!",
+          outPath: symlinkPath,
+          force,
+        })
+      ).toThrow(/符号链接/);
+    }
     expect(fs.readFileSync(symlinkTarget, "utf8")).toBe("keep-me");
+
+    const danglingTarget = path.join(tmpDir, "does-not-exist.txt");
+    const danglingLink = path.join(tmpDir, "dangling.env");
+    fs.symlinkSync(danglingTarget, danglingLink);
+    for (const force of [false, true]) {
+      expect(() =>
+        mod.writeOnlineEnvFile({
+          domain: "mail.example.com",
+          username: "admin",
+          password: "DanglingPassword#2026!",
+          outPath: danglingLink,
+          force,
+        })
+      ).toThrow(/符号链接/);
+    }
+    expect(fs.existsSync(danglingTarget)).toBe(false);
+    expect(fs.readdirSync(tmpDir).filter((name) => name.includes(".tmp-"))).toEqual([]);
+
+    // Refuse writing to a directory target
+    const dirTarget = path.join(tmpDir, "env-dir");
+    fs.mkdirSync(dirTarget);
+    for (const force of [false, true]) {
+      expect(() =>
+        mod.writeOnlineEnvFile({
+          domain: "mail.example.com",
+          username: "admin",
+          password: "DirTargetPassword#2026!",
+          outPath: dirTarget,
+          force,
+        })
+      ).toThrow(/目录/);
+    }
   });
 
   it("rejects invalid domains, empty usernames, weak passwords, and CRLF/env injection", () => {
@@ -308,10 +345,19 @@ describe("scripts/init-online-env.mjs", () => {
       expect(() => mod.validateAcmeEmail(bad, false), `email=${JSON.stringify(bad)}`).toThrow();
     }
 
-    // Weak or control-char passwords rejected
+    // Weak, whitespace-only, overly long, or control-char passwords rejected
+    expect(mod.MAX_PASSWORD_LENGTH).toBe(512);
     expect(() => mod.hashPasswordScrypt("short-11chr")).toThrow();
+    expect(() => mod.hashPasswordScrypt("            ")).toThrow(/空白/);
+    expect(() => mod.hashPasswordScrypt("\t ".repeat(8))).toThrow(/空白/);
+    expect(() => mod.hashPasswordScrypt("A".repeat(513))).toThrow(/512/);
     expect(() => mod.hashPasswordScrypt("ValidLength12\nInjected")).toThrow();
     expect(() => mod.hashPasswordScrypt("ValidLength12\0Null")).toThrow();
+
+    // Exact 512-character boundary password is accepted and verifies cleanly
+    const maxLenPw = "P".repeat(512);
+    const maxLenHash = mod.hashPasswordScrypt(maxLenPw);
+    expect(verifyScryptPassword(maxLenPw, parseScryptHash(maxLenHash))).toBe(true);
 
     // Out path CRLF injection rejected
     expect(() =>
