@@ -18,6 +18,7 @@ import type { Locale } from "@/lib/themes";
 import type { NotificationChannelPublicDto, NotificationProvider } from "@/lib/v22-types";
 import {
   AlertTriangleIcon,
+  BellIcon,
   CheckCircleIcon,
   CloseIcon,
   LoaderIcon,
@@ -101,7 +102,7 @@ const COPY = {
     loading: "正在加载通知与实时推送设置…",
     realtimeSectionTitle: "桌面与实时推送",
     browserNotifyTitle: "浏览器桌面通知",
-    browserNotifyDesc: "收到新邮件时通过系统通知中心提醒（仅显示发件人与主题）",
+    browserNotifyDesc: "收到新邮件时通过系统通知中心提醒（隐私保护模式，不暴露发件人与邮件正文）",
     permissionGranted: "已授权",
     permissionDenied: "已拒绝",
     permissionDefault: "未授权",
@@ -171,7 +172,7 @@ const COPY = {
     loading: "Loading notification and realtime settings…",
     realtimeSectionTitle: "Desktop & Realtime Push",
     browserNotifyTitle: "Browser Desktop Notifications",
-    browserNotifyDesc: "Alert via OS notification center on new mail (sender & subject only)",
+    browserNotifyDesc: "Notify via OS notification center on new mail (privacy-first: hides senders and message body)",
     permissionGranted: "Granted",
     permissionDenied: "Denied",
     permissionDefault: "Not Requested",
@@ -241,24 +242,6 @@ const COPY = {
     errActionFail: "Action failed, please try again",
   },
 } as const;
-
-function BellIcon({ className = "h-4 w-4" }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 20 20"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth={1.65}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      aria-hidden="true"
-      className={className}
-    >
-      <path d="M5.5 8.5C5.5 6 7.5 4 10 4C12.5 4 14.5 6 14.5 8.5V12.5L16.25 14.5H3.75L5.5 12.5V8.5Z" />
-      <path d="M8.5 15.5C8.85 16.3 9.4 16.75 10 16.75C10.6 16.75 11.15 16.3 11.5 15.5" />
-    </svg>
-  );
-}
 
 function readBrowserPermission(): BrowserPermissionState {
   if (typeof window === "undefined" || typeof Notification === "undefined") {

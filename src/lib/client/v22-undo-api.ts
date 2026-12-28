@@ -13,6 +13,19 @@ export interface UserPreferencesDto {
   allowedUndoSendSeconds?: readonly UndoSendSeconds[];
 }
 
+export interface RestoredUndoAttachmentPayload {
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+}
+
+export interface RestoredUndoInlineImagePayload {
+  cid: string;
+  filename: string;
+  mimeType: string;
+  contentBase64: string;
+}
+
 export interface RestoredUndoDraftPayload {
   accountId: string;
   to: string[];
@@ -24,6 +37,10 @@ export interface RestoredUndoDraftPayload {
   inReplyTo?: string;
   references?: string;
   draftMessageId?: string;
+  restoredAttachments?: RestoredUndoAttachmentPayload[];
+  restoredInlineImages?: RestoredUndoInlineImagePayload[];
+  droppedAttachments?: string[];
+  droppedInlineImagesCount?: number;
   kind: ScheduledSendKind;
 }
 

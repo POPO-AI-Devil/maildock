@@ -118,6 +118,16 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "自定义文件夹参数长度超出限制" }, { status: 400 });
   }
 
+  const rawRemoteFolder = url.searchParams.get("remoteFolder");
+  let explicitRemoteFolder: string | undefined;
+  if (rawRemoteFolder !== null && rawRemoteFolder.trim() !== "") {
+    const trimmedRemote = rawRemoteFolder.trim();
+    if (trimmedRemote.length > 255 || /[\r\n\0]/.test(trimmedRemote)) {
+      return NextResponse.json({ error: "远程文件夹参数无效或长度超出限制" }, { status: 400 });
+    }
+    explicitRemoteFolder = trimmedRemote;
+  }
+
   const explicitUnread = url.searchParams.get("unread") === "1";
   const explicitStarred = url.searchParams.get("starred") === "1";
   const explicitHasAttachments = url.searchParams.get("attachments") === "1";
@@ -153,18 +163,21 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 
   let effectiveFolder = folder;
   let customFolder = explicitCustomFolder;
+  let remoteFolder = explicitRemoteFolder;
   if (parsedQuery?.inFolder) {
     const inLower = parsedQuery.inFolder.toLowerCase();
     if (ALLOWED_QUERY_FOLDERS.has(inLower)) {
       effectiveFolder = inLower;
       customFolder = undefined;
+      remoteFolder = undefined;
     } else if (parsedQuery.inFolder.length <= 120) {
       effectiveFolder = undefined;
       customFolder = parsedQuery.inFolder;
+      remoteFolder = undefined;
     } else {
       return NextResponse.json({ error: "自定义文件夹参数长度超出限制" }, { status: 400 });
     }
-  } else if (!effectiveFolder && !customFolder && hasStructuredOps && !effectiveQuery) {
+  } else if (!effectiveFolder && !customFolder && !remoteFolder && hasStructuredOps && !effectiveQuery) {
     // Operator-only search without an explicit folder scopes across all non-trash/junk folders,
     // matching cross-account FTS5 search behavior.
     effectiveFolder = "all";
@@ -183,6 +196,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
       dateFrom,
       dateTo,
       customFolder,
+      remoteFolder,
       groupBy,
       limit,
       offset,

@@ -292,7 +292,7 @@ function AccountWizardContent({
         aria-modal="true"
         aria-labelledby="wizard-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
+        className="flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)] bg-[var(--md-surface)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}

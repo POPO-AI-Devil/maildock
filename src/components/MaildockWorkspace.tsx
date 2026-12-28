@@ -67,6 +67,7 @@ import {
   type RealtimeEventPayload,
   type UndoSendSeconds,
 } from "@/lib/v22-types";
+import { GLASS_STYLE_STORAGE_KEY } from "@/lib/themes";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
 import { AmbientBackdrop } from "./AmbientBackdrop";
@@ -123,8 +124,48 @@ const DROPPABLE_SYSTEM_FOLDERS = new Set<ViewFolder>([
   "inbox",
   "starred",
   "archive",
+  "junk",
   "trash",
 ]);
+
+function mergeUndoQueue(
+  prev: QueuedUndoSendItem[],
+  incoming: QueuedUndoSendItem[]
+): QueuedUndoSendItem[] {
+  const byId = new Map<string, QueuedUndoSendItem>();
+  for (const item of prev) byId.set(item.id, item);
+  for (const item of incoming) byId.set(item.id, item);
+  return Array.from(byId.values()).sort((a, b) => a.sendAt - b.sendAt);
+}
+
+async function runWithConcurrency<T, R>(
+  items: readonly T[],
+  limit: number,
+  worker: (item: T) => Promise<R>
+): Promise<PromiseSettledResult<R>[]> {
+  const results: PromiseSettledResult<R>[] = new Array(items.length);
+  let nextIdx = 0;
+
+  async function runWorker(): Promise<void> {
+    while (nextIdx < items.length) {
+      const idx = nextIdx;
+      nextIdx += 1;
+      try {
+        const value = await worker(items[idx]!);
+        results[idx] = { status: "fulfilled", value };
+      } catch (reason) {
+        results[idx] = { status: "rejected", reason };
+      }
+    }
+  }
+
+  const workers = Array.from(
+    { length: Math.min(Math.max(1, limit), items.length) },
+    () => runWorker()
+  );
+  await Promise.all(workers);
+  return results;
+}
 
 function formatYmdLocal(date: Date): string {
   const y = date.getFullYear();
@@ -194,6 +235,11 @@ export function MaildockWorkspace({
   // Navigation & filter state
   const [activeFolder, setActiveFolder] = useState<ViewFolder>("inbox");
   const [activeCustomFolder, setActiveCustomFolder] = useState<string | null>(null);
+  const [activeRemoteFolder, setActiveRemoteFolder] = useState<{
+    accountId: string;
+    path: string;
+    name: string;
+  } | null>(null);
   const [activeAccountId, setActiveAccountId] = useState<string | null>(null);
   const [quickFilter, setQuickFilter] = useState<ListQuickFilter>("all");
   const [groupMode, setGroupMode] = useState<ListGroupMode>("thread");
@@ -337,13 +383,14 @@ export function MaildockWorkspace({
     () =>
       computeEffectiveSidebarSections(sidebarSections, {
         activeFolder,
-        activeCustomFolder,
+        activeCustomFolder: activeCustomFolder ?? activeRemoteFolder?.path ?? null,
         customFoldersCount: customFolders.length + remoteCustomFolders.length,
         creatingFolder,
       }),
     [
       activeCustomFolder,
       activeFolder,
+      activeRemoteFolder,
       creatingFolder,
       customFolders.length,
       remoteCustomFolders.length,
@@ -445,25 +492,55 @@ export function MaildockWorkspace({
     try {
       const list = await fetchScheduledSendsApi("pending");
       setPendingScheduled(list);
+      const pendingIds = new Set(list.map((item) => item.id));
+      setUndoQueue((prev) => {
+        if (prev.length === 0) return prev;
+        const filtered = prev.filter((item) => pendingIds.has(item.id));
+        return filtered.length === prev.length ? prev : filtered;
+      });
     } catch {
       // Non-blocking
     }
   }, []);
 
   const buildMessageQueryParams = useCallback(
-    (nextOffset: number) => ({
-      q: debouncedQuery || undefined,
-      accountId: activeAccountId || undefined,
-      folder: debouncedQuery.trim() ? "all" : activeCustomFolder ? undefined : activeFolder,
-      customFolder: debouncedQuery.trim() ? undefined : activeCustomFolder || undefined,
-      unreadOnly: quickFilter === "unread",
-      hasAttachments: quickFilter === "attachments",
-      groupBy: groupMode,
-      limit: DEFAULT_MESSAGES_PAGE_SIZE,
-      offset: nextOffset,
-    }),
-    [activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, groupMode, quickFilter]
+    (nextOffset: number, limitOverride?: number) => {
+      const hasQuery = Boolean(debouncedQuery.trim());
+      return {
+        q: debouncedQuery || undefined,
+        accountId:
+          !hasQuery && activeRemoteFolder
+            ? activeRemoteFolder.accountId
+            : activeAccountId || undefined,
+        folder: hasQuery
+          ? "all"
+          : activeCustomFolder || activeRemoteFolder
+            ? undefined
+            : activeFolder,
+        customFolder: hasQuery ? undefined : activeCustomFolder || undefined,
+        remoteFolder: hasQuery ? undefined : activeRemoteFolder?.path || undefined,
+        unreadOnly: quickFilter === "unread",
+        hasAttachments: quickFilter === "attachments",
+        groupBy: groupMode,
+        limit: limitOverride ?? DEFAULT_MESSAGES_PAGE_SIZE,
+        offset: nextOffset,
+      };
+    },
+    [
+      activeAccountId,
+      activeCustomFolder,
+      activeFolder,
+      activeRemoteFolder,
+      debouncedQuery,
+      groupMode,
+      quickFilter,
+    ]
   );
+
+  const loadedMessagesCountRef = useRef(0);
+  useEffect(() => {
+    loadedMessagesCountRef.current = messages.length;
+  }, [messages.length]);
 
   const loadMessages = useCallback(async () => {
     const req = paginationCoordinatorRef.current.beginRefresh();
@@ -492,6 +569,47 @@ export function MaildockWorkspace({
       }
     }
   }, [buildMessageQueryParams, showToast, tr]);
+
+  const refreshMessagesPreservingWindow = useCallback(async () => {
+    const req = paginationCoordinatorRef.current.beginRefresh();
+    setLoadingMore(false);
+    const windowLimit = Math.min(
+      100,
+      Math.max(DEFAULT_MESSAGES_PAGE_SIZE, loadedMessagesCountRef.current)
+    );
+    try {
+      const data = await fetchMessagesApi(buildMessageQueryParams(0, windowLimit), {
+        signal: req.signal,
+      });
+      if (!req.isCurrent()) return;
+      const nextOffset = data.messages.length;
+      setMessages(data.messages);
+      setTotalMessages(data.total);
+      setOffset(nextOffset);
+      setHasMore(data.messages.length > 0 && nextOffset < data.total);
+      setFolderCounts(data.folderCounts);
+      setCustomFolders(data.customFolders ?? []);
+      // Retain user's checked selection for messages still present in the refreshed list
+      setCheckedIds((prev) => {
+        if (prev.size === 0) return prev;
+        const nextIds = new Set(data.messages.map((m) => m.id));
+        const retained = new Set<string>();
+        for (const id of prev) {
+          if (nextIds.has(id)) retained.add(id);
+        }
+        return retained;
+      });
+    } catch {
+      // Background SSE refresh errors are non-blocking
+    } finally {
+      const stillCurrent = req.isCurrent();
+      req.finish();
+      if (stillCurrent) {
+        setListLoading(false);
+        setLoadingMore(false);
+      }
+    }
+  }, [buildMessageQueryParams]);
 
   const handleLoadMore = useCallback(async () => {
     if (listLoading || !hasMore) return;
@@ -544,7 +662,15 @@ export function MaildockWorkspace({
             setSseEnabled(prefs.sseEnabled);
           }
           if (!isDemo && prefs.glassStyle) {
-            setGlassStyle(prefs.glassStyle);
+            let hasLocalGlass = false;
+            try {
+              hasLocalGlass = Boolean(window.localStorage.getItem(GLASS_STYLE_STORAGE_KEY));
+            } catch {
+              hasLocalGlass = false;
+            }
+            if (!hasLocalGlass) {
+              setGlassStyle(prefs.glassStyle);
+            }
           }
         }
         if (!isDemo) {
@@ -553,7 +679,7 @@ export function MaildockWorkspace({
               if (!active) return;
               const stillActive = pendingUndo.filter((item) => item.sendAt > Date.now());
               if (stillActive.length > 0) {
-                setUndoQueue(stillActive);
+                setUndoQueue((prev) => mergeUndoQueue(prev, stillActive));
               }
             })
             .catch(() => undefined);
@@ -587,7 +713,7 @@ export function MaildockWorkspace({
 
   // Stable refs for SSE realtime handler so changing filters/folders never tears down EventSource
   const sseCallbacksRef = useRef({
-    loadMessages,
+    refreshMessagesPreservingWindow,
     loadAccountsAndPresets,
     loadPendingScheduled,
     browserNotificationsEnabled,
@@ -595,13 +721,19 @@ export function MaildockWorkspace({
   });
   useEffect(() => {
     sseCallbacksRef.current = {
-      loadMessages,
+      refreshMessagesPreservingWindow,
       loadAccountsAndPresets,
       loadPendingScheduled,
       browserNotificationsEnabled,
       tr,
     };
-  }, [browserNotificationsEnabled, loadAccountsAndPresets, loadMessages, loadPendingScheduled, tr]);
+  }, [
+    browserNotificationsEnabled,
+    loadAccountsAndPresets,
+    loadPendingScheduled,
+    refreshMessagesPreservingWindow,
+    tr,
+  ]);
 
   // SSE Realtime Event Stream (/api/events) with exponential backoff + jitter and 401/403 circuit-breaker
   useEffect(() => {
@@ -619,7 +751,7 @@ export function MaildockWorkspace({
       refreshDebounceTimer = setTimeout(() => {
         if (disposed) return;
         const cbs = sseCallbacksRef.current;
-        void cbs.loadMessages();
+        void cbs.refreshMessagesPreservingWindow();
         void cbs.loadAccountsAndPresets();
         void cbs.loadPendingScheduled();
       }, 450);
@@ -652,10 +784,14 @@ export function MaildockWorkspace({
         document.hidden
       ) {
         try {
-          new Notification(sseCallbacksRef.current.tr("workspace.browserNotifyTitle"), {
+          const notif = new Notification(sseCallbacksRef.current.tr("workspace.browserNotifyTitle"), {
             body: sseCallbacksRef.current.tr("workspace.browserNotifyBody"),
             tag: "maildock-new-mail",
           });
+          notif.onclick = () => {
+            window.focus();
+            notif.close();
+          };
         } catch {
           // Ignore Notification constructor errors in restricted browsers
         }
@@ -1101,7 +1237,7 @@ export function MaildockWorkspace({
   };
 
   const handleToggleFoldersSection = () => {
-    if (customFolders.length === 0) {
+    if (customFolders.length === 0 && remoteCustomFolders.length === 0) {
       if (creatingFolder) {
         setCreatingFolder(false);
       } else {
@@ -1289,8 +1425,13 @@ export function MaildockWorkspace({
     const ids = Array.from(checkedIds);
     if (ids.length === 0) return;
     try {
-      await batchMessagesApi(ids, action);
-      if (detail && ids.includes(detail.id) && (action === "archive" || action === "moveToTrash")) {
+      const res = await batchMessagesApi(ids, action);
+      if (
+        detail &&
+        ids.includes(detail.id) &&
+        res.updated > 0 &&
+        (action === "archive" || action === "moveToTrash")
+      ) {
         setActivePopover(null);
         setDetail(null);
         setThreadDetail(null);
@@ -1298,12 +1439,23 @@ export function MaildockWorkspace({
         setMobilePane("list");
       }
       await Promise.all([loadMessages(), loadAccountsAndPresets()]);
-      if (action === "archive" || action === "moveToTrash") {
+      if (res.updated > 0 && (action === "archive" || action === "moveToTrash")) {
         setStorageRefreshToken((v) => v + 1);
       }
-      showToast(
-        `${tr("workspace.toastBatchDonePrefix")} ${ids.length} ${tr("workspace.toastBatchDoneSuffix")}`
-      );
+      if (!res.ok || res.failed > 0) {
+        if (res.updated === 0) {
+          showToast(res.errors[0]?.error || tr("workspace.toastBatchFail"), "err");
+        } else {
+          showToast(
+            `${tr("workspace.dndPartialFailPrefix")}${res.updated}${tr("workspace.dndPartialFailMid")}${res.failed}${tr("workspace.dndPartialFailSuffix")}`,
+            "err"
+          );
+        }
+      } else {
+        showToast(
+          `${tr("workspace.toastBatchDonePrefix")} ${res.updated} ${tr("workspace.toastBatchDoneSuffix")}`
+        );
+      }
     } catch (err) {
       showToast(err instanceof Error ? err.message : tr("workspace.toastBatchFail"), "err");
     }
@@ -1360,40 +1512,37 @@ export function MaildockWorkspace({
       if (ids.length === 0) return;
 
       // Silently ignore drops onto the exact folder currently being browsed
-      if (!activeCustomFolder && !debouncedQuery.trim() && activeFolder === targetFolder) {
+      if (
+        !activeCustomFolder &&
+        !activeRemoteFolder &&
+        !debouncedQuery.trim() &&
+        activeFolder === targetFolder
+      ) {
         return;
       }
 
       try {
-        if (targetFolder === "archive") {
-          await batchMessagesApi(ids, "archive");
-          showToast(
-            `${tr("workspace.dndMovedArchivePrefix")}${ids.length}${tr("workspace.dndMovedArchiveSuffix")}`
-          );
-        } else if (targetFolder === "trash") {
-          await batchMessagesApi(ids, "moveToTrash");
-          showToast(
-            `${tr("workspace.dndMovedTrashPrefix")}${ids.length}${tr("workspace.dndMovedTrashSuffix")}`
-          );
-        } else if (targetFolder === "starred") {
-          await batchMessagesApi(ids, "star");
-          showToast(
-            `${tr("workspace.dndStarredPrefix")}${ids.length}${tr("workspace.dndStarredSuffix")}`
-          );
-        } else if (targetFolder === "inbox") {
-          if (activeCustomFolder) {
-            await Promise.all(ids.map((id) => moveMessageFolderApi(id, null)));
-          }
-          await batchMessagesApi(ids, "moveToInbox");
-          showToast(
-            `${tr("workspace.dndMovedInboxPrefix")}${ids.length}${tr("workspace.dndMovedInboxSuffix")}`
-          );
-        }
+        const actionMap: Record<
+          "inbox" | "starred" | "archive" | "junk" | "trash",
+          "moveToInbox" | "star" | "archive" | "moveToJunk" | "moveToTrash"
+        > = {
+          inbox: "moveToInbox",
+          starred: "star",
+          archive: "archive",
+          junk: "moveToJunk",
+          trash: "moveToTrash",
+        };
+        const batchAction = actionMap[targetFolder as keyof typeof actionMap];
+        const res = await batchMessagesApi(ids, batchAction);
 
         if (
           detail &&
           ids.includes(detail.id) &&
-          (targetFolder === "archive" || targetFolder === "trash" || targetFolder === "inbox")
+          res.updated > 0 &&
+          (targetFolder === "archive" ||
+            targetFolder === "trash" ||
+            targetFolder === "junk" ||
+            targetFolder === "inbox")
         ) {
           setActivePopover(null);
           setDetail(null);
@@ -1403,8 +1552,42 @@ export function MaildockWorkspace({
         }
         setCheckedIds(new Set());
         await Promise.all([loadMessages(), loadAccountsAndPresets()]);
-        if (targetFolder === "archive" || targetFolder === "trash") {
+        if (res.updated > 0 && (targetFolder === "archive" || targetFolder === "trash" || targetFolder === "junk")) {
           setStorageRefreshToken((v) => v + 1);
+        }
+
+        if (!res.ok || res.failed > 0) {
+          if (res.updated === 0) {
+            showToast(res.errors[0]?.error || tr("workspace.toastActionFail"), "err");
+          } else {
+            showToast(
+              `${tr("workspace.dndPartialFailPrefix")}${res.updated}${tr("workspace.dndPartialFailMid")}${res.failed}${tr("workspace.dndPartialFailSuffix")}`,
+              "err"
+            );
+          }
+          return;
+        }
+
+        if (targetFolder === "archive") {
+          showToast(
+            `${tr("workspace.dndMovedArchivePrefix")}${res.updated}${tr("workspace.dndMovedArchiveSuffix")}`
+          );
+        } else if (targetFolder === "trash") {
+          showToast(
+            `${tr("workspace.dndMovedTrashPrefix")}${res.updated}${tr("workspace.dndMovedTrashSuffix")}`
+          );
+        } else if (targetFolder === "junk") {
+          showToast(
+            `${tr("workspace.dndMovedJunkPrefix")}${res.updated}${tr("workspace.dndMovedJunkSuffix")}`
+          );
+        } else if (targetFolder === "starred") {
+          showToast(
+            `${tr("workspace.dndStarredPrefix")}${res.updated}${tr("workspace.dndStarredSuffix")}`
+          );
+        } else if (targetFolder === "inbox") {
+          showToast(
+            `${tr("workspace.dndMovedInboxPrefix")}${res.updated}${tr("workspace.dndMovedInboxSuffix")}`
+          );
         }
       } catch (err) {
         showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
@@ -1413,6 +1596,7 @@ export function MaildockWorkspace({
     [
       activeCustomFolder,
       activeFolder,
+      activeRemoteFolder,
       debouncedQuery,
       detail,
       loadAccountsAndPresets,
@@ -1430,23 +1614,50 @@ export function MaildockWorkspace({
       const ids = resolveDroppedMessageIds(e);
       if (ids.length === 0) return;
 
-      if (!debouncedQuery.trim() && activeCustomFolder === folderName) {
+      if (!debouncedQuery.trim() && !activeRemoteFolder && activeCustomFolder === folderName) {
         return;
       }
 
+      let succeeded = 0;
+      let failedCount = 0;
+      let firstError: string | null = null;
       try {
-        await Promise.all(ids.map((id) => moveMessageFolderApi(id, folderName)));
-        setCheckedIds(new Set());
-        showToast(
-          `${tr("workspace.dndMovedCustomPrefix")}${ids.length}${tr("workspace.dndMovedCustomMid")}${folderName}${tr("workspace.dndMovedCustomSuffix")}`
+        const results = await runWithConcurrency(ids, 5, (id) =>
+          moveMessageFolderApi(id, folderName)
         );
+        for (const r of results) {
+          if (r.status === "fulfilled") {
+            succeeded += 1;
+          } else {
+            failedCount += 1;
+            if (!firstError) {
+              firstError =
+                r.reason instanceof Error ? r.reason.message : tr("workspace.toastActionFail");
+            }
+          }
+        }
+        if (failedCount > 0) {
+          if (succeeded === 0) {
+            showToast(firstError || tr("workspace.toastActionFail"), "err");
+          } else {
+            showToast(
+              `${tr("workspace.dndPartialFailPrefix")}${succeeded}${tr("workspace.dndPartialFailMid")}${failedCount}${tr("workspace.dndPartialFailSuffix")}`,
+              "err"
+            );
+          }
+        } else if (succeeded > 0) {
+          showToast(
+            `${tr("workspace.dndMovedCustomPrefix")}${succeeded}${tr("workspace.dndMovedCustomMid")}${folderName}${tr("workspace.dndMovedCustomSuffix")}`
+          );
+        }
+      } finally {
+        setCheckedIds(new Set());
         await Promise.all([loadMessages(), loadAccountsAndPresets()]);
-      } catch (err) {
-        showToast(err instanceof Error ? err.message : tr("workspace.toastActionFail"), "err");
       }
     },
     [
       activeCustomFolder,
+      activeRemoteFolder,
       debouncedQuery,
       loadAccountsAndPresets,
       loadMessages,
@@ -1457,8 +1668,8 @@ export function MaildockWorkspace({
   );
 
   const handleUndoRestored = useCallback(
-    (draft: RestoredUndoDraftPayload) => {
-      setUndoQueue((prev) => prev.slice(1));
+    (id: string, draft: RestoredUndoDraftPayload) => {
+      setUndoQueue((prev) => prev.filter((item) => item.id !== id));
       setComposeInitial({
         mode: draft.draftMessageId ? "draft" : draft.inReplyTo ? "reply" : "new",
         draftId: draft.draftMessageId,
@@ -1471,9 +1682,17 @@ export function MaildockWorkspace({
         htmlBody: draft.htmlBody,
         inReplyTo: draft.inReplyTo,
         references: draft.references,
+        restoredAttachments: draft.restoredAttachments,
+        restoredInlineImages: draft.restoredInlineImages,
+        droppedAttachments: draft.droppedAttachments,
+        droppedInlineImagesCount: draft.droppedInlineImagesCount,
+        restoreToken: Date.now(),
       });
       setComposeOpen(true);
-      showToast(tr("workspace.undoRestored"));
+      const hasDropped =
+        (draft.droppedAttachments && draft.droppedAttachments.length > 0) ||
+        (draft.droppedInlineImagesCount && draft.droppedInlineImagesCount > 0);
+      showToast(hasDropped ? tr("workspace.undoRestoredWithDropped") : tr("workspace.undoRestored"));
       void loadPendingScheduled();
     },
     [loadPendingScheduled, showToast, tr]
@@ -1619,6 +1838,7 @@ export function MaildockWorkspace({
       if (e.key === "0") {
         e.preventDefault();
         setActiveCustomFolder(null);
+        setActiveRemoteFolder(null);
         setActiveFolder("inbox");
         setActiveAccountId(null);
         return;
@@ -1657,6 +1877,9 @@ export function MaildockWorkspace({
     if (debouncedQuery.trim()) {
       return `${tr("workspace.searchResultPrefix")}${debouncedQuery.trim()}`;
     }
+    if (activeRemoteFolder) {
+      return activeRemoteFolder.name;
+    }
     if (activeCustomFolder) {
       return activeCustomFolder;
     }
@@ -1667,7 +1890,15 @@ export function MaildockWorkspace({
       return `${acc?.displayName || acc?.email || tr("workspace.accountFallback")} · ${folderLabel}`;
     }
     return folderLabel;
-  }, [accounts, activeAccountId, activeCustomFolder, activeFolder, debouncedQuery, tr]);
+  }, [
+    accounts,
+    activeAccountId,
+    activeCustomFolder,
+    activeFolder,
+    activeRemoteFolder,
+    debouncedQuery,
+    tr,
+  ]);
 
   const hasSyncError = useMemo(
     () => accounts.some((a) => a.syncStatus === "error"),
@@ -2180,7 +2411,10 @@ export function MaildockWorkspace({
               {FOLDER_ITEMS.filter((item) => PRIMARY_FOLDER_IDS.includes(item.id)).map((item) => {
                 const Icon = item.icon;
                 const active =
-                  activeFolder === item.id && !activeCustomFolder && !debouncedQuery.trim();
+                  activeFolder === item.id &&
+                  !activeCustomFolder &&
+                  !activeRemoteFolder &&
+                  !debouncedQuery.trim();
                 const count = getFolderCount(item.id);
                 const showCount = shouldShowFolderCount(item.id) && count > 0;
                 const isStarred = item.id === "starred";
@@ -2206,7 +2440,8 @@ export function MaildockWorkspace({
                     }
                     onDragLeave={
                       canDrop
-                        ? () => {
+                        ? (e) => {
+                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                             setDragOverTarget((prev) => (prev === dropKey ? null : prev));
                           }
                         : undefined
@@ -2217,6 +2452,7 @@ export function MaildockWorkspace({
                     onClick={() => {
                       setActivePopover(null);
                       setActiveCustomFolder(null);
+                      setActiveRemoteFolder(null);
                       setActiveFolder(item.id);
                       if (item.id === "inbox") setActiveAccountId(null);
                     }}
@@ -2291,6 +2527,7 @@ export function MaildockWorkspace({
                         const active =
                           activeFolder === item.id &&
                           !activeCustomFolder &&
+                          !activeRemoteFolder &&
                           !debouncedQuery.trim();
                         const count = getFolderCount(item.id);
                         const showCount = shouldShowFolderCount(item.id) && count > 0;
@@ -2315,7 +2552,9 @@ export function MaildockWorkspace({
                             }
                             onDragLeave={
                               canDrop
-                                ? () => {
+                                ? (e) => {
+                                    if (e.currentTarget.contains(e.relatedTarget as Node | null))
+                                      return;
                                     setDragOverTarget((prev) => (prev === dropKey ? null : prev));
                                   }
                                 : undefined
@@ -2328,6 +2567,7 @@ export function MaildockWorkspace({
                             onClick={() => {
                               setActivePopover(null);
                               setActiveCustomFolder(null);
+                              setActiveRemoteFolder(null);
                               setActiveFolder(item.id);
                             }}
                             style={{
@@ -2448,7 +2688,8 @@ export function MaildockWorkspace({
                               e.dataTransfer.dropEffect = "move";
                               if (dragOverTarget !== dropKey) setDragOverTarget(dropKey);
                             }}
-                            onDragLeave={() => {
+                            onDragLeave={(e) => {
+                              if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
                               setDragOverTarget((prev) => (prev === dropKey ? null : prev));
                             }}
                             onDrop={(e) => void handleDropOnCustomFolder(folder.name, e)}
@@ -2476,6 +2717,7 @@ export function MaildockWorkspace({
                               aria-current={active ? "page" : undefined}
                               onClick={() => {
                                 setActivePopover(null);
+                                setActiveRemoteFolder(null);
                                 setActiveCustomFolder(folder.name);
                               }}
                               style={{
@@ -2536,8 +2778,8 @@ export function MaildockWorkspace({
                       </div>
                       {remoteCustomFolders.map((rf) => {
                         const active =
-                          activeCustomFolder === rf.path &&
-                          (!activeAccountId || activeAccountId === rf.accountId) &&
+                          activeRemoteFolder?.path === rf.path &&
+                          activeRemoteFolder.accountId === rf.accountId &&
                           !debouncedQuery.trim();
                         return (
                           <button
@@ -2547,8 +2789,13 @@ export function MaildockWorkspace({
                             title={`${rf.path} · ${rf.accountLabel}`}
                             onClick={() => {
                               setActivePopover(null);
+                              setActiveCustomFolder(null);
                               setActiveAccountId(rf.accountId);
-                              setActiveCustomFolder(rf.path);
+                              setActiveRemoteFolder({
+                                accountId: rf.accountId,
+                                path: rf.path,
+                                name: rf.name,
+                              });
                             }}
                             style={{
                               paddingTop: "var(--md-nav-py)",
@@ -3006,6 +3253,7 @@ export function MaildockWorkspace({
           onSelectInbox={() => {
             setActivePopover(null);
             setActiveCustomFolder(null);
+            setActiveRemoteFolder(null);
             setActiveFolder("inbox");
             setActiveAccountId(null);
             setMobilePane("list");
@@ -3013,6 +3261,7 @@ export function MaildockWorkspace({
           onSelectStarred={() => {
             setActivePopover(null);
             setActiveCustomFolder(null);
+            setActiveRemoteFolder(null);
             setActiveFolder("starred");
             setMobilePane("list");
           }}
@@ -3038,6 +3287,7 @@ export function MaildockWorkspace({
         }}
         activeFolder={activeFolder}
         activeCustomFolder={activeCustomFolder}
+        activeRemoteFolderPath={activeRemoteFolder?.path ?? null}
         activeAccountId={activeAccountId}
         hasSearchQuery={Boolean(debouncedQuery.trim())}
         folderItems={FOLDER_ITEMS}
@@ -3052,13 +3302,19 @@ export function MaildockWorkspace({
         onCreateCustomFolder={() => void handleCreateSidebarFolder()}
         onSelectCustomFolder={(name) => {
           setActivePopover(null);
+          setActiveRemoteFolder(null);
           setActiveCustomFolder(name);
           setMobilePane("list");
         }}
         onSelectRemoteFolder={(folder) => {
           setActivePopover(null);
+          setActiveCustomFolder(null);
           setActiveAccountId(folder.accountId);
-          setActiveCustomFolder(folder.path);
+          setActiveRemoteFolder({
+            accountId: folder.accountId,
+            path: folder.path,
+            name: folder.name,
+          });
           setMobilePane("list");
         }}
         onDeleteCustomFolder={(name) => void handleDeleteSidebarFolder(name)}
@@ -3084,6 +3340,7 @@ export function MaildockWorkspace({
         onSelectFolder={(id) => {
           setActivePopover(null);
           setActiveCustomFolder(null);
+          setActiveRemoteFolder(null);
           setActiveFolder(id);
           if (id === "inbox") setActiveAccountId(null);
           setMobilePane("list");
@@ -3104,41 +3361,48 @@ export function MaildockWorkspace({
         }}
       />
 
-      {/* Undo Send Countdown Toast (positioned above MobileBottomBar z-30) */}
-      <UndoSendToast
-        item={undoQueue[0] ?? null}
-        locale={locale}
-        onUndone={handleUndoRestored}
-        onSentNow={handleUndoSentNow}
-        onDismiss={() => setUndoQueue((prev) => prev.slice(1))}
-        onError={(msg) => showToast(msg, "err")}
-      />
+      {/* Unified Bottom Feedback Flex Stack (Toast + UndoSendToast never overlap on mobile or desktop) */}
+      {(undoQueue.length > 0 || toast) && (
+        <div className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-50 flex flex-col items-center gap-2 px-3 md:bottom-5">
+          {toast && (
+            <div
+              role={toast.type === "err" ? "alert" : "status"}
+              style={
+                toast.type === "err"
+                  ? {
+                      borderColor: "var(--md-danger-border)",
+                      backgroundColor: "var(--md-danger-fill)",
+                      color: "#ffffff",
+                      boxShadow: "var(--md-shadow-popover)",
+                    }
+                  : {
+                      borderColor: "var(--md-border)",
+                      backgroundColor: "var(--md-primary)",
+                      color: "var(--md-primary-fg)",
+                      boxShadow: "var(--md-shadow-popover)",
+                    }
+              }
+              className="pointer-events-auto w-full max-w-lg rounded-[14px] border px-4 py-2.5 text-[0.78125rem] font-medium md:w-auto md:max-w-md md:self-end"
+            >
+              {toast.text}
+            </div>
+          )}
 
-      {/* Toast Feedback */}
-      {toast && (
-        <div
-          style={
-            toast.type === "err"
-              ? {
-                  borderColor: "var(--md-danger-border)",
-                  backgroundColor: "var(--md-danger-fill)",
-                  color: "#ffffff",
-                  boxShadow: "var(--md-shadow-popover)",
-                }
-              : {
-                  borderColor: "var(--md-border)",
-                  backgroundColor: "var(--md-primary)",
-                  color: "var(--md-primary-fg)",
-                  boxShadow: "var(--md-shadow-popover)",
-                }
-          }
-          className={`fixed left-4 right-4 z-50 rounded-[14px] border px-4 py-2.5 text-[0.78125rem] font-medium md:left-auto md:right-5 ${
-            undoQueue.length > 0
-              ? "bottom-[calc(10.5rem+env(safe-area-inset-bottom))] md:bottom-24"
-              : "bottom-[calc(5.25rem+env(safe-area-inset-bottom))] md:bottom-5"
-          }`}
-        >
-          {toast.text}
+          <UndoSendToast
+            embedded
+            item={undoQueue[0] ?? null}
+            queueCount={undoQueue.length}
+            locale={locale}
+            onUndone={handleUndoRestored}
+            onSentNow={handleUndoSentNow}
+            onDismiss={() => {
+              const headId = undoQueue[0]?.id;
+              if (headId) {
+                setUndoQueue((prev) => prev.filter((item) => item.id !== headId));
+              }
+            }}
+            onError={(msg) => showToast(msg, "err")}
+          />
         </div>
       )}
 
@@ -3164,7 +3428,7 @@ export function MaildockWorkspace({
         isDark={isDark}
         undoSendSeconds={undoSendSeconds}
         onQueuedUndoSend={(item) => {
-          setUndoQueue((prev) => [...prev.filter((x) => x.id !== item.id), item]);
+          setUndoQueue((prev) => mergeUndoQueue(prev, [item]));
           showToast(
             `${tr("workspace.undoQueuedPrefix")}${item.delaySeconds}${tr("workspace.undoQueuedSuffix")}`
           );

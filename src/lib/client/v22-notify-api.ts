@@ -188,7 +188,9 @@ export async function fetchRealtimeNotificationPreferencesApi(): Promise<Realtim
 
 /**
  * Persists realtime & notification toggle preferences to `/api/settings/preferences`
- * (and updates the localStorage cache).
+ * first; only writes to localStorage and broadcasts NOTIFY_PREFS_CHANGE_EVENT after
+ * the server accepts the change (or when endpoint is 404/405). On Demo 403 or network
+ * errors, rethrows without mutating localStorage or broadcasting split state.
  */
 export async function updateRealtimeNotificationPreferencesApi(
   patch: Partial<RealtimeNotificationPreferences>
@@ -198,7 +200,6 @@ export async function updateRealtimeNotificationPreferencesApi(
     ...current,
     ...patch,
   };
-  writeLocalNotifyPrefs(next);
 
   try {
     const raw = await apiRequest<Record<string, unknown>>("/api/settings/preferences", {
@@ -215,6 +216,7 @@ export async function updateRealtimeNotificationPreferencesApi(
     return merged;
   } catch (err) {
     if (err instanceof ApiRequestError && (err.status === 404 || err.status === 405)) {
+      writeLocalNotifyPrefs(next);
       return next;
     }
     throw err;

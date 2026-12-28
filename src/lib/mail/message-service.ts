@@ -115,9 +115,24 @@ export interface ListMessagesParams {
   dateFrom?: number;
   dateTo?: number;
   customFolder?: string;
+  remoteFolder?: string;
   groupBy?: MessageGroupBy;
   limit?: number;
   offset?: number;
+}
+
+export function validateRemoteFolderParam(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    throw new Error("远程文件夹路径不能为空。");
+  }
+  if (trimmed.length > 255) {
+    throw new Error("远程文件夹路径长度不能超过 255 字符。");
+  }
+  if (/[\r\n\0]/.test(trimmed)) {
+    throw new Error("远程文件夹路径包含非法控制字符。");
+  }
+  return trimmed;
 }
 
 export interface FolderCountsDto {
@@ -337,15 +352,22 @@ function buildSqlFilterConditions(
   const isSnoozedView = params.folder === "snoozed";
   const effectiveFolder =
     params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
-  const validatedCustomFolder = params.customFolder?.trim()
-    ? validateCustomFolderName(params.customFolder)
+  const validatedRemoteFolder = params.remoteFolder?.trim()
+    ? validateRemoteFolderParam(params.remoteFolder)
     : undefined;
+  const validatedCustomFolder =
+    !validatedRemoteFolder && params.customFolder?.trim()
+      ? validateCustomFolderName(params.customFolder)
+      : undefined;
   const conditions: SQL[] = [];
 
   if (params.accountId) {
     conditions.push(eq(messages.accountId, params.accountId));
   }
-  if (validatedCustomFolder) {
+  if (validatedRemoteFolder) {
+    conditions.push(eq(messages.folderRole, "custom"));
+    conditions.push(eq(messages.remoteFolder, validatedRemoteFolder));
+  } else if (validatedCustomFolder) {
     conditions.push(eq(messages.customFolder, validatedCustomFolder));
     conditions.push(notInArray(messages.folderRole, ["trash", "junk"]));
   } else if (isSnoozedView) {
@@ -419,9 +441,13 @@ function buildRawSqlWhere(
   const isSnoozedView = params.folder === "snoozed";
   const effectiveFolder =
     params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
-  const validatedCustomFolder = params.customFolder?.trim()
-    ? validateCustomFolderName(params.customFolder)
+  const validatedRemoteFolder = params.remoteFolder?.trim()
+    ? validateRemoteFolderParam(params.remoteFolder)
     : undefined;
+  const validatedCustomFolder =
+    !validatedRemoteFolder && params.customFolder?.trim()
+      ? validateCustomFolderName(params.customFolder)
+      : undefined;
   const clauses: string[] = ["1=1"];
   const bindParams: Record<string, string | number> = {};
 
@@ -429,10 +455,12 @@ function buildRawSqlWhere(
     clauses.push("m.account_id = @accountId");
     bindParams.accountId = params.accountId;
   }
-  if (validatedCustomFolder) {
-    clauses.push(
-      "(m.custom_folder = @customFolder OR (m.folder_role = 'custom' AND m.remote_folder = @customFolder))"
-    );
+  if (validatedRemoteFolder) {
+    clauses.push("m.folder_role = 'custom'");
+    clauses.push("m.remote_folder = @remoteFolder");
+    bindParams.remoteFolder = validatedRemoteFolder;
+  } else if (validatedCustomFolder) {
+    clauses.push("m.custom_folder = @customFolder");
     clauses.push("m.folder_role NOT IN ('trash', 'junk')");
     bindParams.customFolder = validatedCustomFolder;
   } else if (isSnoozedView) {
@@ -624,9 +652,13 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
   const isSnoozedView = params.folder === "snoozed";
   const effectiveFolder =
     params.folder === "starred" || params.folder === "snoozed" ? undefined : params.folder;
-  const validatedCustomFolder = params.customFolder?.trim()
-    ? validateCustomFolderName(params.customFolder)
+  const validatedRemoteFolder = params.remoteFolder?.trim()
+    ? validateRemoteFolderParam(params.remoteFolder)
     : undefined;
+  const validatedCustomFolder =
+    !validatedRemoteFolder && params.customFolder?.trim()
+      ? validateCustomFolderName(params.customFolder)
+      : undefined;
 
   // FTS5 search path (both flat and thread mode fetch bounded hit IDs and lightweight columns only)
   if (params.query && params.query.trim()) {
@@ -636,7 +668,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
     const ftsResult = searchMessageIdsFts(ctx, {
       query: params.query,
       accountId: params.accountId,
-      folderRole: effectiveFolder,
+      folderRole: validatedRemoteFolder ? "custom" : effectiveFolder,
       unreadOnly: params.unreadOnly,
       starredOnly: isStarredView,
       hasAttachments: params.hasAttachments,
@@ -644,6 +676,7 @@ export function listMessages(params: ListMessagesParams): ListMessagesResult {
       dateFrom: params.dateFrom,
       dateTo: params.dateTo,
       customFolder: validatedCustomFolder,
+      remoteFolder: validatedRemoteFolder,
       limit: ftsLimit,
       offset: ftsOffset,
     });

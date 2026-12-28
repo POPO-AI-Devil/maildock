@@ -33,7 +33,7 @@ export type ListQuickFilter = "all" | "unread" | "attachments";
 export type ListGroupMode = "thread" | "message";
 
 export const MAILDOCK_DRAG_MIME = "application/x-maildock-message-ids";
-export const MAX_DRAGGED_MESSAGE_IDS = 200;
+export const MAX_DRAGGED_MESSAGE_IDS = 100;
 const MAX_DRAG_PAYLOAD_CHARS = 32_768;
 const MAX_SINGLE_ID_CHARS = 128;
 

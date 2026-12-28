@@ -165,6 +165,7 @@ export interface SearchMessagesOptions {
   dateFrom?: number;
   dateTo?: number;
   customFolder?: string;
+  remoteFolder?: string;
   limit?: number;
   offset?: number;
 }
@@ -230,7 +231,10 @@ export function searchMessageIdsFts(
     whereClauses.push("m.date_ms <= @dateTo");
     params.dateTo = options.dateTo;
   }
-  if (options.customFolder && options.customFolder.trim()) {
+  if (options.remoteFolder && options.remoteFolder.trim()) {
+    whereClauses.push("m.folder_role = 'custom' AND m.remote_folder = @remoteFolder");
+    params.remoteFolder = options.remoteFolder.trim();
+  } else if (options.customFolder && options.customFolder.trim()) {
     whereClauses.push("m.custom_folder = @customFolder");
     params.customFolder = options.customFolder.trim();
   }

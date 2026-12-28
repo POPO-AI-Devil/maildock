@@ -11,6 +11,7 @@ const batchSchema = z.object({
     "markUnread",
     "archive",
     "moveToTrash",
+    "moveToJunk",
     "star",
     "unstar",
     "markNotJunk",
