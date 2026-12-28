@@ -497,20 +497,23 @@ export async function fetchDemoStatusApi(): Promise<{ demoMode: boolean }> {
   return apiRequest("/api/demo/status");
 }
 
-export async function fetchMessagesApi(params: {
-  q?: string;
-  accountId?: string;
-  folder?: string;
-  unreadOnly?: boolean;
-  hasAttachments?: boolean;
-  groupBy?: "message" | "thread";
-  from?: string;
-  dateFrom?: string | number;
-  dateTo?: string | number;
-  customFolder?: string;
-  limit?: number;
-  offset?: number;
-}): Promise<{
+export async function fetchMessagesApi(
+  params: {
+    q?: string;
+    accountId?: string;
+    folder?: string;
+    unreadOnly?: boolean;
+    hasAttachments?: boolean;
+    groupBy?: "message" | "thread";
+    from?: string;
+    dateFrom?: string | number;
+    dateTo?: string | number;
+    customFolder?: string;
+    limit?: number;
+    offset?: number;
+  },
+  options?: { signal?: AbortSignal }
+): Promise<{
   total: number;
   unreadInboxCount: number;
   folderCounts: FolderCounts;
@@ -534,7 +537,7 @@ export async function fetchMessagesApi(params: {
   const offset = Math.max(Math.trunc(params.offset ?? 0), 0);
   qs.set("limit", String(limit));
   qs.set("offset", String(offset));
-  return apiRequest(`/api/messages?${qs.toString()}`);
+  return apiRequest(`/api/messages?${qs.toString()}`, options?.signal ? { signal: options.signal } : {});
 }
 
 export async function fetchMessageDetailApi(

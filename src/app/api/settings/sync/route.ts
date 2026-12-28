@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z, ZodError } from "zod";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import {
   ALLOWED_SYNC_INTERVAL_MINUTES,
   getSyncSchedulerStatus,
@@ -31,6 +32,9 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
 export async function PATCH(req: NextRequest): Promise<NextResponse> {
   const denied = guardMutatingRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("修改自动同步计划");
+  if (demoBlocked) return demoBlocked;
 
   try {
     const parsed = updateSyncSettingSchema.parse(await req.json());

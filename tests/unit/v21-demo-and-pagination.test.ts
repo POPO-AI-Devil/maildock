@@ -2,15 +2,19 @@ import fs from "node:fs";
 import path from "node:path";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { DELETE as deleteAccountRoute, PATCH as patchAccountRoute } from "@/app/api/accounts/[id]/route";
 import { POST as createAccountRoute } from "@/app/api/accounts/route";
 import { POST as syncAccountRoute } from "@/app/api/accounts/[id]/sync/route";
 import { POST as testAccountRoute } from "@/app/api/accounts/[id]/test/route";
 import { GET as demoStatusRoute } from "@/app/api/demo/status/route";
+import { DELETE as deleteMessageRoute, PATCH as patchMessageRoute } from "@/app/api/messages/[id]/route";
 import { GET as listMessagesRoute } from "@/app/api/messages/route";
 import { POST as sendMessageRoute } from "@/app/api/messages/send/route";
+import { GET as oauthCallbackRoute } from "@/app/api/oauth/[provider]/callback/route";
 import { GET as oauthStartRoute } from "@/app/api/oauth/[provider]/start/route";
 import { POST as scheduledSendProcessRoute } from "@/app/api/scheduled-sends/process/route";
 import { POST as scheduledSendCreateRoute } from "@/app/api/scheduled-sends/route";
+import { PATCH as patchSyncSettingsRoute } from "@/app/api/settings/sync/route";
 import { POST as syncAllRoute } from "@/app/api/sync/route";
 import { closeDbContext, getDbContext } from "@/db";
 import { accounts, attachments, messages } from "@/db/schema";
@@ -22,9 +26,15 @@ import {
   type ClientMessageSummary,
 } from "@/lib/client/api";
 import { I18N_DICTIONARY } from "@/lib/client/i18n";
+import { createPaginationRequestCoordinator } from "@/lib/client/pagination-coordinator";
 import { isDemoMode } from "@/lib/demo-mode";
 import { DEMO_ACCOUNTS_COUNT, DEMO_MESSAGES_COUNT, seedDemoDatabase } from "@/lib/demo-seed";
 import { getMessageDetail, getPreviewableAttachment, listMessages } from "@/lib/mail/message-service";
+import {
+  runScheduledSendTick,
+  runScheduledSyncTick,
+  startSyncScheduler,
+} from "@/lib/mail/sync-scheduler";
 import { getStoragePaths } from "@/lib/security/config-isolation";
 import { CSRF_COOKIE_NAME, CSRF_HEADER_NAME, generateCsrfPair } from "@/lib/security/http-guard";
 import { createIsolatedTestEnv, type IsolatedTestEnv } from "../helpers/test-env";
@@ -244,6 +254,8 @@ describe("Maildock v2.1: Pagination, Demo Sandbox Seed & Guards, and Bilingual i
       "demo@163.com",
     ]);
     expect(msgRows).toHaveLength(16);
+    // [Critical-2] All demo messages must have imapUid === null so local SQLite mutations never trigger IMAP
+    expect(msgRows.every((m) => m.imapUid === null)).toBe(true);
 
     // Idempotent second call must not insert duplicates
     const secondRun = seedDemoDatabase(emptyCtx);
@@ -413,8 +425,156 @@ describe("Maildock v2.1: Pagination, Demo Sandbox Seed & Guards, and Bilingual i
     expect(schedProcRes.status).toBe(403);
     expect(await schedProcRes.json()).toMatchObject({ demoMode: true, code: "DEMO_MODE_READONLY" });
 
+    // 7. [Critical-1] PATCH & DELETE /api/accounts/[id] blocked, preserving demo accounts untouched
+    const patchAccRes = await patchAccountRoute(
+      buildLocalAuthedRequest("/api/accounts/demo-acc-163", {
+        method: "PATCH",
+        body: { imapHost: "evil.example.com", secret: "attacker-secret" },
+      }),
+      { params: Promise.resolve({ id: "demo-acc-163" }) }
+    );
+    expect(patchAccRes.status).toBe(403);
+    expect(await patchAccRes.json()).toMatchObject({ demoMode: true, code: "DEMO_MODE_READONLY" });
+
+    const delAccRes = await deleteAccountRoute(
+      buildLocalAuthedRequest("/api/accounts/demo-acc-163", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "demo-acc-163" }) }
+    );
+    expect(delAccRes.status).toBe(403);
+    expect(await delAccRes.json()).toMatchObject({ demoMode: true, code: "DEMO_MODE_READONLY" });
+    expect(getDbContext().db.select().from(accounts).all()).toHaveLength(3);
+
+    // 8. [Critical-1] PATCH /api/settings/sync blocked & scheduler functions short-circuit in Demo mode
+    const patchSyncRes = await patchSyncSettingsRoute(
+      buildLocalAuthedRequest("/api/settings/sync", {
+        method: "PATCH",
+        body: { syncIntervalMinutes: 1 },
+      })
+    );
+    expect(patchSyncRes.status).toBe(403);
+    expect(await patchSyncRes.json()).toMatchObject({ demoMode: true, code: "DEMO_MODE_READONLY" });
+
+    const schedStatus = startSyncScheduler({ forceStartInTest: true });
+    expect(schedStatus.running).toBe(false);
+    const syncSpy = vi.fn();
+    const tickRes = await runScheduledSyncTick({ syncAccountFn: syncSpy });
+    expect(tickRes.skipped).toBe(true);
+    expect(syncSpy).not.toHaveBeenCalled();
+    const processSpy = vi.fn();
+    const sendTickRes = await runScheduledSendTick({ processFn: processSpy });
+    expect(sendTickRes).toEqual({ processed: 0, sent: 0, failed: 0 });
+    expect(processSpy).not.toHaveBeenCalled();
+
+    // 9. [High-1] GET /api/oauth/[provider]/callback blocked for gmail & outlook
+    const oauthCbGmail = await oauthCallbackRoute(
+      buildLocalAuthedRequest("/api/oauth/gmail/callback?code=fake&state=fake"),
+      { params: Promise.resolve({ provider: "gmail" }) }
+    );
+    expect(oauthCbGmail.status).toBe(403);
+    expect(await oauthCbGmail.json()).toMatchObject({ demoMode: true, code: "DEMO_MODE_READONLY" });
+
+    const oauthCbOutlook = await oauthCallbackRoute(
+      buildLocalAuthedRequest("/api/oauth/outlook/callback?code=fake&state=fake"),
+      { params: Promise.resolve({ provider: "outlook" }) }
+    );
+    expect(oauthCbOutlook.status).toBe(403);
+    expect(await oauthCbOutlook.json()).toMatchObject({
+      demoMode: true,
+      code: "DEMO_MODE_READONLY",
+    });
+
+    // 10. [Critical-2] Local SQLite message mutations (read / star / archive / trash) work smoothly on demo messages
+    const patchReadRes = await patchMessageRoute(
+      buildLocalAuthedRequest("/api/messages/demo-msg-01", {
+        method: "PATCH",
+        body: { isRead: true, isStarred: false },
+      }),
+      { params: Promise.resolve({ id: "demo-msg-01" }) }
+    );
+    expect(patchReadRes.status).toBe(200);
+    const updatedMsg01 = getMessageDetail("demo-msg-01");
+    expect(updatedMsg01?.isRead).toBe(true);
+    expect(updatedMsg01?.isStarred).toBe(false);
+
+    const patchArchiveRes = await patchMessageRoute(
+      buildLocalAuthedRequest("/api/messages/demo-msg-05", {
+        method: "PATCH",
+        body: { archive: true },
+      }),
+      { params: Promise.resolve({ id: "demo-msg-05" }) }
+    );
+    expect(patchArchiveRes.status).toBe(200);
+    expect(getMessageDetail("demo-msg-05")?.folderRole).toBe("archive");
+
+    const delMsgRes = await deleteMessageRoute(
+      buildLocalAuthedRequest("/api/messages/demo-msg-10", { method: "DELETE" }),
+      { params: Promise.resolve({ id: "demo-msg-10" }) }
+    );
+    expect(delMsgRes.status).toBe(200);
+    expect(getMessageDetail("demo-msg-10")?.folderRole).toBe("trash");
+
     // Zero outbound HTTP calls attempted
     expect(fetchSpy).not.toHaveBeenCalled();
+  });
+
+  it("prevents pagination refresh/loadMore race conditions and lock deadlocks across overlapping requests and aborts", () => {
+    const coord = createPaginationRequestCoordinator();
+
+    // 1. Overlapping refreshes (e.g. useEffect interrupted by imperative loadMessages) never deadlock
+    const effectRefresh = coord.beginRefresh();
+    expect(coord.isRefreshing()).toBe(true);
+    expect(coord.beginLoadMore()).toBeNull(); // blocked while refresh is active
+
+    const manualRefresh = coord.beginRefresh();
+    expect(effectRefresh.signal.aborted).toBe(true);
+    expect(effectRefresh.isCurrent()).toBe(false);
+    expect(manualRefresh.isCurrent()).toBe(true);
+    expect(coord.isRefreshing()).toBe(true);
+
+    // Finishing the superseded effect refresh must NOT release manualRefresh's lock
+    effectRefresh.finish();
+    expect(coord.isRefreshing()).toBe(true);
+    expect(coord.beginLoadMore()).toBeNull();
+
+    // Finishing manualRefresh releases the refresh lock cleanly, unblocking loadMore
+    manualRefresh.finish();
+    expect(coord.isRefreshing()).toBe(false);
+
+    // 2. LoadMore starts cleanly, blocks duplicate concurrent loadMore, and gets aborted if refresh fires
+    const loadMore1 = coord.beginLoadMore();
+    expect(loadMore1).not.toBeNull();
+    expect(coord.isLoadingMore()).toBe(true);
+    expect(coord.beginLoadMore()).toBeNull(); // duplicate loadMore blocked
+
+    const folderSwitchRefresh = coord.beginRefresh();
+    expect(loadMore1!.signal.aborted).toBe(true);
+    expect(loadMore1!.isCurrent()).toBe(false);
+    expect(coord.isLoadingMore()).toBe(false);
+    expect(coord.isRefreshing()).toBe(true);
+
+    // Stale loadMore finishing after abort does not disturb the new refresh
+    loadMore1!.finish();
+    expect(coord.isRefreshing()).toBe(true);
+    expect(folderSwitchRefresh.isCurrent()).toBe(true);
+
+    // Even if refresh fails/aborts, finish() guarantees 100% lock release
+    folderSwitchRefresh.finish();
+    expect(coord.isRefreshing()).toBe(false);
+    expect(coord.isLoadingMore()).toBe(false);
+
+    // Subsequent loadMore works and releases cleanly on finish()
+    const loadMore2 = coord.beginLoadMore();
+    expect(loadMore2).not.toBeNull();
+    expect(loadMore2!.isCurrent()).toBe(true);
+    loadMore2!.finish();
+    expect(coord.isLoadingMore()).toBe(false);
+
+    // Verify collapsed DEMO pill meets 44x44 mobile touch target in MaildockWorkspace.tsx
+    const workspaceSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/MaildockWorkspace.tsx"),
+      "utf8"
+    );
+    expect(workspaceSrc).toContain("md-hit-target inline-flex min-h-[44px] min-w-[44px]");
   });
 
   it("maintains 100% symmetric zh-CN and en i18n keys including junk, pagination, OAuth2 wizard, and demo banner", () => {

@@ -418,7 +418,9 @@ function AccountWizardContent({
                 <div className="rounded-[14px] border border-[var(--md-border)] bg-[var(--md-surface)] p-3.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      {activeOAuthStatus?.configured ? (
+                      {oauthProviders === null ? (
+                        <LoaderIcon className="h-4 w-4 shrink-0 text-[var(--md-text-3)]" />
+                      ) : activeOAuthStatus?.configured ? (
                         <ShieldCheckIcon
                           className="h-4 w-4 shrink-0"
                           style={{ color: "var(--md-ok-icon)" }}
@@ -437,27 +439,39 @@ function AccountWizardContent({
                     </div>
                     <span
                       style={
-                        activeOAuthStatus?.configured
-                          ? {
-                              borderColor: "var(--md-ok-border)",
-                              backgroundColor: "var(--md-ok-bg)",
-                              color: "var(--md-ok-text)",
-                            }
-                          : {
-                              borderColor: "var(--md-warn-border)",
-                              backgroundColor: "var(--md-warn-bg)",
-                              color: "var(--md-warn-text)",
-                            }
+                        oauthProviders === null
+                          ? undefined
+                          : activeOAuthStatus?.configured
+                            ? {
+                                borderColor: "var(--md-ok-border)",
+                                backgroundColor: "var(--md-ok-bg)",
+                                color: "var(--md-ok-text)",
+                              }
+                            : {
+                                borderColor: "var(--md-warn-border)",
+                                backgroundColor: "var(--md-warn-bg)",
+                                color: "var(--md-warn-text)",
+                              }
                       }
-                      className="rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium"
+                      className={`rounded-full border px-2 py-0.5 text-[0.6875rem] font-medium ${
+                        oauthProviders === null
+                          ? "border-[var(--md-border)] bg-[var(--md-surface-2)] text-[var(--md-text-3)]"
+                          : ""
+                      }`}
                     >
-                      {activeOAuthStatus?.configured
-                        ? tr("wizard.oauthConfiguredBadge")
-                        : tr("wizard.oauthUnconfiguredBadge")}
+                      {oauthProviders === null
+                        ? tr("wizard.oauthCheckingBadge")
+                        : activeOAuthStatus?.configured
+                          ? tr("wizard.oauthConfiguredBadge")
+                          : tr("wizard.oauthUnconfiguredBadge")}
                     </span>
                   </div>
 
-                  {activeOAuthStatus?.configured ? (
+                  {oauthProviders === null ? (
+                    <p className="mt-2 text-[0.75rem] leading-relaxed text-[var(--md-text-3)]">
+                      {tr("wizard.oauthCheckingDesc")}
+                    </p>
+                  ) : activeOAuthStatus?.configured ? (
                     <div className="mt-2.5 flex flex-col gap-2.5 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-[0.75rem] leading-relaxed text-[var(--md-text-2)]">
                         {tr("wizard.oauthDescConfigured")}

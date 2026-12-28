@@ -34,6 +34,7 @@ import {
   type FolderCounts,
 } from "@/lib/client/api";
 import { getTranslator, type I18nKey } from "@/lib/client/i18n";
+import { createPaginationRequestCoordinator } from "@/lib/client/pagination-coordinator";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import { useMaildockTheme } from "@/lib/client/theme";
 import {
@@ -184,9 +185,7 @@ export function MaildockWorkspace({
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
   const oauthHandledRef = useRef(false);
-  const listRequestSeqRef = useRef(0);
-  const loadingMoreRef = useRef(false);
-  const listRefreshingRef = useRef(false);
+  const paginationCoordinatorRef = useRef(createPaginationRequestCoordinator());
 
   const showToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -283,12 +282,11 @@ export function MaildockWorkspace({
   );
 
   const loadMessages = useCallback(async () => {
-    const seq = ++listRequestSeqRef.current;
-    loadingMoreRef.current = false;
+    const req = paginationCoordinatorRef.current.beginRefresh();
     setLoadingMore(false);
     try {
-      const data = await fetchMessagesApi(buildMessageQueryParams(0));
-      if (seq !== listRequestSeqRef.current) return;
+      const data = await fetchMessagesApi(buildMessageQueryParams(0), { signal: req.signal });
+      if (!req.isCurrent()) return;
       const nextOffset = data.messages.length;
       setMessages(data.messages);
       setTotalMessages(data.total);
@@ -298,24 +296,27 @@ export function MaildockWorkspace({
       setCustomFolders(data.customFolders ?? []);
       setCheckedIds(new Set());
     } catch (err) {
-      if (seq === listRequestSeqRef.current) {
+      if (req.isCurrent() && !(err instanceof DOMException && err.name === "AbortError")) {
         showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
       }
     } finally {
-      if (seq === listRequestSeqRef.current) {
+      const stillCurrent = req.isCurrent();
+      req.finish();
+      if (stillCurrent) {
         setListLoading(false);
+        setLoadingMore(false);
       }
     }
   }, [buildMessageQueryParams, showToast, tr]);
 
   const handleLoadMore = useCallback(async () => {
-    if (loadingMoreRef.current || listRefreshingRef.current || listLoading || !hasMore) return;
-    const seq = listRequestSeqRef.current;
-    loadingMoreRef.current = true;
+    if (listLoading || !hasMore) return;
+    const req = paginationCoordinatorRef.current.beginLoadMore();
+    if (!req) return;
     setLoadingMore(true);
     try {
-      const data = await fetchMessagesApi(buildMessageQueryParams(offset));
-      if (seq !== listRequestSeqRef.current) return;
+      const data = await fetchMessagesApi(buildMessageQueryParams(offset), { signal: req.signal });
+      if (!req.isCurrent()) return;
       const nextOffset = offset + data.messages.length;
       setMessages((prev) => mergePaginatedMessages(prev, data.messages));
       setTotalMessages(data.total);
@@ -324,12 +325,13 @@ export function MaildockWorkspace({
       setFolderCounts(data.folderCounts);
       setCustomFolders(data.customFolders ?? []);
     } catch (err) {
-      if (seq === listRequestSeqRef.current) {
+      if (req.isCurrent() && !(err instanceof DOMException && err.name === "AbortError")) {
         showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
       }
     } finally {
-      if (seq === listRequestSeqRef.current) {
-        loadingMoreRef.current = false;
+      const stillCurrent = req.isCurrent();
+      req.finish();
+      if (stillCurrent || !paginationCoordinatorRef.current.isLoadingMore()) {
         setLoadingMore(false);
       }
     }
@@ -380,12 +382,11 @@ export function MaildockWorkspace({
 
   useEffect(() => {
     let active = true;
-    const seq = ++listRequestSeqRef.current;
-    loadingMoreRef.current = false;
-    listRefreshingRef.current = true;
-    fetchMessagesApi(buildMessageQueryParams(0))
+    const coordinator = paginationCoordinatorRef.current;
+    const req = coordinator.beginRefresh();
+    fetchMessagesApi(buildMessageQueryParams(0), { signal: req.signal })
       .then((data) => {
-        if (!active || seq !== listRequestSeqRef.current) return;
+        if (!active || !req.isCurrent()) return;
         const nextOffset = data.messages.length;
         setMessages(data.messages);
         setTotalMessages(data.total);
@@ -397,19 +398,30 @@ export function MaildockWorkspace({
         setCheckedIds(new Set());
       })
       .catch((err) => {
-        if (active && seq === listRequestSeqRef.current) {
+        if (
+          active &&
+          req.isCurrent() &&
+          !(err instanceof DOMException && err.name === "AbortError")
+        ) {
           setLoadingMore(false);
           showToast(err instanceof Error ? err.message : tr("workspace.loadMessagesFail"), "err");
         }
       })
       .finally(() => {
-        if (active && seq === listRequestSeqRef.current) {
-          listRefreshingRef.current = false;
+        const stillCurrent = req.isCurrent();
+        req.finish();
+        if (active && stillCurrent) {
           setListLoading(false);
+          setLoadingMore(false);
         }
       });
     return () => {
       active = false;
+      if (req.isCurrent()) {
+        coordinator.cancelAll();
+      } else {
+        req.finish();
+      }
     };
   }, [buildMessageQueryParams, showToast, tr]);
 
@@ -1133,7 +1145,7 @@ export function MaildockWorkspace({
                 backgroundColor: "var(--md-warn-bg)",
                 color: "var(--md-warn-text)",
               }}
-              className="inline-flex min-h-[28px] items-center rounded-full border px-2 py-0.5 text-[0.6875rem] font-semibold transition hover:opacity-90"
+              className="md-hit-target inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-semibold transition hover:opacity-90 md:min-h-[28px] md:min-w-0 md:px-2"
             >
               {tr("workspace.demoBannerBadge")}
             </button>

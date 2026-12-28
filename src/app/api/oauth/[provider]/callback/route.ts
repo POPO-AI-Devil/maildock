@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { guardDemoModeMutation } from "@/lib/demo-mode";
 import { logger, redactString } from "@/lib/logger";
 import { recordAuthAuditLog } from "@/lib/security/audit";
 import {
@@ -42,6 +43,9 @@ export async function GET(
 ): Promise<NextResponse> {
   const denied = guardReadRequest(req);
   if (denied) return denied;
+
+  const demoBlocked = guardDemoModeMutation("完成 OAuth2 授权回调");
+  if (demoBlocked) return demoBlocked;
 
   const cfg = loadRuntimeConfigSafe();
   if (!cfg.ok) return cfg.response;

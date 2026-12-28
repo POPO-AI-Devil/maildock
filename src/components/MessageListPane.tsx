@@ -486,7 +486,9 @@ export function MessageListPane({
                   <span className="tabular-nums">
                     {loadingMore
                       ? tr("list.loadingMore")
-                      : `${tr("list.loadMore")}（${tr("list.shownPrefix")} ${messages.length} / ${Math.max(total, messages.length)}）`}
+                      : locale === "en"
+                        ? `${tr("list.loadMore")} (${tr("list.shownPrefix")} ${messages.length} / ${Math.max(total, messages.length)})`
+                        : `${tr("list.loadMore")}（${tr("list.shownPrefix")} ${messages.length} / ${Math.max(total, messages.length)}）`}
                   </span>
                 </button>
               </div>
