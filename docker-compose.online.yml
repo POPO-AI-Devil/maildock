@@ -1,5 +1,8 @@
 services:
   maildock:
+    # 默认拉取 GHCR 预构建多架构镜像（免现场编译）；如需从源码构建请运行 docker compose -f docker-compose.online.yml up -d --build
+    image: ${MAILDOCK_IMAGE:-ghcr.io/popo-ai-devil/maildock:latest}
+    pull_policy: missing
     build:
       context: .
       dockerfile: Dockerfile

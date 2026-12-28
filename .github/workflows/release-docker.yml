@@ -1,0 +1,118 @@
+name: Release Docker Image (GHCR)
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional custom tag (e.g. v2.1.0 or edge); leave empty for sha tag only"
+        required: false
+        default: ""
+        type: string
+      publish_latest:
+        description: "Also update the latest tag (only for workflow_dispatch)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+  packages: write
+  attestations: write
+  id-token: write
+
+concurrency:
+  group: release-docker-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+  IMAGE_NAME: popo-ai-devil/maildock
+
+jobs:
+  build-and-push:
+    name: Build & Push Multi-Arch Image (linux/amd64, linux/arm64)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate workflow_dispatch inputs
+        id: dispatch
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PUBLISH_LATEST: ${{ inputs.publish_latest }}
+        run: |
+          set -euo pipefail
+          trimmed_tag="$(printf '%s' "$INPUT_TAG" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+          if [ -n "$trimmed_tag" ]; then
+            if ! printf '%s' "$trimmed_tag" | grep -Eq '^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'; then
+              echo "::error::Invalid custom Docker tag. Allowed pattern: ^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+              exit 1
+            fi
+          fi
+          {
+            echo "tag=$trimmed_tag"
+            echo "publish_latest=$INPUT_PUBLISH_LATEST"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Extract Docker metadata (tags & OCI labels)
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          flavor: |
+            latest=auto
+          tags: |
+            type=semver,pattern=v{{version}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha,prefix=sha-
+            type=raw,value=${{ steps.dispatch.outputs.tag }},enable=${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.tag != '' }}
+            type=raw,value=latest,enable=${{ github.event_name == 'workflow_dispatch' && steps.dispatch.outputs.publish_latest == 'true' }}
+          labels: |
+            org.opencontainers.image.title=Maildock
+            org.opencontainers.image.description=Self-hosted single-user multi-account web email client
+            org.opencontainers.image.vendor=POPO-AI-Devil
+            org.opencontainers.image.licenses=MIT
+            org.opencontainers.image.source=https://github.com/POPO-AI-Devil/maildock
+            org.opencontainers.image.url=https://github.com/POPO-AI-Devil/maildock
+            org.opencontainers.image.documentation=https://github.com/POPO-AI-Devil/maildock#readme
+
+      - name: Build and push multi-arch Docker image
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
