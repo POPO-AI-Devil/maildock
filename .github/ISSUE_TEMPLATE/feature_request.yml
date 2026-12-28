@@ -1,0 +1,46 @@
+name: Feature Request
+description: Suggest a new feature or improvement for Maildock.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for sharing your idea! Please keep in mind that **Maildock** is intentionally focused on being a lightweight, secure, **single-user self-hosted** multi-account webmail client backed by embedded SQLite.
+
+  - type: textarea
+    id: use_case
+    attributes:
+      label: Use Case / Problem Statement
+      description: What problem are you trying to solve, or what workflow feels clunky today?
+      placeholder: "When managing multiple mailboxes, I often need to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe the behavior, UI, or configuration you would like to see.
+      placeholder: "It would be helpful if Maildock could..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Have you considered any workarounds or alternative designs?
+    validations:
+      required: false
+
+  - type: dropdown
+    id: pr_willingness
+    attributes:
+      label: Would you like to help implement this via a Pull Request?
+      options:
+        - "Yes, I am willing to submit a PR"
+        - "Maybe, if maintainers can share implementation guidance"
+        - "No, I am only suggesting the feature"
+    validations:
+      required: true
