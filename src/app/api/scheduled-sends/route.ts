@@ -7,14 +7,22 @@ import {
   listScheduledSends,
   ScheduledQueueLimitError,
 } from "@/lib/mail/scheduled-send-service";
-import { type OutboundAttachmentInput } from "@/lib/mail/smtp-send";
+import type {
+  OutboundAttachmentInput,
+  OutboundInlineAttachmentInput,
+} from "@/lib/mail/smtp-send";
 import {
   MAX_ATTACHMENT_BYTES,
   MAX_ATTACHMENT_COUNT,
   MAX_TOTAL_ATTACHMENTS_BYTES,
 } from "@/lib/security/attachments";
+import {
+  MAX_INLINE_IMAGE_BYTES,
+  MAX_INLINE_IMAGE_COUNT,
+} from "@/lib/security/compose-sanitizer";
 import { guardMutatingRequest, guardReadRequest } from "@/lib/security/http-guard";
 import type { ScheduledSendStatus } from "@/lib/v2-types";
+import type { ScheduledSendKind } from "@/lib/v22-types";
 
 const ALLOWED_STATUSES = new Set<ScheduledSendStatus>([
   "pending",
@@ -23,6 +31,8 @@ const ALLOWED_STATUSES = new Set<ScheduledSendStatus>([
   "failed",
   "canceled",
 ]);
+
+const ALLOWED_KINDS = new Set<ScheduledSendKind>(["scheduled", "undo_grace"]);
 
 function splitAddressString(raw: FormDataEntryValue | null): string[] {
   if (typeof raw !== "string") return [];
@@ -41,6 +51,8 @@ const forwardAttachmentListSchema = z
   )
   .max(MAX_ATTACHMENT_COUNT);
 
+const inlineAttachmentCidsSchema = z.array(z.string().min(1).max(128)).max(MAX_INLINE_IMAGE_COUNT);
+
 export async function GET(req: NextRequest): Promise<NextResponse> {
   const denied = guardReadRequest(req);
   if (denied) return denied;
@@ -48,6 +60,7 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   const url = new URL(req.url);
   const accountId = url.searchParams.get("accountId") ?? undefined;
   const statusRaw = url.searchParams.get("status") ?? undefined;
+  const kindRaw = url.searchParams.get("kind") ?? undefined;
 
   if (accountId && accountId.length > 128) {
     return NextResponse.json({ error: "账号参数无效" }, { status: 400 });
@@ -55,10 +68,14 @@ export async function GET(req: NextRequest): Promise<NextResponse> {
   if (statusRaw && !ALLOWED_STATUSES.has(statusRaw as ScheduledSendStatus)) {
     return NextResponse.json({ error: "定时发送状态过滤参数无效" }, { status: 400 });
   }
+  if (kindRaw && !ALLOWED_KINDS.has(kindRaw as ScheduledSendKind)) {
+    return NextResponse.json({ error: "定时发送类型过滤参数无效" }, { status: 400 });
+  }
 
   const items = listScheduledSends({
     accountId: accountId || undefined,
     status: statusRaw as ScheduledSendStatus | undefined,
+    kind: kindRaw as ScheduledSendKind | undefined,
   });
 
   return NextResponse.json({ scheduledSends: items });
@@ -88,7 +105,20 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     if (contentType.includes("multipart/form-data")) {
       const form = await req.formData();
       const accountId = String(form.get("accountId") ?? "").trim();
-      const sendAtRaw = Number(form.get("sendAt"));
+      const kindEntry = form.get("kind");
+      const kindRaw = typeof kindEntry === "string" && kindEntry.trim() ? kindEntry.trim() : undefined;
+      if (kindRaw && !ALLOWED_KINDS.has(kindRaw as ScheduledSendKind)) {
+        return NextResponse.json({ error: "无效的发送队列类型" }, { status: 400 });
+      }
+      const kind = kindRaw as ScheduledSendKind | undefined;
+
+      const sendAtEntry = form.get("sendAt");
+      const sendAt =
+        typeof sendAtEntry === "string" && sendAtEntry.trim() ? Number(sendAtEntry) : undefined;
+      const delayEntry = form.get("delaySeconds");
+      const delaySeconds =
+        typeof delayEntry === "string" && delayEntry.trim() ? Number(delayEntry) : undefined;
+
       const draftIdRaw = form.get("draftId") ?? form.get("draftMessageId");
       const to = splitAddressString(form.get("to"));
       const cc = splitAddressString(form.get("cc"));
@@ -141,9 +171,56 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         });
       }
 
+      const inlineEntries = form.getAll("inlineAttachments").filter((e): e is File => e instanceof File);
+      if (inlineEntries.length > MAX_INLINE_IMAGE_COUNT) {
+        return NextResponse.json(
+          { error: `最多支持插入 ${MAX_INLINE_IMAGE_COUNT} 张行内图片。` },
+          { status: 400 }
+        );
+      }
+
+      const inlineCidsRaw = form.get("inlineAttachmentCids");
+      const inlineCids =
+        typeof inlineCidsRaw === "string" && inlineCidsRaw.trim()
+          ? inlineAttachmentCidsSchema.parse(JSON.parse(inlineCidsRaw))
+          : [];
+
+      const inlineAttachments: OutboundInlineAttachmentInput[] = [];
+      for (let i = 0; i < inlineEntries.length; i++) {
+        const entry = inlineEntries[i]!;
+        const cid = inlineCids[i];
+        if (!cid) {
+          return NextResponse.json(
+            { error: "行内图片缺少对应的 Content-ID 标识。" },
+            { status: 400 }
+          );
+        }
+        if (entry.size > MAX_INLINE_IMAGE_BYTES) {
+          return NextResponse.json(
+            { error: `行内图片 ${entry.name} 超过单张 5MB 限制。` },
+            { status: 400 }
+          );
+        }
+        totalSize += entry.size;
+        if (totalSize > MAX_TOTAL_ATTACHMENTS_BYTES) {
+          return NextResponse.json(
+            { error: "行内图片与附件总大小超过 25MB 限制。" },
+            { status: 400 }
+          );
+        }
+        inlineAttachments.push({
+          cid,
+          filename: entry.name || `${cid}.png`,
+          mimeType: entry.type || "image/png",
+          content: Buffer.from(await entry.arrayBuffer()),
+        });
+      }
+
       const record = createScheduledSend({
         accountId,
-        sendAt: sendAtRaw,
+        kind,
+        delaySeconds,
+        sendAt,
         draftMessageId: typeof draftIdRaw === "string" && draftIdRaw ? draftIdRaw : undefined,
         to,
         cc,
@@ -154,6 +231,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
         inReplyTo,
         references,
         attachments,
+        inlineAttachments,
         forwardAttachments,
       });
 
@@ -210,5 +288,9 @@ export async function DELETE(req: NextRequest): Promise<NextResponse> {
   if (!res.ok) {
     return NextResponse.json({ error: res.error }, { status: res.statusCode });
   }
-  return NextResponse.json({ ok: true, scheduledSend: res.record });
+  return NextResponse.json({
+    ok: true,
+    scheduledSend: res.record,
+    draft: res.draftPayload,
+  });
 }

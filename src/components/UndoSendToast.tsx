@@ -1,0 +1,208 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { RotateCcw, Send, X } from "lucide-react";
+import { ApiRequestError } from "@/lib/client/api";
+import { useMaildockPreferences } from "@/lib/client/preferences";
+import {
+  sendScheduledNowApi,
+  undoScheduledSendApi,
+  type QueuedUndoSendItem,
+  type RestoredUndoDraftPayload,
+} from "@/lib/client/v22-undo-api";
+
+export interface UndoSendToastProps {
+  item: QueuedUndoSendItem | null;
+  locale?: "zh-CN" | "en";
+  onUndone: (draft: RestoredUndoDraftPayload) => void;
+  onSentNow: (id: string, result?: { messageId?: string }) => void;
+  onDismiss: () => void;
+  onError?: (message: string) => void;
+}
+
+const TEXT = {
+  "zh-CN": {
+    sendingIn: "邮件即将发出",
+    sendingNow: "正在立即发送…",
+    undoing: "正在撤回…",
+    undoEdit: "撤回编辑",
+    sendNow: "立即发出",
+    dismiss: "关闭提示",
+    noSubject: "(无主题)",
+    sendFailed: "立即发送失败，请检查发件设置。",
+    undoFailed: "撤回邮件失败。",
+  },
+  en: {
+    sendingIn: "Sending message",
+    sendingNow: "Sending now…",
+    undoing: "Undoing…",
+    undoEdit: "Undo & Edit",
+    sendNow: "Send Now",
+    dismiss: "Dismiss",
+    noSubject: "(No subject)",
+    sendFailed: "Failed to send message immediately.",
+    undoFailed: "Failed to undo send.",
+  },
+} as const;
+
+export function UndoSendToast(props: UndoSendToastProps) {
+  if (!props.item) return null;
+  return <UndoSendToastContent key={props.item.id} {...props} item={props.item} />;
+}
+
+function UndoSendToastContent({
+  item,
+  locale: localeProp,
+  onUndone,
+  onSentNow,
+  onDismiss,
+  onError,
+}: Omit<UndoSendToastProps, "item"> & { item: QueuedUndoSendItem }) {
+  const { locale: prefLocale } = useMaildockPreferences();
+  const locale = localeProp ?? prefLocale;
+  const t = TEXT[locale];
+
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [busyAction, setBusyAction] = useState<"undo" | "send" | null>(null);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const dispatchedRef = useRef(false);
+
+  const executeSendNow = useCallback(async () => {
+    if (dispatchedRef.current) return;
+    dispatchedRef.current = true;
+    setBusyAction("send");
+    setLocalError(null);
+
+    try {
+      const res = await sendScheduledNowApi(item.id);
+      onSentNow(item.id, { messageId: res.messageId });
+    } catch (err) {
+      if (err instanceof ApiRequestError && err.status === 409) {
+        onSentNow(item.id);
+        return;
+      }
+      const msg = err instanceof Error ? err.message : t.sendFailed;
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyAction(null);
+    }
+  }, [item.id, onError, onSentNow, t.sendFailed]);
+
+  const handleUndo = useCallback(async () => {
+    if (dispatchedRef.current) return;
+    dispatchedRef.current = true;
+    setBusyAction("undo");
+    setLocalError(null);
+
+    try {
+      const res = await undoScheduledSendApi(item.id);
+      onUndone(res.draft);
+    } catch (err) {
+      dispatchedRef.current = false;
+      const msg = err instanceof Error ? err.message : t.undoFailed;
+      setLocalError(msg);
+      onError?.(msg);
+    } finally {
+      setBusyAction(null);
+    }
+  }, [item.id, onError, onUndone, t.undoFailed]);
+
+  useEffect(() => {
+    const interval = setInterval(() => {
+      const current = Date.now();
+      setNowMs(current);
+      if (current >= item.sendAt && !dispatchedRef.current) {
+        void executeSendNow();
+      }
+    }, 250);
+    return () => clearInterval(interval);
+  }, [item.sendAt, executeSendNow]);
+
+  const remainingMs = Math.max(0, item.sendAt - nowMs);
+  const remainingSec = Math.ceil(remainingMs / 1000);
+  const totalMs = Math.max(1000, item.delaySeconds * 1000);
+  const progressPct = Math.min(100, Math.max(0, (remainingMs / totalMs) * 100));
+  const displaySubject = item.subject.trim() || t.noSubject;
+
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.75rem)] z-50 flex justify-center px-3 md:bottom-6"
+    >
+      <div
+        style={{ boxShadow: "var(--md-shadow-popover)" }}
+        className="md-glass-panel pointer-events-auto w-full max-w-lg overflow-hidden rounded-[16px] border border-[var(--md-border)]"
+      >
+        {/* Countdown progress indicator */}
+        <div className="h-[2.5px] w-full bg-[var(--md-border-soft)]">
+          <div
+            className="h-full bg-[var(--md-accent)] transition-[width] duration-200 ease-linear"
+            style={{ width: `${progressPct}%` }}
+          />
+        </div>
+
+        <div className="flex flex-col gap-2.5 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-2">
+              <span className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                {busyAction === "send"
+                  ? t.sendingNow
+                  : busyAction === "undo"
+                    ? t.undoing
+                    : t.sendingIn}
+              </span>
+              {!busyAction && (
+                <span className="inline-flex items-center rounded-full bg-[var(--md-selected)] px-2 py-0.5 tabular-nums text-[0.75rem] font-semibold text-[var(--md-accent)]">
+                  {remainingSec}s
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 truncate text-[0.75rem] text-[var(--md-text-2)]">
+              {displaySubject}
+            </p>
+            {localError && (
+              <p className="mt-1 text-[0.75rem] font-medium text-[var(--md-danger-text)]">
+                {localError}
+              </p>
+            )}
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void handleUndo()}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-3 text-[0.8125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>{t.undoEdit}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={busyAction !== null}
+              onClick={() => void executeSendNow()}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-[var(--md-primary)] px-3.5 text-[0.8125rem] font-medium text-[var(--md-primary-fg)] transition hover:bg-[var(--md-primary-hover)] disabled:opacity-50 sm:flex-none md:min-h-[34px]"
+            >
+              <Send className="h-3.5 w-3.5 shrink-0" strokeWidth={1.9} />
+              <span>{t.sendNow}</span>
+            </button>
+
+            {localError && (
+              <button
+                type="button"
+                aria-label={t.dismiss}
+                onClick={onDismiss}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[34px] md:min-w-[34px]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
