@@ -47,7 +47,7 @@ export function ShortcutsModal({
         aria-modal="true"
         aria-labelledby="shortcuts-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel w-full max-w-xl overflow-hidden rounded-[22px] border border-[var(--md-border)]"
+        className="w-full max-w-xl overflow-hidden rounded-[22px] border border-[var(--md-border)] bg-[var(--md-surface)]"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3.5">

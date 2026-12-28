@@ -150,7 +150,7 @@ function UndoSendToastContent({
       role="status"
       aria-live="polite"
       style={{ boxShadow: "var(--md-shadow-popover)" }}
-      className="md-glass-panel pointer-events-auto w-full max-w-lg overflow-hidden rounded-[16px] border border-[var(--md-border)]"
+      className="pointer-events-auto w-full max-w-lg overflow-hidden rounded-[16px] border border-[var(--md-border)] bg-[var(--md-elevated)]"
     >
       {/* Countdown progress indicator */}
       <div className="h-[2.5px] w-full bg-[var(--md-border-soft)]">

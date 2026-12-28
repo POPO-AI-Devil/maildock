@@ -317,7 +317,7 @@ export const RecipientChipInput = forwardRef<RecipientChipInputHandle, Recipient
           <div
             role="listbox"
             style={{ boxShadow: "var(--md-shadow-popover)" }}
-            className="md-glass-panel absolute left-0 right-0 top-full z-40 mt-1 max-h-56 overflow-y-auto rounded-xl border border-[var(--md-border)] p-1"
+            className="absolute left-0 right-0 top-full z-40 mt-1 max-h-56 overflow-y-auto rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] p-1"
           >
             {suggestions.map((contact, idx) => {
               const active = idx === highlightIdx;

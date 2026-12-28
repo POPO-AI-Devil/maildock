@@ -13,6 +13,8 @@ import {
   scheduledSends,
 } from "@/db/schema";
 import {
+  AMBIENT_BACKDROPS,
+  DEFAULT_AMBIENT_BACKDROP,
   DEFAULT_GLASS_STYLE,
   DEFAULT_UNDO_SEND_SECONDS,
   GLASS_STYLES,
@@ -20,6 +22,7 @@ import {
   SCHEDULED_SEND_KINDS,
   UNDO_SEND_OPTIONS,
   isNotificationProvider,
+  parseAmbientBackdrop,
   parseGlassStyle,
   parseScheduledSendKind,
   parseUndoSendSeconds,
@@ -518,16 +521,26 @@ describe("Maildock v2.2.0 Foundation: SQLite Migration", () => {
 });
 
 describe("Maildock v2.2.0 Foundation: Shared Types & Strict Parsers", () => {
-  it("validates parseGlassStyle against strict whitelist and falls back to liquid on invalid/malicious inputs", () => {
-    expect(GLASS_STYLES).toEqual(["solid", "liquid", "mica"]);
+  it("validates parseGlassStyle & parseAmbientBackdrop against strict whitelists and falls back safely on invalid/malicious inputs", () => {
+    expect(GLASS_STYLES).toEqual(["solid", "liquid", "mica", "crystal"]);
     expect(DEFAULT_GLASS_STYLE).toBe("liquid");
 
     expect(parseGlassStyle("solid")).toBe("solid");
     expect(parseGlassStyle("liquid")).toBe("liquid");
     expect(parseGlassStyle("mica")).toBe("mica");
+    expect(parseGlassStyle("crystal")).toBe("crystal");
     expect(parseGlassStyle("  LIQUID  ")).toBe("liquid");
+    expect(parseGlassStyle("  CRYSTAL  ")).toBe("crystal");
     expect(parseGlassStyle("Mica")).toBe("mica");
     expect(parseGlassStyle("SOLID")).toBe("solid");
+
+    expect(AMBIENT_BACKDROPS).toEqual(["aurora", "sky", "prism", "nebula"]);
+    expect(DEFAULT_AMBIENT_BACKDROP).toBe("aurora");
+    expect(parseAmbientBackdrop("aurora")).toBe("aurora");
+    expect(parseAmbientBackdrop("sky")).toBe("sky");
+    expect(parseAmbientBackdrop("prism")).toBe("prism");
+    expect(parseAmbientBackdrop("nebula")).toBe("nebula");
+    expect(parseAmbientBackdrop("  NEBULA  ")).toBe("nebula");
 
     const invalidInputs: unknown[] = [
       undefined,
@@ -554,6 +567,7 @@ describe("Maildock v2.2.0 Foundation: Shared Types & Strict Parsers", () => {
 
     for (const input of invalidInputs) {
       expect(parseGlassStyle(input)).toBe("liquid");
+      expect(parseAmbientBackdrop(input)).toBe("aurora");
     }
   });
 

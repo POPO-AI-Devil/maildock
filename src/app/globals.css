@@ -2,6 +2,7 @@
 
 @custom-variant dark (&:where(.dark, .dark *, [data-scheme="dark"], [data-scheme="dark"] *));
 
+@layer base {
 :root {
   /* Typography: Apple SF Pro + PingFang SC & SF Mono */
   --md-font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", "PingFang SC",
@@ -37,14 +38,54 @@
   /* Apple Liquid Glass & Elevation (Light default) */
   --md-shadow-popover: 0 20px 50px -12px rgba(15, 23, 42, 0.16), 0 4px 16px -4px rgba(15, 23, 42, 0.08);
   --md-shadow-modal: 0 28px 70px -14px rgba(15, 23, 42, 0.24), 0 6px 20px -6px rgba(15, 23, 42, 0.1);
-  --md-glass-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.12), 0 2px 10px -2px rgba(15, 23, 42, 0.05);
-  --md-glass-border: rgba(24, 24, 27, 0.09);
-  --md-glass-highlight: rgba(255, 255, 255, 0.82);
+  --md-glass-shadow: 0 14px 34px -12px rgba(15, 23, 42, 0.13), 0 2px 10px -2px rgba(15, 23, 42, 0.05);
+  --md-glass-border: rgba(255, 255, 255, 0.62);
+  --md-glass-highlight: rgba(255, 255, 255, 0.92);
+  --md-glass-specular:
+    inset 0 1px 0 rgba(255, 255, 255, 0.92),
+    inset 1px 0 0 rgba(255, 255, 255, 0.45),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.25),
+    0 0 0 0.5px rgba(15, 23, 42, 0.07);
+  --md-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.32) 0%,
+    rgba(255, 255, 255, 0.05) 42%,
+    rgba(255, 255, 255, 0.16) 100%
+  );
+  --md-glass-sheen-soft: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.2) 0%,
+    rgba(255, 255, 255, 0.03) 42%,
+    rgba(255, 255, 255, 0.1) 100%
+  );
+
+  /* Optical backdrop-filter parameters (Liquid 2.0 Light default) */
+  --md-bar-saturate: 200%;
+  --md-bar-brightness: 1.05;
+  --md-side-saturate: 195%;
+  --md-side-brightness: 1.04;
+  --md-list-saturate: 180%;
+  --md-list-brightness: 1;
+  --md-reader-saturate: 165%;
+  --md-reader-brightness: 1;
+
   --md-separator: rgba(60, 60, 67, 0.22);
   --md-text-4: rgba(60, 60, 67, 0.32);
   --md-switch-on: #34c759;
   --md-switch-off: #d9d9de;
   --md-star: #b45309;
+
+  /* Layered translucency alphas (Liquid 2.0 Light default) */
+  --md-alpha-bar: 0.46;
+  --md-alpha-side: 0.5;
+  --md-alpha-list: 0.62;
+  --md-alpha-reader: 0.8;
+  --md-alpha-sel: 0.68;
+  --md-alpha-hover: 0.54;
+  --md-alpha-input: 0.58;
+  --md-alpha-footer: 0.56;
+  --md-ambient-orb-blur: 58px;
+  --md-ambient-ribbon-opacity: 0.68;
 
   /* Semantic alert tones (Light default) */
   --md-danger-bg: #fff1f2;
@@ -81,20 +122,39 @@
   --md-warn-border: #f5c542;
   --md-warn-text: #8a4600;
 
-  /* Ambient Soft Diffuse Canvas & Liquid Glass Surfaces (paper-light / Apple Cloud) */
-  --md-ambient-canvas: linear-gradient(135deg, #e7f1ff 0%, #f5f8fd 48%, #edf3fc 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(164, 206, 255, 0.72) 0%, rgba(164, 206, 255, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(206, 224, 255, 0.68) 0%, rgba(206, 224, 255, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(190, 233, 255, 0.62) 0%, rgba(190, 233, 255, 0) 70%);
-  --md-ambient-orb-opacity: 0.56;
-  --md-glass-bg: rgba(255, 255, 255, 0.76);
-  --md-glass-surface: rgba(255, 255, 255, 0.78);
-  --md-list-glass-bg: rgba(255, 255, 255, 0.72);
-  --md-card-glass-bg: rgba(255, 255, 255, 0.9);
-  --md-mica-bg: rgba(247, 249, 253, 0.86);
-  --md-mica-surface: rgba(248, 250, 254, 0.88);
-  --md-mica-list-bg: rgba(250, 252, 255, 0.85);
-  --md-mica-card-bg: rgba(255, 255, 255, 0.94);
+  /* High-Energy Ambient Aurora & Thumbnail Surface Swatches (paper-light / Apple Cloud) */
+  --md-ambient-canvas: linear-gradient(135deg, #bdd9ff 0%, #eef5ff 48%, #cde4ff 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(68, 152, 255, 0.78) 0%, rgba(68, 152, 255, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(132, 166, 255, 0.7) 0%, rgba(132, 166, 255, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(74, 206, 246, 0.72) 0%, rgba(74, 206, 246, 0) 70%);
+  --md-ambient-orb-opacity: 0.84;
+  --md-ambient-ribbon: linear-gradient(
+    110deg,
+    transparent 10%,
+    rgba(56, 152, 255, 0.34) 38%,
+    rgba(124, 180, 255, 0.28) 62%,
+    transparent 88%
+  );
+  --md-glass-rgb: 255, 255, 255;
+  --md-glass-selected-rgb: 218, 235, 255;
+  --md-glass-hover-rgb: 232, 238, 248;
+  --md-glass-selected-ring: rgba(0, 68, 150, 0.18);
+  --md-glass-surface: rgba(255, 255, 255, 0.5);
+  --md-list-glass-bg: rgba(255, 255, 255, 0.62);
+  --md-card-glass-bg: rgba(255, 255, 255, 0.8);
+  --md-crystal-surface: rgba(255, 255, 255, 0.36);
+  --md-crystal-list-bg: rgba(255, 255, 255, 0.5);
+  --md-crystal-card-bg: rgba(255, 255, 255, 0.72);
+  --md-mica-surface: rgba(255, 255, 255, 0.72);
+  --md-mica-list-bg: rgba(255, 255, 255, 0.78);
+  --md-mica-card-bg: rgba(255, 255, 255, 0.88);
+  --md-sheet-shadow: 0 4px 16px rgba(15, 23, 42, 0.06);
+
+  /* Glass-aware interior workbench control tokens (fall back to solid in data-glass="solid") */
+  --md-glass-input: rgba(var(--md-glass-rgb), var(--md-alpha-input));
+  --md-glass-selected: rgba(var(--md-glass-selected-rgb), var(--md-alpha-sel));
+  --md-glass-hover: rgba(var(--md-glass-hover-rgb), var(--md-alpha-hover));
+  --md-reader-footer-bg: rgba(var(--md-glass-rgb), var(--md-alpha-footer));
 
   /* Account badge tokens (paper-light) */
   --md-badge-emerald-text: #046c4e;
@@ -190,22 +250,34 @@ html[data-theme="paper-light"] {
   --md-warn-bg: #fffbeb;
   --md-warn-border: #f5c542;
   --md-warn-text: #8a4600;
-  --md-ambient-canvas: linear-gradient(135deg, #e7f1ff 0%, #f5f8fd 48%, #edf3fc 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(164, 206, 255, 0.72) 0%, rgba(164, 206, 255, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(206, 224, 255, 0.68) 0%, rgba(206, 224, 255, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(190, 233, 255, 0.62) 0%, rgba(190, 233, 255, 0) 70%);
-  --md-ambient-orb-opacity: 0.56;
-  --md-glass-bg: rgba(255, 255, 255, 0.76);
-  --md-glass-surface: rgba(255, 255, 255, 0.78);
-  --md-list-glass-bg: rgba(255, 255, 255, 0.72);
-  --md-card-glass-bg: rgba(255, 255, 255, 0.9);
-  --md-mica-bg: rgba(247, 249, 253, 0.86);
-  --md-mica-surface: rgba(248, 250, 254, 0.88);
-  --md-mica-list-bg: rgba(250, 252, 255, 0.85);
-  --md-mica-card-bg: rgba(255, 255, 255, 0.94);
-  --md-glass-border: rgba(24, 24, 27, 0.09);
-  --md-glass-highlight: rgba(255, 255, 255, 0.82);
-  --md-glass-shadow: 0 12px 32px -12px rgba(15, 23, 42, 0.12), 0 2px 10px -2px rgba(15, 23, 42, 0.05);
+  --md-ambient-canvas: linear-gradient(135deg, #bdd9ff 0%, #eef5ff 48%, #cde4ff 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(68, 152, 255, 0.78) 0%, rgba(68, 152, 255, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(132, 166, 255, 0.7) 0%, rgba(132, 166, 255, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(74, 206, 246, 0.72) 0%, rgba(74, 206, 246, 0) 70%);
+  --md-ambient-orb-opacity: 0.84;
+  --md-ambient-ribbon: linear-gradient(
+    110deg,
+    transparent 10%,
+    rgba(56, 152, 255, 0.34) 38%,
+    rgba(124, 180, 255, 0.28) 62%,
+    transparent 88%
+  );
+  --md-glass-rgb: 255, 255, 255;
+  --md-glass-selected-rgb: 218, 235, 255;
+  --md-glass-hover-rgb: 232, 238, 248;
+  --md-glass-selected-ring: rgba(0, 68, 150, 0.18);
+  --md-glass-surface: rgba(255, 255, 255, 0.5);
+  --md-list-glass-bg: rgba(255, 255, 255, 0.62);
+  --md-card-glass-bg: rgba(255, 255, 255, 0.8);
+  --md-crystal-surface: rgba(255, 255, 255, 0.36);
+  --md-crystal-list-bg: rgba(255, 255, 255, 0.5);
+  --md-crystal-card-bg: rgba(255, 255, 255, 0.72);
+  --md-mica-surface: rgba(255, 255, 255, 0.72);
+  --md-mica-list-bg: rgba(255, 255, 255, 0.78);
+  --md-mica-card-bg: rgba(255, 255, 255, 0.88);
+  --md-glass-border: rgba(255, 255, 255, 0.62);
+  --md-glass-highlight: rgba(255, 255, 255, 0.92);
+  --md-glass-shadow: 0 14px 34px -12px rgba(15, 23, 42, 0.13), 0 2px 10px -2px rgba(15, 23, 42, 0.05);
   --md-badge-emerald-text: #046c4e;
   --md-badge-emerald-bg: #e8f8f0;
   --md-badge-coral-text: #be123c;
@@ -255,22 +327,34 @@ html[data-theme="rose-pine-dawn"] {
   --md-warn-bg: #fdf5e6;
   --md-warn-border: #df9228;
   --md-warn-text: #854d0e;
-  --md-ambient-canvas: linear-gradient(135deg, #fcece0 0%, #fcf6ee 50%, #f8e9e8 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(248, 206, 179, 0.72) 0%, rgba(248, 206, 179, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(242, 214, 195, 0.66) 0%, rgba(242, 214, 195, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(242, 198, 210, 0.62) 0%, rgba(242, 198, 210, 0) 70%);
-  --md-ambient-orb-opacity: 0.52;
-  --md-glass-bg: rgba(255, 250, 243, 0.78);
-  --md-glass-surface: rgba(255, 250, 243, 0.8);
-  --md-list-glass-bg: rgba(255, 251, 245, 0.73);
-  --md-card-glass-bg: rgba(255, 251, 245, 0.91);
-  --md-mica-bg: rgba(252, 245, 237, 0.87);
-  --md-mica-surface: rgba(253, 247, 239, 0.89);
-  --md-mica-list-bg: rgba(254, 249, 242, 0.86);
-  --md-mica-card-bg: rgba(255, 251, 246, 0.95);
-  --md-glass-border: rgba(67, 61, 94, 0.12);
-  --md-glass-highlight: rgba(255, 253, 249, 0.84);
-  --md-glass-shadow: 0 12px 32px -12px rgba(84, 58, 45, 0.12), 0 2px 10px -2px rgba(84, 58, 45, 0.05);
+  --md-ambient-canvas: linear-gradient(135deg, #f9cfb8 0%, #fdf2e9 50%, #f5c7d6 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(246, 144, 108, 0.74) 0%, rgba(246, 144, 108, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(238, 134, 170, 0.7) 0%, rgba(238, 134, 170, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(252, 186, 120, 0.68) 0%, rgba(252, 186, 120, 0) 70%);
+  --md-ambient-orb-opacity: 0.82;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 12%,
+    rgba(244, 146, 118, 0.34) 40%,
+    rgba(235, 132, 168, 0.28) 64%,
+    transparent 88%
+  );
+  --md-glass-rgb: 255, 250, 244;
+  --md-glass-selected-rgb: 248, 222, 230;
+  --md-glass-hover-rgb: 244, 233, 224;
+  --md-glass-selected-ring: rgba(120, 36, 62, 0.18);
+  --md-glass-surface: rgba(255, 250, 244, 0.5);
+  --md-list-glass-bg: rgba(255, 250, 244, 0.62);
+  --md-card-glass-bg: rgba(255, 250, 244, 0.8);
+  --md-crystal-surface: rgba(255, 250, 244, 0.36);
+  --md-crystal-list-bg: rgba(255, 250, 244, 0.5);
+  --md-crystal-card-bg: rgba(255, 250, 244, 0.72);
+  --md-mica-surface: rgba(255, 250, 244, 0.72);
+  --md-mica-list-bg: rgba(255, 250, 244, 0.78);
+  --md-mica-card-bg: rgba(255, 250, 244, 0.88);
+  --md-glass-border: rgba(255, 253, 249, 0.66);
+  --md-glass-highlight: rgba(255, 253, 249, 0.92);
+  --md-glass-shadow: 0 14px 34px -12px rgba(84, 58, 45, 0.13), 0 2px 10px -2px rgba(84, 58, 45, 0.05);
   --md-separator: rgba(67, 61, 94, 0.2);
   --md-switch-off: #dfd4ca;
   --md-badge-emerald-text: #225c73;
@@ -322,22 +406,34 @@ html[data-theme="arc-frost"] {
   --md-warn-bg: #fef8e7;
   --md-warn-border: #e0ba68;
   --md-warn-text: #805c12;
-  --md-ambient-canvas: linear-gradient(135deg, #e4eef9 0%, #f2f7fc 50%, #e5f2f7 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(179, 214, 246, 0.72) 0%, rgba(179, 214, 246, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(190, 229, 239, 0.68) 0%, rgba(190, 229, 239, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(205, 220, 245, 0.62) 0%, rgba(205, 220, 245, 0) 70%);
-  --md-ambient-orb-opacity: 0.54;
-  --md-glass-bg: rgba(252, 254, 255, 0.76);
-  --md-glass-surface: rgba(250, 253, 255, 0.78);
-  --md-list-glass-bg: rgba(252, 254, 255, 0.72);
-  --md-card-glass-bg: rgba(255, 255, 255, 0.9);
-  --md-mica-bg: rgba(244, 248, 253, 0.86);
-  --md-mica-surface: rgba(246, 250, 254, 0.88);
-  --md-mica-list-bg: rgba(248, 251, 255, 0.85);
-  --md-mica-card-bg: rgba(255, 255, 255, 0.94);
-  --md-glass-border: rgba(44, 52, 66, 0.11);
-  --md-glass-highlight: rgba(255, 255, 255, 0.85);
-  --md-glass-shadow: 0 12px 32px -12px rgba(26, 44, 68, 0.12), 0 2px 10px -2px rgba(26, 44, 68, 0.05);
+  --md-ambient-canvas: linear-gradient(135deg, #b8d8f8 0%, #ebf4fc 50%, #bce6ee 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(82, 168, 248, 0.76) 0%, rgba(82, 168, 248, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(76, 206, 224, 0.72) 0%, rgba(76, 206, 224, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(138, 166, 242, 0.66) 0%, rgba(138, 166, 242, 0) 70%);
+  --md-ambient-orb-opacity: 0.84;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 10%,
+    rgba(72, 174, 242, 0.34) 42%,
+    rgba(88, 206, 224, 0.3) 64%,
+    transparent 88%
+  );
+  --md-glass-rgb: 250, 253, 255;
+  --md-glass-selected-rgb: 216, 234, 252;
+  --md-glass-hover-rgb: 228, 237, 248;
+  --md-glass-selected-ring: rgba(33, 72, 117, 0.18);
+  --md-glass-surface: rgba(250, 253, 255, 0.5);
+  --md-list-glass-bg: rgba(250, 253, 255, 0.62);
+  --md-card-glass-bg: rgba(250, 253, 255, 0.8);
+  --md-crystal-surface: rgba(250, 253, 255, 0.36);
+  --md-crystal-list-bg: rgba(250, 253, 255, 0.5);
+  --md-crystal-card-bg: rgba(250, 253, 255, 0.72);
+  --md-mica-surface: rgba(250, 253, 255, 0.72);
+  --md-mica-list-bg: rgba(250, 253, 255, 0.78);
+  --md-mica-card-bg: rgba(250, 253, 255, 0.88);
+  --md-glass-border: rgba(255, 255, 255, 0.66);
+  --md-glass-highlight: rgba(255, 255, 255, 0.92);
+  --md-glass-shadow: 0 14px 34px -12px rgba(26, 44, 68, 0.13), 0 2px 10px -2px rgba(26, 44, 68, 0.05);
   --md-separator: rgba(44, 52, 66, 0.2);
   --md-switch-off: #d4dce8;
   --md-badge-emerald-text: #216b46;
@@ -389,22 +485,34 @@ html[data-theme="apple-mint"] {
   --md-warn-bg: #fef8e6;
   --md-warn-border: #dfa534;
   --md-warn-text: #82530d;
-  --md-ambient-canvas: linear-gradient(135deg, #e1f5ec 0%, #f3fbf8 50%, #e3f2f6 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(169, 233, 207, 0.72) 0%, rgba(169, 233, 207, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(178, 228, 234, 0.68) 0%, rgba(178, 228, 234, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(199, 240, 217, 0.62) 0%, rgba(199, 240, 217, 0) 70%);
-  --md-ambient-orb-opacity: 0.54;
-  --md-glass-bg: rgba(250, 254, 252, 0.76);
-  --md-glass-surface: rgba(248, 253, 251, 0.78);
-  --md-list-glass-bg: rgba(251, 254, 253, 0.72);
-  --md-card-glass-bg: rgba(255, 255, 255, 0.9);
-  --md-mica-bg: rgba(242, 250, 246, 0.86);
-  --md-mica-surface: rgba(244, 251, 248, 0.88);
-  --md-mica-list-bg: rgba(247, 252, 250, 0.85);
-  --md-mica-card-bg: rgba(255, 255, 255, 0.94);
-  --md-glass-border: rgba(19, 42, 36, 0.11);
-  --md-glass-highlight: rgba(255, 255, 255, 0.85);
-  --md-glass-shadow: 0 12px 32px -12px rgba(10, 62, 50, 0.11), 0 2px 10px -2px rgba(10, 62, 50, 0.05);
+  --md-ambient-canvas: linear-gradient(135deg, #b2ebd4 0%, #eaf9f3 50%, #b8e6f0 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(62, 204, 160, 0.74) 0%, rgba(62, 204, 160, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(72, 198, 222, 0.7) 0%, rgba(72, 198, 222, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(124, 222, 168, 0.68) 0%, rgba(124, 222, 168, 0) 70%);
+  --md-ambient-orb-opacity: 0.82;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 10%,
+    rgba(56, 202, 162, 0.34) 40%,
+    rgba(76, 202, 226, 0.3) 64%,
+    transparent 88%
+  );
+  --md-glass-rgb: 249, 255, 252;
+  --md-glass-selected-rgb: 208, 241, 227;
+  --md-glass-hover-rgb: 224, 243, 235;
+  --md-glass-selected-ring: rgba(2, 79, 63, 0.18);
+  --md-glass-surface: rgba(249, 255, 252, 0.5);
+  --md-list-glass-bg: rgba(249, 255, 252, 0.62);
+  --md-card-glass-bg: rgba(249, 255, 252, 0.8);
+  --md-crystal-surface: rgba(249, 255, 252, 0.36);
+  --md-crystal-list-bg: rgba(249, 255, 252, 0.5);
+  --md-crystal-card-bg: rgba(249, 255, 252, 0.72);
+  --md-mica-surface: rgba(249, 255, 252, 0.72);
+  --md-mica-list-bg: rgba(249, 255, 252, 0.78);
+  --md-mica-card-bg: rgba(249, 255, 252, 0.88);
+  --md-glass-border: rgba(255, 255, 255, 0.66);
+  --md-glass-highlight: rgba(255, 255, 255, 0.92);
+  --md-glass-shadow: 0 14px 34px -12px rgba(10, 62, 50, 0.12), 0 2px 10px -2px rgba(10, 62, 50, 0.05);
   --md-separator: rgba(19, 42, 36, 0.18);
   --md-switch-off: #c8dfd5;
   --md-badge-emerald-text: #046c56;
@@ -423,14 +531,49 @@ html[data-theme="apple-mint"] {
   --md-badge-slate-bg: #eaf2f0;
 }
 
-/* Shared Dark Semantic Elevation Tokens */
+/* Shared Dark Semantic Elevation Tokens (Liquid 2.0 Dark default) */
 html[data-scheme="dark"],
 html.dark {
   --md-shadow-popover: 0 24px 56px -12px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.06);
   --md-shadow-modal: 0 32px 76px -12px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.07);
-  --md-glass-shadow: 0 16px 40px -12px rgba(0, 0, 0, 0.56), 0 2px 10px -2px rgba(0, 0, 0, 0.36);
-  --md-glass-border: rgba(255, 255, 255, 0.13);
-  --md-glass-highlight: rgba(255, 255, 255, 0.14);
+  --md-glass-shadow: 0 16px 38px -12px rgba(0, 0, 0, 0.58), 0 2px 10px -2px rgba(0, 0, 0, 0.36);
+  --md-glass-border: rgba(255, 255, 255, 0.18);
+  --md-glass-highlight: rgba(255, 255, 255, 0.24);
+  --md-glass-specular:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    inset 1px 0 0 rgba(255, 255, 255, 0.09),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
+  --md-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.09) 0%,
+    rgba(255, 255, 255, 0.02) 38%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+  --md-glass-sheen-soft: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.06) 0%,
+    rgba(255, 255, 255, 0.01) 38%,
+    rgba(255, 255, 255, 0.03) 100%
+  );
+  /* Dark glass subtly dims hot orbs (brightness <= 1) to protect light-ink contrast */
+  --md-bar-saturate: 175%;
+  --md-bar-brightness: 0.92;
+  --md-side-saturate: 170%;
+  --md-side-brightness: 0.94;
+  --md-list-saturate: 165%;
+  --md-list-brightness: 0.96;
+  --md-reader-saturate: 155%;
+  --md-reader-brightness: 1;
+  --md-alpha-bar: 0.48;
+  --md-alpha-side: 0.52;
+  --md-alpha-list: 0.64;
+  --md-alpha-reader: 0.82;
+  --md-alpha-sel: 0.7;
+  --md-alpha-hover: 0.56;
+  --md-alpha-input: 0.54;
+  --md-alpha-footer: 0.54;
+  --md-sheet-shadow: 0 4px 16px rgba(0, 0, 0, 0.32);
+  --md-glass-selected-ring: rgba(158, 212, 255, 0.28);
   --md-separator: rgba(235, 235, 245, 0.16);
   --md-text-4: rgba(235, 235, 245, 0.28);
   --md-switch-on: #30d158;
@@ -476,19 +619,30 @@ html.dark:not([data-theme]) {
   --md-warn-bg: #2a2110;
   --md-warn-border: #5a4316;
   --md-warn-text: #fcd34d;
-  --md-ambient-canvas: linear-gradient(135deg, #0b101b 0%, #111317 52%, #0d1420 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(24, 62, 114, 0.72) 0%, rgba(24, 62, 114, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(28, 46, 86, 0.66) 0%, rgba(28, 46, 86, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(18, 52, 74, 0.62) 0%, rgba(18, 52, 74, 0) 70%);
-  --md-ambient-orb-opacity: 0.56;
-  --md-glass-bg: rgba(20, 23, 29, 0.76);
-  --md-glass-surface: rgba(22, 26, 33, 0.78);
-  --md-list-glass-bg: rgba(19, 22, 28, 0.72);
-  --md-card-glass-bg: rgba(24, 28, 36, 0.9);
-  --md-mica-bg: rgba(20, 24, 31, 0.86);
-  --md-mica-surface: rgba(23, 27, 35, 0.88);
-  --md-mica-list-bg: rgba(20, 24, 30, 0.85);
-  --md-mica-card-bg: rgba(24, 28, 36, 0.94);
+  --md-ambient-canvas: linear-gradient(135deg, #060b16 0%, #0d121d 52%, #071524 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(28, 102, 198, 0.86) 0%, rgba(28, 102, 198, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(18, 126, 152, 0.78) 0%, rgba(18, 126, 152, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(78, 60, 174, 0.72) 0%, rgba(78, 60, 174, 0) 70%);
+  --md-ambient-orb-opacity: 0.88;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 8%,
+    rgba(36, 116, 214, 0.44) 38%,
+    rgba(28, 146, 172, 0.36) 62%,
+    transparent 88%
+  );
+  --md-glass-rgb: 14, 17, 23;
+  --md-glass-selected-rgb: 22, 42, 74;
+  --md-glass-hover-rgb: 34, 42, 58;
+  --md-glass-surface: rgba(14, 17, 23, 0.52);
+  --md-list-glass-bg: rgba(14, 17, 23, 0.64);
+  --md-card-glass-bg: rgba(14, 17, 23, 0.82);
+  --md-crystal-surface: rgba(14, 17, 23, 0.42);
+  --md-crystal-list-bg: rgba(14, 17, 23, 0.54);
+  --md-crystal-card-bg: rgba(14, 17, 23, 0.74);
+  --md-mica-surface: rgba(14, 17, 23, 0.74);
+  --md-mica-list-bg: rgba(14, 17, 23, 0.8);
+  --md-mica-card-bg: rgba(14, 17, 23, 0.9);
   --md-badge-emerald-text: #34d399;
   --md-badge-emerald-bg: #113026;
   --md-badge-coral-text: #fb7185;
@@ -538,19 +692,30 @@ html[data-theme="tokyo-night"] {
   --md-warn-bg: #2d2619;
   --md-warn-border: #63512c;
   --md-warn-text: #e0af68;
-  --md-ambient-canvas: linear-gradient(135deg, #0c1224 0%, #161824 52%, #0d1a2c 100%);
-  --md-ambient-orb-1: radial-gradient(circle, rgba(34, 62, 128, 0.72) 0%, rgba(34, 62, 128, 0) 70%);
-  --md-ambient-orb-2: radial-gradient(circle, rgba(18, 72, 99, 0.68) 0%, rgba(18, 72, 99, 0) 70%);
-  --md-ambient-orb-3: radial-gradient(circle, rgba(46, 42, 108, 0.62) 0%, rgba(46, 42, 108, 0) 70%);
-  --md-ambient-orb-opacity: 0.58;
-  --md-glass-bg: rgba(21, 24, 36, 0.76);
-  --md-glass-surface: rgba(25, 29, 44, 0.78);
-  --md-list-glass-bg: rgba(22, 25, 38, 0.72);
-  --md-card-glass-bg: rgba(31, 35, 53, 0.9);
-  --md-mica-bg: rgba(23, 26, 40, 0.86);
-  --md-mica-surface: rgba(27, 31, 47, 0.88);
-  --md-mica-list-bg: rgba(24, 27, 42, 0.85);
-  --md-mica-card-bg: rgba(31, 35, 53, 0.94);
+  --md-ambient-canvas: linear-gradient(135deg, #070c20 0%, #101429 52%, #09172f 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(52, 92, 208, 0.86) 0%, rgba(52, 92, 208, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(18, 132, 164, 0.78) 0%, rgba(18, 132, 164, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(110, 62, 198, 0.76) 0%, rgba(110, 62, 198, 0) 70%);
+  --md-ambient-orb-opacity: 0.88;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 8%,
+    rgba(66, 106, 224, 0.44) 38%,
+    rgba(124, 72, 208, 0.36) 64%,
+    transparent 88%
+  );
+  --md-glass-rgb: 16, 19, 32;
+  --md-glass-selected-rgb: 28, 44, 82;
+  --md-glass-hover-rgb: 38, 44, 68;
+  --md-glass-surface: rgba(16, 19, 32, 0.52);
+  --md-list-glass-bg: rgba(16, 19, 32, 0.64);
+  --md-card-glass-bg: rgba(16, 19, 32, 0.82);
+  --md-crystal-surface: rgba(16, 19, 32, 0.42);
+  --md-crystal-list-bg: rgba(16, 19, 32, 0.54);
+  --md-crystal-card-bg: rgba(16, 19, 32, 0.74);
+  --md-mica-surface: rgba(16, 19, 32, 0.74);
+  --md-mica-list-bg: rgba(16, 19, 32, 0.8);
+  --md-mica-card-bg: rgba(16, 19, 32, 0.9);
   --md-badge-emerald-text: #73daca;
   --md-badge-emerald-bg: #17302e;
   --md-badge-coral-text: #f7768e;
@@ -567,7 +732,309 @@ html[data-theme="tokyo-night"] {
   --md-badge-slate-bg: #282d42;
 }
 
-@layer base {
+/* ============================================================================
+   v2.3.0 Apple Vibrant Ink Calibration (Active in Liquid 2.0 / Crystal / Mica)
+   Guarantees WCAG >= 4.5:1 text & >= 3.0:1 star icons even over worst ribbon + dual-orb
+   + saturate/brightness + sheen hotspots across all 6 themes and 4 backdrops
+   ============================================================================ */
+html[data-theme="paper-light"][data-glass="liquid"],
+html[data-theme="paper-light"][data-glass="crystal"],
+html[data-theme="paper-light"][data-glass="mica"] {
+  --md-text: #14161c;
+  --md-text-2: #313644;
+  --md-text-3: #414756;
+  --md-accent: #004496;
+  --md-selected-bar: #004496;
+  --md-star: #9a4706;
+}
+
+html[data-theme="rose-pine-dawn"][data-glass="liquid"],
+html[data-theme="rose-pine-dawn"][data-glass="crystal"],
+html[data-theme="rose-pine-dawn"][data-glass="mica"] {
+  --md-text: #2e2845;
+  --md-text-2: #403a59;
+  --md-text-3: #4b4566;
+  --md-accent: #78243e;
+  --md-selected-bar: #78243e;
+  --md-star: #9a4706;
+}
+
+html[data-theme="arc-frost"][data-glass="liquid"],
+html[data-theme="arc-frost"][data-glass="crystal"],
+html[data-theme="arc-frost"][data-glass="mica"] {
+  --md-text: #161c26;
+  --md-text-2: #2e394c;
+  --md-text-3: #3d495e;
+  --md-accent: #214875;
+  --md-selected-bar: #214875;
+  --md-star: #9a4706;
+}
+
+html[data-theme="apple-mint"][data-glass="liquid"],
+html[data-theme="apple-mint"][data-glass="crystal"],
+html[data-theme="apple-mint"][data-glass="mica"] {
+  --md-text: #0c221c;
+  --md-text-2: #203e36;
+  --md-text-3: #2f5047;
+  --md-accent: #024f3f;
+  --md-selected-bar: #024f3f;
+  --md-star: #9a4706;
+}
+
+html[data-theme="graphite-dark"][data-glass="liquid"],
+html[data-theme="graphite-dark"][data-glass="crystal"],
+html[data-theme="graphite-dark"][data-glass="mica"] {
+  --md-text: #f8fafc;
+  --md-text-2: #d2ddeb;
+  --md-text-3: #c0cee2;
+  --md-accent: #9ed4ff;
+  --md-selected-bar: #9ed4ff;
+  --md-star: #fbbf24;
+}
+
+html[data-theme="tokyo-night"][data-glass="liquid"],
+html[data-theme="tokyo-night"][data-glass="crystal"],
+html[data-theme="tokyo-night"][data-glass="mica"] {
+  --md-text: #eaf1ff;
+  --md-text-2: #cbd7f8;
+  --md-text-3: #c0cef4;
+  --md-accent: #b0ceff;
+  --md-selected-bar: #b0ceff;
+  --md-star: #fbbf24;
+}
+
+/* ============================================================================
+   v2.3.0 4-Tier Optical Translucency Tokens (Liquid 2.0 / Crystal / Mica 2.0 / Solid)
+   ============================================================================ */
+html[data-glass="crystal"] {
+  --md-alpha-bar: 0.32;
+  --md-alpha-side: 0.36;
+  --md-alpha-list: 0.5;
+  --md-alpha-reader: 0.72;
+  --md-alpha-sel: 0.6;
+  --md-alpha-hover: 0.44;
+  --md-alpha-input: 0.46;
+  --md-alpha-footer: 0.46;
+  --md-ambient-orb-blur: 48px;
+  --md-ambient-ribbon-opacity: 0.92;
+  --md-bar-saturate: 220%;
+  --md-bar-brightness: 1.08;
+  --md-side-saturate: 215%;
+  --md-side-brightness: 1.06;
+  --md-list-saturate: 195%;
+  --md-list-brightness: 1;
+  --md-reader-saturate: 175%;
+  --md-reader-brightness: 1;
+  --md-glass-border: rgba(255, 255, 255, 0.78);
+  --md-glass-highlight: rgba(255, 255, 255, 0.95);
+  --md-glass-specular:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.95),
+    inset 1px 0 0 rgba(255, 255, 255, 0.58),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.34),
+    0 0 0 0.5px rgba(15, 23, 42, 0.08);
+  --md-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.48) 0%,
+    rgba(255, 255, 255, 0.07) 42%,
+    rgba(255, 255, 255, 0.22) 100%
+  );
+  --md-glass-sheen-soft: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.28) 0%,
+    rgba(255, 255, 255, 0.04) 42%,
+    rgba(255, 255, 255, 0.14) 100%
+  );
+}
+
+html[data-scheme="dark"][data-glass="crystal"],
+html.dark[data-glass="crystal"] {
+  --md-alpha-bar: 0.38;
+  --md-alpha-side: 0.42;
+  --md-alpha-list: 0.54;
+  --md-alpha-reader: 0.74;
+  --md-alpha-sel: 0.64;
+  --md-alpha-hover: 0.46;
+  --md-alpha-input: 0.44;
+  --md-alpha-footer: 0.46;
+  --md-bar-saturate: 180%;
+  --md-bar-brightness: 0.84;
+  --md-side-saturate: 175%;
+  --md-side-brightness: 0.88;
+  --md-list-saturate: 170%;
+  --md-list-brightness: 0.92;
+  --md-reader-saturate: 160%;
+  --md-reader-brightness: 0.96;
+  --md-glass-border: rgba(255, 255, 255, 0.24);
+  --md-glass-highlight: rgba(255, 255, 255, 0.34);
+  --md-glass-specular:
+    inset 0 1px 0.5px rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    0 0 0 0.5px rgba(0, 0, 0, 0.35);
+  --md-glass-sheen: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.13) 0%,
+    rgba(255, 255, 255, 0.02) 38%,
+    rgba(255, 255, 255, 0.06) 100%
+  );
+  --md-glass-sheen-soft: linear-gradient(
+    180deg,
+    rgba(255, 255, 255, 0.08) 0%,
+    rgba(255, 255, 255, 0.01) 38%,
+    rgba(255, 255, 255, 0.04) 100%
+  );
+}
+
+html[data-glass="mica"] {
+  --md-alpha-bar: 0.68;
+  --md-alpha-side: 0.72;
+  --md-alpha-list: 0.78;
+  --md-alpha-reader: 0.88;
+  --md-alpha-sel: 0.78;
+  --md-alpha-hover: 0.68;
+  --md-alpha-input: 0.72;
+  --md-alpha-footer: 0.72;
+  --md-ambient-orb-blur: 64px;
+  --md-ambient-ribbon-opacity: 0.28;
+  --md-bar-saturate: 165%;
+  --md-bar-brightness: 1;
+  --md-side-saturate: 165%;
+  --md-side-brightness: 1;
+  --md-list-saturate: 155%;
+  --md-list-brightness: 1;
+  --md-reader-saturate: 145%;
+  --md-reader-brightness: 1;
+  --md-glass-sheen: none;
+  --md-glass-sheen-soft: none;
+}
+
+html[data-scheme="dark"][data-glass="mica"],
+html.dark[data-glass="mica"] {
+  --md-alpha-bar: 0.7;
+  --md-alpha-side: 0.74;
+  --md-alpha-list: 0.8;
+  --md-alpha-reader: 0.9;
+  --md-alpha-sel: 0.8;
+  --md-alpha-hover: 0.7;
+  --md-alpha-input: 0.74;
+  --md-alpha-footer: 0.74;
+  --md-bar-saturate: 155%;
+  --md-bar-brightness: 0.96;
+  --md-side-saturate: 155%;
+  --md-side-brightness: 0.96;
+  --md-list-saturate: 150%;
+  --md-list-brightness: 0.98;
+  --md-reader-saturate: 145%;
+  --md-reader-brightness: 1;
+}
+
+html[data-glass="solid"] {
+  --md-glass-input: var(--md-surface);
+  --md-glass-selected: var(--md-selected);
+  --md-glass-hover: var(--md-hover);
+  --md-reader-footer-bg: var(--md-list);
+  --md-glass-selected-ring: transparent;
+}
+
+/* ============================================================================
+   v2.3.0 4 Scheme-Adaptive Ambient Backdrops (aurora | sky | prism | nebula)
+   aurora uses each theme's native tokens above; sky / prism / nebula adapt by scheme
+   ============================================================================ */
+html[data-scheme="light"][data-backdrop="sky"] {
+  --md-ambient-canvas: linear-gradient(135deg, #aed6ff 0%, #eef6ff 48%, #ffe2c6 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(64, 156, 255, 0.78) 0%, rgba(64, 156, 255, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(255, 182, 114, 0.74) 0%, rgba(255, 182, 114, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(96, 204, 255, 0.7) 0%, rgba(96, 204, 255, 0) 70%);
+  --md-ambient-orb-opacity: 0.84;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 10%,
+    rgba(74, 164, 255, 0.34) 40%,
+    rgba(255, 192, 130, 0.34) 68%,
+    transparent 90%
+  );
+}
+
+html[data-scheme="dark"][data-backdrop="sky"],
+html.dark[data-backdrop="sky"] {
+  --md-ambient-canvas: linear-gradient(135deg, #061022 0%, #0e1a32 50%, #1b1428 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(34, 112, 208, 0.84) 0%, rgba(34, 112, 208, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(176, 86, 52, 0.64) 0%, rgba(176, 86, 52, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(24, 130, 172, 0.76) 0%, rgba(24, 130, 172, 0) 70%);
+  --md-ambient-orb-opacity: 0.86;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 10%,
+    rgba(42, 118, 212, 0.42) 38%,
+    rgba(186, 92, 58, 0.34) 66%,
+    transparent 90%
+  );
+}
+
+html[data-scheme="light"][data-backdrop="prism"] {
+  --md-ambient-canvas: linear-gradient(135deg, #b8e0ff 0%, #f3e2ff 50%, #ffd2e4 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(76, 196, 252, 0.76) 0%, rgba(76, 196, 252, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(168, 126, 255, 0.7) 0%, rgba(168, 126, 255, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(252, 128, 178, 0.7) 0%, rgba(252, 128, 178, 0) 70%);
+  --md-ambient-orb-opacity: 0.84;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 8%,
+    rgba(84, 200, 252, 0.34) 32%,
+    rgba(176, 134, 255, 0.32) 55%,
+    rgba(252, 136, 184, 0.32) 76%,
+    transparent 92%
+  );
+}
+
+html[data-scheme="dark"][data-backdrop="prism"],
+html.dark[data-backdrop="prism"] {
+  --md-ambient-canvas: linear-gradient(135deg, #080f22 0%, #160d2a 50%, #0b192b 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(22, 134, 176, 0.84) 0%, rgba(22, 134, 176, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(128, 56, 198, 0.78) 0%, rgba(128, 56, 198, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(178, 52, 118, 0.68) 0%, rgba(178, 52, 118, 0) 70%);
+  --md-ambient-orb-opacity: 0.86;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 8%,
+    rgba(28, 142, 184, 0.42) 32%,
+    rgba(138, 62, 206, 0.4) 56%,
+    rgba(188, 58, 126, 0.34) 76%,
+    transparent 92%
+  );
+}
+
+html[data-scheme="light"][data-backdrop="nebula"] {
+  --md-ambient-canvas: linear-gradient(135deg, #becfff 0%, #e5dcff 50%, #c0e2ff 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(104, 136, 255, 0.72) 0%, rgba(104, 136, 255, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(156, 124, 252, 0.68) 0%, rgba(156, 124, 252, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(82, 188, 248, 0.7) 0%, rgba(82, 188, 248, 0) 70%);
+  --md-ambient-orb-opacity: 0.82;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 10%,
+    rgba(110, 142, 255, 0.34) 38%,
+    rgba(162, 130, 252, 0.32) 64%,
+    transparent 90%
+  );
+}
+
+html[data-scheme="dark"][data-backdrop="nebula"],
+html.dark[data-backdrop="nebula"] {
+  --md-ambient-canvas: linear-gradient(135deg, #040714 0%, #0c0f24 50%, #081226 100%);
+  --md-ambient-orb-1: radial-gradient(circle, rgba(62, 82, 208, 0.86) 0%, rgba(62, 82, 208, 0) 70%);
+  --md-ambient-orb-2: radial-gradient(circle, rgba(122, 52, 192, 0.8) 0%, rgba(122, 52, 192, 0) 70%);
+  --md-ambient-orb-3: radial-gradient(circle, rgba(20, 122, 176, 0.76) 0%, rgba(20, 122, 176, 0) 70%);
+  --md-ambient-orb-opacity: 0.88;
+  --md-ambient-ribbon: linear-gradient(
+    115deg,
+    transparent 8%,
+    rgba(72, 92, 218, 0.46) 38%,
+    rgba(132, 60, 204, 0.4) 64%,
+    transparent 90%
+  );
+}
+
   *,
   *::before,
   *::after {
@@ -609,12 +1076,32 @@ html[data-theme="tokyo-night"] {
     outline: 3px solid var(--md-accent);
     outline-offset: 2px;
   }
+
+  /* Subtle desktop scrollbars */
+  ::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: rgba(128, 128, 140, 0.25);
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: rgba(128, 128, 140, 0.45);
+  }
 }
 
 @layer components {
   /* ==========================================================================
-     Plan 1: Liquid Glass Soft Ambient Islands + 3-Tier Glass Material System
-     Modes: data-glass="liquid" (default) | "mica" | "solid"
+     Liquid Glass 2.0 + Crystal Clear + 4-Tier Glass Material System
+     Modes: data-glass="liquid" (default) | "crystal" | "mica" | "solid"
+     Strict GPU Cap: max 4 persistent desktop backdrop-filter islands
      ========================================================================== */
   .md-ambient-shell {
     position: relative;
@@ -630,58 +1117,62 @@ html[data-theme="tokyo-night"] {
     overflow: hidden;
     pointer-events: none;
     user-select: none;
+    contain: strict;
     background: var(--md-ambient-canvas);
-    transform: translate3d(0, 0, 0);
+  }
+
+  .md-ambient-ribbon {
+    position: absolute;
+    inset: -10%;
+    opacity: var(--md-ambient-ribbon-opacity, 0.68);
+    background: var(--md-ambient-ribbon, none);
+    filter: blur(44px);
+    transform: rotate(-8deg);
+    pointer-events: none;
   }
 
   .md-ambient-orb {
     position: absolute;
     border-radius: 9999px;
     opacity: var(--md-ambient-orb-opacity);
-    filter: blur(72px);
-    transform: translate3d(0, 0, 0);
-    will-change: transform;
+    filter: blur(var(--md-ambient-orb-blur, 58px));
   }
 
   .md-ambient-orb-1 {
-    top: -14%;
-    left: -8%;
-    width: 46vw;
-    height: 46vw;
-    max-width: 680px;
-    max-height: 680px;
+    top: -16%;
+    left: -6%;
+    width: 50vw;
+    height: 50vw;
+    max-width: 720px;
+    max-height: 720px;
     background: var(--md-ambient-orb-1);
   }
 
   .md-ambient-orb-2 {
-    right: -10%;
-    top: 12%;
-    width: 42vw;
-    height: 42vw;
-    max-width: 620px;
-    max-height: 620px;
+    right: -8%;
+    top: 6%;
+    width: 46vw;
+    height: 46vw;
+    max-width: 660px;
+    max-height: 660px;
     background: var(--md-ambient-orb-2);
   }
 
   .md-ambient-orb-3 {
-    bottom: -18%;
-    left: 28%;
-    width: 44vw;
-    height: 44vw;
-    max-width: 640px;
-    max-height: 640px;
+    bottom: -22%;
+    left: 24%;
+    width: 50vw;
+    height: 50vw;
+    max-width: 700px;
+    max-height: 700px;
     background: var(--md-ambient-orb-3);
   }
 
-  /* Regular Liquid Glass chrome & overlays (default: data-glass="liquid") */
-  .md-glass-bar,
-  .md-glass-sidebar,
-  .md-glass-panel,
+  /* Liquid Glass 2.0 chrome & floating islands (default: data-glass="liquid") */
   .md-glass-pill,
-  .md-island-bar,
-  .md-island-sidebar {
-    -webkit-backdrop-filter: blur(28px) saturate(190%);
-    backdrop-filter: blur(28px) saturate(190%);
+  .md-island-bar {
+    -webkit-backdrop-filter: blur(24px) saturate(var(--md-bar-saturate)) brightness(var(--md-bar-brightness));
+    backdrop-filter: blur(24px) saturate(var(--md-bar-saturate)) brightness(var(--md-bar-brightness));
     transition:
       background-color var(--md-dur-base) var(--md-ease-apple),
       border-color var(--md-dur-base) var(--md-ease-apple),
@@ -689,52 +1180,57 @@ html[data-theme="tokyo-night"] {
       transform var(--md-dur-base) var(--md-ease-apple);
   }
 
-  .md-glass-bar {
-    background-color: var(--md-glass-bg);
-    border-bottom: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight);
+  .md-glass-sidebar,
+  .md-island-sidebar {
+    -webkit-backdrop-filter: blur(26px) saturate(var(--md-side-saturate)) brightness(var(--md-side-brightness));
+    backdrop-filter: blur(26px) saturate(var(--md-side-saturate)) brightness(var(--md-side-brightness));
+    transition:
+      background-color var(--md-dur-base) var(--md-ease-apple),
+      border-color var(--md-dur-base) var(--md-ease-apple),
+      box-shadow var(--md-dur-base) var(--md-ease-apple),
+      transform var(--md-dur-base) var(--md-ease-apple);
   }
 
+  /* MobileDrawer overlays content directly; keep higher opacity (>= 0.90) for crisp legibility */
   .md-glass-sidebar {
-    background-color: var(--md-glass-surface);
+    background-color: rgba(var(--md-glass-rgb), 0.9);
+    background-image: var(--md-glass-sheen-soft);
     border-right: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight);
-  }
-
-  .md-glass-panel {
-    background-color: var(--md-glass-surface);
-    border: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight), var(--md-glass-shadow);
+    box-shadow: var(--md-glass-specular);
   }
 
   .md-glass-pill {
-    background-color: var(--md-glass-bg);
+    background-color: rgba(var(--md-glass-rgb), var(--md-alpha-bar));
+    background-image: var(--md-glass-sheen);
     border: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight), var(--md-glass-shadow);
+    box-shadow: var(--md-glass-specular), var(--md-glass-shadow);
   }
 
-  /* Floating Rounded Island Surfaces (Plan 1) */
+  /* Floating Rounded Island Surfaces (4 persistent desktop backdrop-filter layers) */
   .md-island-bar {
     border-radius: 16px;
-    background-color: var(--md-glass-bg);
+    background-color: rgba(var(--md-glass-rgb), var(--md-alpha-bar));
+    background-image: var(--md-glass-sheen);
     border: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight), var(--md-glass-shadow);
+    box-shadow: var(--md-glass-specular), var(--md-glass-shadow);
   }
 
   .md-island-sidebar {
     border-radius: 18px;
-    background-color: var(--md-glass-surface);
+    background-color: rgba(var(--md-glass-rgb), var(--md-alpha-side));
+    background-image: var(--md-glass-sheen);
     border: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight), var(--md-glass-shadow);
+    box-shadow: var(--md-glass-specular), var(--md-glass-shadow);
   }
 
   .md-island-list {
     border-radius: 18px;
-    background-color: var(--md-list-glass-bg);
+    background-color: rgba(var(--md-glass-rgb), var(--md-alpha-list));
+    background-image: var(--md-glass-sheen-soft);
     border: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight), var(--md-glass-shadow);
-    -webkit-backdrop-filter: blur(22px) saturate(165%);
-    backdrop-filter: blur(22px) saturate(165%);
+    box-shadow: var(--md-glass-specular), var(--md-glass-shadow);
+    -webkit-backdrop-filter: blur(22px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
+    backdrop-filter: blur(22px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
     transition:
       background-color var(--md-dur-base) var(--md-ease-apple),
       border-color var(--md-dur-base) var(--md-ease-apple),
@@ -743,52 +1239,70 @@ html[data-theme="tokyo-night"] {
 
   .md-island-reader {
     border-radius: 18px;
-    background-color: var(--md-card-glass-bg);
+    background-color: rgba(var(--md-glass-rgb), var(--md-alpha-reader));
+    background-image: var(--md-glass-sheen-soft);
     border: 0.5px solid var(--md-glass-border);
-    box-shadow: inset 0 1px 0 var(--md-glass-highlight), var(--md-glass-shadow);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
-    backdrop-filter: blur(18px) saturate(150%);
+    box-shadow: var(--md-glass-specular), var(--md-glass-shadow);
+    -webkit-backdrop-filter: blur(18px) saturate(var(--md-reader-saturate)) brightness(var(--md-reader-brightness));
+    backdrop-filter: blur(18px) saturate(var(--md-reader-saturate)) brightness(var(--md-reader-brightness));
     transition:
       background-color var(--md-dur-base) var(--md-ease-apple),
       border-color var(--md-dur-base) var(--md-ease-apple),
       box-shadow var(--md-dur-base) var(--md-ease-apple);
   }
 
-  /* Glass Style Mode 2: Deep Frosted Mica (data-glass="mica") */
-  html[data-glass="mica"] .md-ambient-orb {
-    opacity: calc(var(--md-ambient-orb-opacity) * 0.65);
-    filter: blur(92px);
+  /* Glass Style Mode: Crystal Clear (data-glass="crystal") */
+  html[data-glass="crystal"] .md-glass-pill,
+  html[data-glass="crystal"] .md-island-bar {
+    -webkit-backdrop-filter: blur(20px) saturate(var(--md-bar-saturate)) brightness(var(--md-bar-brightness));
+    backdrop-filter: blur(20px) saturate(var(--md-bar-saturate)) brightness(var(--md-bar-brightness));
   }
 
-  html[data-glass="mica"] .md-glass-bar,
+  html[data-glass="crystal"] .md-glass-sidebar,
+  html[data-glass="crystal"] .md-island-sidebar {
+    -webkit-backdrop-filter: blur(22px) saturate(var(--md-side-saturate)) brightness(var(--md-side-brightness));
+    backdrop-filter: blur(22px) saturate(var(--md-side-saturate)) brightness(var(--md-side-brightness));
+  }
+
+  html[data-glass="crystal"] .md-island-list {
+    -webkit-backdrop-filter: blur(20px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
+    backdrop-filter: blur(20px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
+  }
+
+  html[data-glass="crystal"] .md-island-reader {
+    -webkit-backdrop-filter: blur(18px) saturate(var(--md-reader-saturate)) brightness(var(--md-reader-brightness));
+    backdrop-filter: blur(18px) saturate(var(--md-reader-saturate)) brightness(var(--md-reader-brightness));
+  }
+
+  /* Glass Style Mode: Frosted Mica 2.0 (data-glass="mica") */
+  html[data-glass="mica"] .md-ambient-orb {
+    opacity: calc(var(--md-ambient-orb-opacity) * 0.72);
+    filter: blur(64px);
+  }
+
   html[data-glass="mica"] .md-glass-pill,
   html[data-glass="mica"] .md-island-bar {
-    background-color: var(--md-mica-bg);
-    -webkit-backdrop-filter: blur(40px) saturate(160%);
-    backdrop-filter: blur(40px) saturate(160%);
+    -webkit-backdrop-filter: blur(34px) saturate(var(--md-bar-saturate)) brightness(var(--md-bar-brightness));
+    backdrop-filter: blur(34px) saturate(var(--md-bar-saturate)) brightness(var(--md-bar-brightness));
   }
 
   html[data-glass="mica"] .md-glass-sidebar,
-  html[data-glass="mica"] .md-glass-panel,
   html[data-glass="mica"] .md-island-sidebar {
-    background-color: var(--md-mica-surface);
-    -webkit-backdrop-filter: blur(40px) saturate(160%);
-    backdrop-filter: blur(40px) saturate(160%);
+    -webkit-backdrop-filter: blur(34px) saturate(var(--md-side-saturate)) brightness(var(--md-side-brightness));
+    backdrop-filter: blur(34px) saturate(var(--md-side-saturate)) brightness(var(--md-side-brightness));
   }
 
   html[data-glass="mica"] .md-island-list {
-    background-color: var(--md-mica-list-bg);
-    -webkit-backdrop-filter: blur(36px) saturate(150%);
-    backdrop-filter: blur(36px) saturate(150%);
+    -webkit-backdrop-filter: blur(30px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
+    backdrop-filter: blur(30px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
   }
 
   html[data-glass="mica"] .md-island-reader {
-    background-color: var(--md-mica-card-bg);
-    -webkit-backdrop-filter: blur(32px) saturate(140%);
-    backdrop-filter: blur(32px) saturate(140%);
+    -webkit-backdrop-filter: blur(26px) saturate(var(--md-reader-saturate)) brightness(var(--md-reader-brightness));
+    backdrop-filter: blur(26px) saturate(var(--md-reader-saturate)) brightness(var(--md-reader-brightness));
   }
 
-  /* Glass Style Mode 3: Pure Solid (data-glass="solid") */
+  /* Glass Style Mode: Pure Solid (data-glass="solid") */
   html[data-glass="solid"] .md-ambient-backdrop {
     display: none;
   }
@@ -797,10 +1311,10 @@ html[data-theme="tokyo-night"] {
     background: var(--md-bg);
   }
 
-  html[data-glass="solid"] .md-glass-bar,
   html[data-glass="solid"] .md-glass-pill,
   html[data-glass="solid"] .md-island-bar {
     background-color: var(--md-surface);
+    background-image: none;
     border-color: var(--md-border);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -810,22 +1324,16 @@ html[data-theme="tokyo-night"] {
   html[data-glass="solid"] .md-glass-sidebar,
   html[data-glass="solid"] .md-island-sidebar {
     background-color: var(--md-sidebar);
+    background-image: none;
     border-color: var(--md-border);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     box-shadow: none;
   }
 
-  html[data-glass="solid"] .md-glass-panel {
-    background-color: var(--md-surface);
-    border-color: var(--md-border);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-    box-shadow: var(--md-shadow-popover);
-  }
-
   html[data-glass="solid"] .md-island-list {
     background-color: var(--md-list);
+    background-image: none;
     border-color: var(--md-border);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
@@ -834,10 +1342,30 @@ html[data-theme="tokyo-night"] {
 
   html[data-glass="solid"] .md-island-reader {
     background-color: var(--md-surface);
+    background-image: none;
     border-color: var(--md-border);
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
     box-shadow: none;
+  }
+
+  /* Mobile GPU power saver: disable aurora ribbon & lighten list/reader blur across liquid/crystal/mica (< 768px) */
+  @media (max-width: 767px) {
+    .md-ambient-ribbon {
+      display: none;
+    }
+
+    .md-island-list,
+    .md-island-reader,
+    html[data-glass="liquid"] .md-island-list,
+    html[data-glass="liquid"] .md-island-reader,
+    html[data-glass="crystal"] .md-island-list,
+    html[data-glass="crystal"] .md-island-reader,
+    html[data-glass="mica"] .md-island-list,
+    html[data-glass="mica"] .md-island-reader {
+      -webkit-backdrop-filter: blur(14px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
+      backdrop-filter: blur(14px) saturate(var(--md-list-saturate)) brightness(var(--md-list-brightness));
+    }
   }
 
   /* ==========================================================================
@@ -977,94 +1505,174 @@ html[data-theme="tokyo-night"] {
       margin-right: 2px;
     }
   }
-}
 
-/* ==========================================================================
-   Accessibility Media Query Fallbacks (Apple HIG Lens 1)
-   ========================================================================== */
-@media (prefers-reduced-transparency: reduce) {
-  .md-ambient-backdrop {
-    display: none !important;
+  /* ==========================================================================
+     Accessibility Media Query Fallbacks (Apple HIG Lens 1 · Layered inside @layer components)
+     ========================================================================== */
+  @media (prefers-reduced-transparency: reduce) {
+    :root,
+    html[data-glass="liquid"],
+    html[data-glass="crystal"],
+    html[data-glass="mica"] {
+      --md-glass-input: var(--md-surface);
+      --md-glass-selected: var(--md-selected);
+      --md-glass-hover: var(--md-hover);
+      --md-reader-footer-bg: var(--md-list);
+      --md-glass-selected-ring: transparent;
+    }
+
+    /* Restore solid ink tokens across all 6 themes when transparency is reduced */
+    html[data-theme="paper-light"][data-glass] {
+      --md-text: #18181b;
+      --md-text-2: #484852;
+      --md-text-3: #5e5e68;
+      --md-accent: #0062ce;
+      --md-selected-bar: #0062ce;
+      --md-star: #b45309;
+    }
+
+    html[data-theme="rose-pine-dawn"][data-glass] {
+      --md-text: #433d5e;
+      --md-text-2: #585272;
+      --md-text-3: #635d7a;
+      --md-accent: #9c3f5a;
+      --md-selected-bar: #9c3f5a;
+      --md-star: #b45309;
+    }
+
+    html[data-theme="arc-frost"][data-glass] {
+      --md-text: #222833;
+      --md-text-2: #424c60;
+      --md-text-3: #556076;
+      --md-accent: #355b88;
+      --md-selected-bar: #355b88;
+      --md-star: #b45309;
+    }
+
+    html[data-theme="apple-mint"][data-glass] {
+      --md-text: #132a24;
+      --md-text-2: #325048;
+      --md-text-3: #45625a;
+      --md-accent: #046c56;
+      --md-selected-bar: #046c56;
+      --md-star: #b45309;
+    }
+
+    html[data-theme="graphite-dark"][data-glass] {
+      --md-text: #f1f5f9;
+      --md-text-2: #b7c2d4;
+      --md-text-3: #96a5ba;
+      --md-accent: #52a9ff;
+      --md-selected-bar: #52a9ff;
+      --md-star: #fbbf24;
+    }
+
+    html[data-theme="tokyo-night"][data-glass] {
+      --md-text: #c8d3f5;
+      --md-text-2: #acb8e0;
+      --md-text-3: #97a5cf;
+      --md-accent: #7aa2f7;
+      --md-selected-bar: #7aa2f7;
+      --md-star: #fbbf24;
+    }
+
+    .md-ambient-backdrop {
+      display: none !important;
+    }
+
+    .md-ambient-shell {
+      background: var(--md-bg) !important;
+    }
+
+    .md-glass-pill,
+    .md-island-bar {
+      background-color: var(--md-surface) !important;
+      background-image: none !important;
+      border-color: var(--md-border) !important;
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+      box-shadow: none !important;
+    }
+
+    .md-glass-sidebar,
+    .md-island-sidebar {
+      background-color: var(--md-sidebar) !important;
+      background-image: none !important;
+      border-color: var(--md-border) !important;
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+      box-shadow: none !important;
+    }
+
+    .md-island-list {
+      background-color: var(--md-list) !important;
+      background-image: none !important;
+      border-color: var(--md-border) !important;
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+      box-shadow: none !important;
+    }
+
+    .md-island-reader {
+      background-color: var(--md-surface) !important;
+      background-image: none !important;
+      border-color: var(--md-border) !important;
+      -webkit-backdrop-filter: none !important;
+      backdrop-filter: none !important;
+      box-shadow: none !important;
+    }
   }
 
-  .md-ambient-shell {
-    background: var(--md-bg) !important;
+  @media (prefers-contrast: more) {
+    :root,
+    html[data-scheme="light"],
+    html[data-scheme="dark"],
+    html.dark,
+    html[data-glass="liquid"],
+    html[data-glass="crystal"],
+    html[data-glass="mica"],
+    html[data-scheme="dark"][data-glass="crystal"],
+    html.dark[data-glass="crystal"],
+    html[data-scheme="dark"][data-glass="mica"],
+    html.dark[data-glass="mica"] {
+      --md-alpha-bar: 0.92;
+      --md-alpha-side: 0.94;
+      --md-alpha-list: 0.95;
+      --md-alpha-reader: 0.97;
+      --md-alpha-sel: 0.94;
+      --md-alpha-hover: 0.92;
+      --md-alpha-input: 0.96;
+      --md-alpha-footer: 0.96;
+    }
+
+    :root,
+    html[data-scheme="light"],
+    html[data-scheme="light"][data-glass="crystal"] {
+      --md-border: #8b8b96;
+      --md-border-soft: #b2b2bc;
+      --md-separator: rgba(24, 24, 27, 0.55);
+      --md-glass-border: rgba(24, 24, 27, 0.5);
+    }
+
+    html[data-scheme="dark"],
+    html.dark,
+    html[data-scheme="dark"][data-glass="crystal"],
+    html.dark[data-glass="crystal"] {
+      --md-border: #768091;
+      --md-border-soft: #525b6b;
+      --md-separator: rgba(241, 245, 249, 0.45);
+      --md-glass-border: rgba(241, 245, 249, 0.5);
+    }
   }
 
-  .md-glass-bar,
-  .md-glass-sidebar,
-  .md-glass-panel,
-  .md-glass-pill,
-  .md-island-bar,
-  .md-island-sidebar {
-    background-color: var(--md-elevated) !important;
-    border-color: var(--md-border) !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-    box-shadow: var(--md-shadow-popover);
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
-
-  .md-island-list {
-    background-color: var(--md-list) !important;
-    border-color: var(--md-border) !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-    box-shadow: none;
-  }
-
-  .md-island-reader {
-    background-color: var(--md-surface) !important;
-    border-color: var(--md-border) !important;
-    -webkit-backdrop-filter: none !important;
-    backdrop-filter: none !important;
-    box-shadow: none;
-  }
-}
-
-@media (prefers-contrast: more) {
-  :root,
-  html[data-scheme="light"] {
-    --md-border: #8b8b96;
-    --md-border-soft: #b2b2bc;
-    --md-separator: rgba(24, 24, 27, 0.55);
-    --md-glass-border: rgba(24, 24, 27, 0.45);
-  }
-
-  html[data-scheme="dark"],
-  html.dark {
-    --md-border: #768091;
-    --md-border-soft: #525b6b;
-    --md-separator: rgba(241, 245, 249, 0.45);
-    --md-glass-border: rgba(241, 245, 249, 0.4);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.01ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.01ms !important;
-    scroll-behavior: auto !important;
-  }
-}
-
-/* Subtle desktop scrollbars */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(128, 128, 140, 0.25);
-  border-radius: 9999px;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(128, 128, 140, 0.45);
 }

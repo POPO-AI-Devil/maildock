@@ -115,16 +115,17 @@ components:
 
 ## Overview
 
-**Creative North Star: "Liquid Glass Soft Ambient Islands" (v2.2.0)**
+**Creative North Star: "Crystal & Liquid Glass 2.0 Soft Ambient Islands" (v2.3.0)**
 
-Maildock is an **Operate-mode** multi-pane security-first email workbench for managing multiple mailboxes (163, Gmail, QQ, iCloud, Outlook, corporate IMAP/SMTP) in a single distraction-free interface. Familiarity, legibility, and zero-mistake ergonomics take priority over decorative novelty: the chrome floats gently over a calm ambient backdrop so senders, subjects, account badges, and message bodies command immediate attention.
+Maildock is an **Operate-mode** multi-pane security-first email workbench for managing multiple mailboxes (163, Gmail, QQ, iCloud, Outlook, corporate IMAP/SMTP) in a single distraction-free interface. Familiarity, legibility, and zero-mistake ergonomics take priority over decorative novelty: the chrome floats gently over a scheme-adaptive ambient backdrop so senders, subjects, account badges, and message bodies command immediate attention.
 
 Visual identity is anchored by three deliberate constants that survive every theme switch: the fixed Apple-blue Squircle brand mark (`BrandLogo.tsx` and `icon.svg`), **6 curated Apple-style themes (4 featured light + 2 classic dark)** with zero-FOUC early boot and seamless legacy migration, and 7 anti-collision account badge palettes that prevent replying from the wrong mailbox.
 
 **Key Characteristics:**
 - **Operate-Mode Precision**: High-signal three-pane desktop split view (`Sidebar` + `MessageListPane` + `MessageReaderPane`) with crisp keyboard navigation, tabular counts, and instant state feedback.
-- **Plan 1 Liquid Glass Soft Ambient Islands + 3-Tier Glass Modes**: Users switch effortlessly between `liquid` (default soft ambient canvas + translucent floating islands), `mica` (deeper frosted blur), and `solid` (pure opaque surfaces), with automatic solid degradation under `prefers-reduced-transparency: reduce`.
-- **WCAG >= 4.5:1 Across Every Theme & Material**: All 6 Apple themes are mathematically calibrated and CI-guarded across solid surfaces, Liquid Glass composited extremes, and Mica composited extremes so text, accents, destructive fills, and provider badges never drop below `4.5:1` (and star icons never drop below `3.0:1`).
+- **4-Tier Glass Material System + 4 Adaptive Ambient Backdrops**: Users switch effortlessly between `liquid` (Liquid 2.0 default with layered translucency & 4-edge specular rim), `crystal` (ultra-clear refraction with dual crystal highlight & aurora ribbon), `mica` (Mica 2.0 frosted diffusion), and `solid` (pure opaque surfaces), paired with 4 light/dark-adaptive backdrops (`aurora`, `sky`, `prism`, `nebula`), with automatic solid degradation under `prefers-reduced-transparency: reduce`.
+- **WCAG >= 4.5:1 Across Every Theme, Material & Backdrop**: All 6 Apple themes use Apple Vibrant Ink calibration in translucent modes and are CI-guarded across solid surfaces and worst-case dual-orb hotspots across `liquid`, `crystal`, and `mica` × all 4 backdrops so text, accents, destructive fills, and provider badges never drop below `4.5:1` (and star icons never drop below `3.0:1`).
+- **4-Layer GPU Cap & Zero Glass-on-Glass**: Desktop persists at most 4 `backdrop-filter` islands (Top Bar, Sidebar, Message List, Message Reader shell); interior controls use translucent `rgba()` variables without nested blur, and all popovers/modals/toasts use crisp opaque surfaces.
 - **Touch, Pointer, and Keyboard Parity**: No core action hides exclusively behind `:hover`; every interactive control meets platform hit-target minimums and displays a clear `:focus-visible` ring.
 
 ## Colors
@@ -188,22 +189,34 @@ Root `html` stays at `font-size: 100%` so browser zoom and OS Dynamic Type scale
 
 ## Elevation & Depth
 
-### Plan 1: Liquid Glass Soft Ambient Islands & 3-Tier Glass System (`data-glass`)
-Persisted in `localStorage` under `maildock.glass` and initialized synchronously in `THEME_EARLY_INIT_SCRIPT` before hydration to prevent first-paint flicker:
+### v2.3.0 4-Tier Glass Material System (`data-glass`) & 4 Adaptive Ambient Backdrops (`data-backdrop`)
+Persisted in `localStorage` under `maildock.glass` / `maildock.backdrop` (and synced to `/api/settings/preferences` outside Demo mode) and initialized synchronously in `THEME_EARLY_INIT_SCRIPT` before hydration to prevent first-paint flicker:
 
-1. **`data-glass="liquid"` (Default · Plan 1)**:
-   - **Ambient Backdrop (`AmbientBackdrop.tsx`)**: Pure CSS GPU-composited (`translate3d`, zero JS animation, `aria-hidden="true"`, `pointer-events-none`) soft gradient canvas (`--md-ambient-canvas`) with three gentle theme-calibrated radial glow orbs (`--md-ambient-orb-1..3`, `--md-ambient-orb-opacity`).
-   - **Floating Navigation & Chrome (`.md-island-bar`, `.md-island-sidebar`, `.md-glass-bar`, `.md-glass-sidebar`, `.md-glass-panel`, `.md-glass-pill`)**: Regular Liquid Glass with `backdrop-filter: blur(28px) saturate(190%)`, translucent `--md-glass-bg` / `--md-glass-surface` (~76–80%), `0.5px` `--md-glass-border`, and `inset 0 1px 0 var(--md-glass-highlight)` specular top rim.
-   - **Message List Island (`.md-island-list`)**: Light frosted glass (`--md-list-glass-bg`, ~72–73% opacity, `blur(22px) saturate(165%)`) that lets subtle ambient warmth breathe while maintaining `>= 4.5:1` text contrast.
-   - **Message Reader Island (`.md-island-reader`)**: High-clarity eye-care reading card (`--md-card-glass-bg`, ~90–91% opacity, `blur(18px) saturate(150%)`) paired with opaque sandboxed email body iframes (`tokens.surface`).
-2. **`data-glass="mica"` (Deep Frosted Mica)**:
-   - Softens ambient orb intensity (`opacity * 0.65`, `blur(92px)`) and applies deeper frosted surfaces (`--md-mica-*`, `blur(32px–40px) saturate(140%–160%)`) for calm visual immersion.
-3. **`data-glass="solid"` (Pure Solid)**:
-   - Completely hides `.md-ambient-backdrop`, resets `.md-ambient-shell` to `var(--md-bg)`, strips all `backdrop-filter`, and renders crisp opaque semantic surfaces (`--md-surface`, `--md-sidebar`, `--md-list`).
+1. **`data-glass="liquid"` (Default · Liquid 2.0)**:
+   - **Layered Translucency Gradient**: Top Bar `46% / 48%`, Sidebar `50% / 52%`, Message List `62% / 64%`, Message Reader Shell `80% / 82%` (light / dark), paired with 4-edge Specular Rim (`--md-glass-specular`), top glossy Sheen (`--md-glass-sheen`), and scheme-calibrated `backdrop-filter` (`blur(24–26px) saturate(195–200%) brightness(1.04–1.05)` light / `saturate(170–175%) brightness(0.92–0.94)` dark).
+   - **Vibrant Ink Calibration**: Translucent modes automatically elevate text, secondary, tertiary, accent, and star tokens per theme to guarantee WCAG `>= 4.5:1` (and `>= 3.0:1` for star icons) over worst-case ribbon + dual-orb + filter + sheen hotspots.
+   - **Glass-Aware Interior Controls**: Search input (`--md-glass-input`), selected states (`--md-glass-selected`), hover states (`--md-glass-hover`), and quick-reply footer (`--md-reader-footer-bg`) use pure `rgba()` translucency with **zero nested `backdrop-filter`**.
+2. **`data-glass="crystal"` (Crystal Clear · Ultra-Translucent)**:
+   - **Ultra-Clear Gradient**: Top Bar `32% / 38%`, Sidebar `36% / 42%`, Message List `50% / 54%`, Message Reader Shell `72% / 74%` (light / dark), paired with dual-ring crystal refraction highlight, enhanced `.md-ambient-ribbon`, and scheme-calibrated `backdrop-filter` (`blur(20–22px) saturate(215–220%) brightness(1.06–1.08)` light / `saturate(175–180%) brightness(0.84–0.88)` dark to prevent dark-orb blowout).
+3. **`data-glass="mica"` (Mica 2.0 · Soft Frosted)**:
+   - **Calibrated Diffusion**: Top Bar `68% / 70%`, Sidebar `72% / 74%`, List `78% / 80%`, Reader Shell `88% / 90%`, `blur(26–34px) saturate(145%–165%)`, softer orb opacity (`× 0.72`, `blur(64px)`) for calm immersion without flat opacity.
+4. **`data-glass="solid"` (Pure Solid)**:
+   - Completely hides `.md-ambient-backdrop`, resets `.md-ambient-shell` to `var(--md-bg)`, strips all `backdrop-filter` / sheen, restores solid base ink tokens and solid interior control variables (`--md-surface`, `--md-sidebar`, `--md-list`, `--md-selected`, `--md-hover`).
+
+### 4 Scheme-Adaptive Ambient Backdrops (`data-backdrop`)
+- **`aurora` *(default)***: Uses each of the 6 Apple themes' native high-energy diffuse aurora orbs and ribbon.
+- **`sky`**: Morning Sky (sky blue + warm peach sunrise in light; twilight indigo + horizon glow in dark).
+- **`prism`**: Liquid Prism (cyan/violet/rose prism glow in light; deep marine cyan + aurora magenta in dark).
+- **`nebula`**: Deep Nebula (violet starlight mist in light; cosmic indigo-cyan nebula in dark).
+
+### Dual-Layer Reading Architecture & Strict 4-Layer GPU Compositing Cap
+- **Translucent Shell + Opaque Eye-Care Paper Card**: `.md-island-reader` participates in the glass hierarchy while the sandboxed HTML `iframe` (`MessageReaderPane.tsx`) remains 100% opaque `var(--md-surface)` with `12px` radius and `--md-sheet-shadow` for maximum real-world email legibility.
+- **Strict 4-Layer Desktop `backdrop-filter` Cap**: Only the 4 persistent workspace islands (`.md-island-bar`, `.md-island-sidebar`, `.md-island-list`, `.md-island-reader`) carry `backdrop-filter` on desktop. Static `.md-ambient-backdrop` uses `contain: strict` and removes `will-change: transform` from `.md-ambient-orb` (`blur(48–64px)`, zero per-frame JS/CSS animation). On mobile (`< 768px`), `.md-ambient-ribbon` is hidden and list/reader blur drops to `14px`.
+- **Zero Glass-on-Glass Overlays**: `AnchoredPopover`, `SettingsModal`, `ComposeModal`, `AccountWizardModal`, `ThemePicker`, `ShortcutsModal`, `AttachmentPreviewModal`, `RecipientChipInput`, and `UndoSendToast` all render on opaque `--md-surface` / `--md-elevated` surfaces with `--md-shadow-popover` / `--md-shadow-modal`.
 
 ### Accessibility Media Query Fallbacks & Motion
-- `@media (prefers-reduced-transparency: reduce)`: Automatically hides `.md-ambient-backdrop`, sets `.md-ambient-shell` to solid `var(--md-bg)`, and forces all `.md-glass-*` and `.md-island-*` surfaces to solid opaque fills with `backdrop-filter: none !important`.
-- `@media (prefers-contrast: more)`: Strengthens `--md-border`, `--md-border-soft`, `--md-separator`, and `--md-glass-border` in both light and dark schemes.
+- `@media (prefers-reduced-transparency: reduce)`: Automatically hides `.md-ambient-backdrop`, sets `.md-ambient-shell` to solid `var(--md-bg)`, strips all `backdrop-filter` and sheen, restores all 6 themes' solid ink tokens, and maps interior control tokens back to solid fills.
+- `@media (prefers-contrast: more)`: Forces all translucent panel alphas to `>= 0.92` across light/dark `liquid`/`crystal`/`mica` and strengthens `--md-border`, `--md-border-soft`, `--md-separator`, and `--md-glass-border` (`0.50` solid line).
 - `@media (prefers-reduced-motion: reduce)`: Collapses all animation and transition durations to `0.01ms` and disables smooth scroll.
 - **Motion Grammar**: Unified Apple damping curve `--md-ease-apple: cubic-bezier(0.32, 0.72, 0, 1)` at `0.18s–0.28s`.
 
@@ -219,9 +232,9 @@ Concentric corner geometry follows `R_outer = R_inner + padding`:
 
 ## Components
 
-- **Ambient Backdrop (`AmbientBackdrop.tsx`)**: Zero-JS GPU-composited soft diffuse canvas + 3 orbs driven purely by per-theme CSS custom properties; auto-hidden in `solid` mode and `prefers-reduced-transparency`.
-- **Glass Style Picker (`GlassStylePicker.tsx`)**: Bilingual 3-option visual card `radiogroup` (`Liquid Glass` / `Frosted Mica` / `Pure Solid`) with live CSS-token miniature previews, keyboard arrow navigation, and `44px` touch targets for `SettingsModal`.
-- **Theme Picker (`ThemePicker.tsx`)**: Grouped `Featured Light (4)` + `Classic Dark (2)` Liquid Glass popover with ambient gradient preview strips, surface/accent chips, keyboard navigation, and `44px` mobile touch targets.
+- **Ambient Backdrop (`AmbientBackdrop.tsx`)**: Zero-JS GPU-composited (`contain: strict`, no `will-change: transform`) diffuse canvas + aurora ribbon + 3 orbs driven purely by per-theme & per-backdrop CSS custom properties; auto-hidden in `solid` mode and `prefers-reduced-transparency`.
+- **Glass Style & Backdrop Picker (`GlassStylePicker.tsx`)**: Bilingual 4-tier visual card `radiogroup` (`Liquid Glass` / `Crystal Clear` / `Frosted Mica` / `Pure Solid`) in a 2×2 grid plus a 4-option `AmbientBackdropPicker` (`Soft Aurora` / `Morning Sky` / `Liquid Prism` / `Deep Nebula`) with live CSS-token previews, roving `tabIndex` keyboard navigation, `aria-disabled` focus preservation, and `44px` touch targets inside `SettingsModal`.
+- **Theme Picker (`ThemePicker.tsx`)**: Grouped `Featured Light (4)` + `Classic Dark (2)` high-contrast opaque popover (`--md-surface` + `--md-shadow-popover`, zero glass-on-glass) with ambient gradient preview strips, surface/accent chips, keyboard navigation, and `44px` mobile touch targets.
 - **Apple Grouped Inset List (`.md-inset-group`, `.md-inset-row`, `.md-inset-section-title`)**: Used across `SettingsModal` tabs on `--md-grouped`.
 - **Apple Pill Switch (`.md-switch`)**: Unified `44px × 26px` rounded pill toggle with `::before` touch target expansion.
 - **Mobile Floating Capsule Tab Bar (`MobileBottomBar.tsx`)**: Centered `min(92vw, 360px)` `28px`-radius Liquid Glass capsule with `44×44px` minimum targets.

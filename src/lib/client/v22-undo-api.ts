@@ -2,11 +2,17 @@
 
 import { apiRequest } from "@/lib/client/api";
 import type { ScheduledSendRecord } from "@/lib/v2-types";
-import type { GlassStyle, ScheduledSendKind, UndoSendSeconds } from "@/lib/v22-types";
+import type {
+  AmbientBackdropId,
+  GlassStyle,
+  ScheduledSendKind,
+  UndoSendSeconds,
+} from "@/lib/v22-types";
 
 export interface UserPreferencesDto {
   undoSendSeconds: UndoSendSeconds;
   glassStyle?: GlassStyle;
+  ambientBackdrop?: AmbientBackdropId;
   imapIdleEnabled: boolean;
   browserNotificationsEnabled: boolean;
   sseEnabled?: boolean;
@@ -62,7 +68,12 @@ export async function updatePreferencesApi(
   patch: Partial<
     Pick<
       UserPreferencesDto,
-      "undoSendSeconds" | "glassStyle" | "imapIdleEnabled" | "browserNotificationsEnabled" | "sseEnabled"
+      | "undoSendSeconds"
+      | "glassStyle"
+      | "ambientBackdrop"
+      | "imapIdleEnabled"
+      | "browserNotificationsEnabled"
+      | "sseEnabled"
     >
   >
 ): Promise<UserPreferencesDto> {

@@ -1,11 +1,24 @@
 import {
+  AMBIENT_BACKDROPS,
+  DEFAULT_AMBIENT_BACKDROP,
   DEFAULT_GLASS_STYLE,
   GLASS_STYLES,
+  parseAmbientBackdrop,
   parseGlassStyle,
+  type AmbientBackdropId,
   type GlassStyle,
 } from "./v22-types";
 
-export { DEFAULT_GLASS_STYLE, GLASS_STYLES, parseGlassStyle, type GlassStyle };
+export {
+  AMBIENT_BACKDROPS,
+  DEFAULT_AMBIENT_BACKDROP,
+  DEFAULT_GLASS_STYLE,
+  GLASS_STYLES,
+  parseAmbientBackdrop,
+  parseGlassStyle,
+  type AmbientBackdropId,
+  type GlassStyle,
+};
 
 export const THEME_IDS = [
   "paper-light",
@@ -27,6 +40,8 @@ export const LAST_DARK_THEME_STORAGE_KEY = "maildock_last_dark_theme";
 
 export const GLASS_STYLE_STORAGE_KEY = "maildock.glass";
 export const GLASS_STYLE_CHANGE_EVENT = "maildock-glass-change";
+export const AMBIENT_BACKDROP_STORAGE_KEY = "maildock.backdrop";
+export const AMBIENT_BACKDROP_CHANGE_EVENT = "maildock-backdrop-change";
 
 export const LOCALES = ["zh-CN", "en"] as const;
 export type Locale = (typeof LOCALES)[number];
@@ -57,26 +72,88 @@ export interface GlassStyleOption {
 export const GLASS_STYLE_OPTIONS: readonly GlassStyleOption[] = [
   {
     id: "liquid",
-    labelZh: "柔光液态玻璃",
+    labelZh: "液态柔光",
     labelEn: "Liquid Glass",
     badgeZh: "默认",
     badgeEn: "Default",
-    descZh: "柔和漫反射底布 + 通透悬浮岛屿 + 高清晰护眼阅读卡",
-    descEn: "Soft ambient canvas, translucent floating islands, high-clarity reader card",
+    descZh: "通透悬浮岛屿 + 四向镜面亮边 + 护眼精装信纸阅读卡",
+    descEn: "Translucent floating islands, 4-edge specular rim, eye-care reading sheet",
+  },
+  {
+    id: "crystal",
+    labelZh: "冰晶超透",
+    labelEn: "Crystal Clear",
+    badgeZh: "超透",
+    badgeEn: "Ultra Clear",
+    descZh: "极致通透折射 + 双环水晶高光 + 极光丝带，动态透光提升 9×",
+    descEn: "Ultra-clear refraction, dual crystal rim & aurora ribbon (9× translucency)",
   },
   {
     id: "mica",
-    labelZh: "深邃磨砂",
+    labelZh: "柔雾微透",
     labelEn: "Frosted Mica",
-    descZh: "更深一层的半透明磨砂沉浸感，柔和柔焦降低背景干扰",
-    descEn: "Deeper frosted blur with muted ambient glow for calm focus",
+    descZh: "柔和柔焦磨砂质感，适度提透同时降低背景视觉干扰",
+    descEn: "Soft frosted blur with gentle light diffusion for calm focus",
   },
   {
     id: "solid",
     labelZh: "极简纯色",
     labelEn: "Pure Solid",
-    descZh: "关闭漫反射光斑与半透明效果，回归极致纯净实色界面",
-    descEn: "Disables ambient glow and translucency for crisp opaque surfaces",
+    descZh: "关闭漫反射光景与半透明效果，回归零模糊纯净实色界面",
+    descEn: "Disables ambient backdrop and blur for crisp opaque surfaces",
+  },
+] as const;
+
+export interface AmbientBackdropOption {
+  id: AmbientBackdropId;
+  labelZh: string;
+  labelEn: string;
+  badgeZh?: string;
+  badgeEn?: string;
+  descZh: string;
+  descEn: string;
+  previewLight: [string, string, string];
+  previewDark: [string, string, string];
+}
+
+export const AMBIENT_BACKDROP_OPTIONS: readonly AmbientBackdropOption[] = [
+  {
+    id: "aurora",
+    labelZh: "柔和极光",
+    labelEn: "Soft Aurora",
+    badgeZh: "默认",
+    badgeEn: "Default",
+    descZh: "跟随当前 Apple 主题原生极光色系",
+    descEn: "Follows the active Apple theme native aurora palette",
+    previewLight: ["#60a5fa", "#a78bfa", "#38bdf8"],
+    previewDark: ["#1c66c6", "#127e98", "#4e3cae"],
+  },
+  {
+    id: "sky",
+    labelZh: "清晨晴空",
+    labelEn: "Morning Sky",
+    descZh: "浅色天蓝蜜桃晨曦 · 深色暮光晴空暖霞",
+    descEn: "Sky blue & peach sunrise in light · twilight glow in dark",
+    previewLight: ["#60a5fa", "#eef6ff", "#fdba74"],
+    previewDark: ["#2270d0", "#0e1a32", "#b05634"],
+  },
+  {
+    id: "prism",
+    labelZh: "液态虹彩",
+    labelEn: "Liquid Prism",
+    descZh: "浅色青紫玫棱镜柔光 · 深色深海极光紫红",
+    descEn: "Cyan, violet & rose prism glow · deep marine aurora in dark",
+    previewLight: ["#38bdf8", "#c084fc", "#f472b6"],
+    previewDark: ["#1686b0", "#8038c6", "#b23476"],
+  },
+  {
+    id: "nebula",
+    labelZh: "深空星云",
+    labelEn: "Deep Nebula",
+    descZh: "浅色星云紫雾 · 深色高能量宇宙靛青星云",
+    descEn: "Violet starlight mist in light · cosmic indigo nebula in dark",
+    previewLight: ["#818cf8", "#c4b5fd", "#60a5fa"],
+    previewDark: ["#3e52d0", "#7a34c0", "#147ab0"],
   },
 ] as const;
 
@@ -500,12 +577,27 @@ export function applyGlassStyleToDocument(style: GlassStyle): void {
   document.documentElement.dataset.glass = parseGlassStyle(style);
 }
 
-export function setMaildockGlassStyle(next: GlassStyle): GlassStyle {
+export interface PreferenceWriteOptions {
+  /** When false, updates DOM and in-memory state without writing to localStorage. Defaults to true. */
+  persist?: boolean;
+  /** When true together with persist: false, removes the key from localStorage on rollback. */
+  clearStorage?: boolean;
+}
+
+export function setMaildockGlassStyle(
+  next: GlassStyle,
+  options?: PreferenceWriteOptions
+): GlassStyle {
   const safe = parseGlassStyle(next);
+  const persist = options?.persist ?? true;
   inMemoryGlassStyleFallback = safe;
   if (typeof window !== "undefined") {
     try {
-      window.localStorage.setItem(GLASS_STYLE_STORAGE_KEY, safe);
+      if (persist) {
+        window.localStorage.setItem(GLASS_STYLE_STORAGE_KEY, safe);
+      } else if (options?.clearStorage) {
+        window.localStorage.removeItem(GLASS_STYLE_STORAGE_KEY);
+      }
     } catch {
       // Ignore storage quota or strict privacy errors; keep in-memory fallback
     }
@@ -530,10 +622,73 @@ export function subscribeGlassStyle(callback: () => void): () => void {
   };
 }
 
+let inMemoryAmbientBackdropFallback: AmbientBackdropId = DEFAULT_AMBIENT_BACKDROP;
+
+export function resetAmbientBackdropFallbackForTest(): void {
+  inMemoryAmbientBackdropFallback = DEFAULT_AMBIENT_BACKDROP;
+}
+
+export function readAmbientBackdrop(): AmbientBackdropId {
+  if (typeof window === "undefined") return DEFAULT_AMBIENT_BACKDROP;
+  try {
+    const raw = window.localStorage.getItem(AMBIENT_BACKDROP_STORAGE_KEY);
+    if (raw === null) return inMemoryAmbientBackdropFallback;
+    const parsed = parseAmbientBackdrop(raw);
+    inMemoryAmbientBackdropFallback = parsed;
+    return parsed;
+  } catch {
+    return inMemoryAmbientBackdropFallback;
+  }
+}
+
+export function applyAmbientBackdrop(backdrop: AmbientBackdropId): void {
+  if (typeof document === "undefined") return;
+  document.documentElement.dataset.backdrop = parseAmbientBackdrop(backdrop);
+}
+
+export function setMaildockAmbientBackdrop(
+  next: AmbientBackdropId,
+  options?: PreferenceWriteOptions
+): AmbientBackdropId {
+  const safe = parseAmbientBackdrop(next);
+  const persist = options?.persist ?? true;
+  inMemoryAmbientBackdropFallback = safe;
+  if (typeof window !== "undefined") {
+    try {
+      if (persist) {
+        window.localStorage.setItem(AMBIENT_BACKDROP_STORAGE_KEY, safe);
+      } else if (options?.clearStorage) {
+        window.localStorage.removeItem(AMBIENT_BACKDROP_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage quota or strict privacy errors; keep in-memory fallback
+    }
+    applyAmbientBackdrop(safe);
+    window.dispatchEvent(new Event(AMBIENT_BACKDROP_CHANGE_EVENT));
+  } else {
+    applyAmbientBackdrop(safe);
+  }
+  return safe;
+}
+
+export function subscribeAmbientBackdrop(callback: () => void): () => void {
+  if (typeof window === "undefined") return () => undefined;
+  const onStorage = (e: StorageEvent) => {
+    if (!e.key || e.key === AMBIENT_BACKDROP_STORAGE_KEY) callback();
+  };
+  window.addEventListener("storage", onStorage);
+  window.addEventListener(AMBIENT_BACKDROP_CHANGE_EVENT, callback);
+  return () => {
+    window.removeEventListener("storage", onStorage);
+    window.removeEventListener(AMBIENT_BACKDROP_CHANGE_EVENT, callback);
+  };
+}
+
 /**
  * Static, CSP-safe early initialization script executed before hydration in RootLayout.
  * Strictly allowlists the 6 Apple themes, seamlessly migrates legacy theme IDs
  * (light, dark, catppuccin-latte, catppuccin-mocha, everforest-dark), and applies
- * theme, scheme, locale, density, and glass style to <html> before first paint.
+ * theme, scheme, locale, density, glass style (solid/liquid/mica/crystal), and
+ * ambient backdrop (aurora/sky/prism/nebula) to <html> before first paint.
  */
-export const THEME_EARLY_INIT_SCRIPT = `(function(){try{var v={"paper-light":"light","rose-pine-dawn":"light","arc-frost":"light","apple-mint":"light","graphite-dark":"dark","tokyo-night":"dark"},m={"light":"paper-light","dark":"graphite-dark","catppuccin-latte":"apple-mint","catppuccin-mocha":"tokyo-night","everforest-dark":"graphite-dark"},r=localStorage.getItem("maildock_theme"),c=Object.prototype.hasOwnProperty.call(m,r)?m[r]:r,t=Object.prototype.hasOwnProperty.call(v,c)?c:"paper-light",s=Object.prototype.hasOwnProperty.call(v,t)?v[t]:"light",e=document.documentElement;e.dataset.theme=t;e.dataset.scheme=s;e.style.colorScheme=s;e.classList.toggle("dark",s==="dark");var l=localStorage.getItem("maildock_locale");e.lang=(l==="en"||l==="zh-CN")?l:"zh-CN";var d=localStorage.getItem("maildock_density");e.dataset.density=(d==="compact"||d==="comfortable"||d==="relaxed")?d:"comfortable";var g=localStorage.getItem("maildock.glass");e.dataset.glass=(g==="solid"||g==="liquid"||g==="mica")?g:"liquid";if(Object.prototype.hasOwnProperty.call(m,r)){try{localStorage.setItem("maildock_theme",t)}catch(b){}}}catch(a){}})();`;
+export const THEME_EARLY_INIT_SCRIPT = `(function(){try{var v={"paper-light":"light","rose-pine-dawn":"light","arc-frost":"light","apple-mint":"light","graphite-dark":"dark","tokyo-night":"dark"},m={"light":"paper-light","dark":"graphite-dark","catppuccin-latte":"apple-mint","catppuccin-mocha":"tokyo-night","everforest-dark":"graphite-dark"},r=localStorage.getItem("maildock_theme"),c=Object.prototype.hasOwnProperty.call(m,r)?m[r]:r,t=Object.prototype.hasOwnProperty.call(v,c)?c:"paper-light",s=Object.prototype.hasOwnProperty.call(v,t)?v[t]:"light",e=document.documentElement;e.dataset.theme=t;e.dataset.scheme=s;e.style.colorScheme=s;e.classList.toggle("dark",s==="dark");var l=localStorage.getItem("maildock_locale");e.lang=(l==="en"||l==="zh-CN")?l:"zh-CN";var d=localStorage.getItem("maildock_density");e.dataset.density=(d==="compact"||d==="comfortable"||d==="relaxed")?d:"comfortable";var g=localStorage.getItem("maildock.glass");e.dataset.glass=(g==="solid"||g==="liquid"||g==="mica"||g==="crystal")?g:"liquid";var p=localStorage.getItem("maildock.backdrop");e.dataset.backdrop=(p==="aurora"||p==="sky"||p==="prism"||p==="nebula")?p:"aurora";if(Object.prototype.hasOwnProperty.call(m,r)){try{localStorage.setItem("maildock_theme",t)}catch(b){}}}catch(a){}})();`;

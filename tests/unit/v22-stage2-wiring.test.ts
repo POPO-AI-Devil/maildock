@@ -696,7 +696,7 @@ describe("Maildock v2.2.0 Stage 2 Unified Workbench Wiring", () => {
       );
       expect(getRes.status).toBe(200);
       const loaded = (await getRes.json()) as { glassStyle: string; sseEnabled: boolean };
-      expect(loaded.glassStyle).toBe("mica");
+      expect(loaded.glassStyle).toBe("crystal");
       expect(loaded.sseEnabled).toBe(true);
 
       // Symmetrical zh-CN / en i18n keys, unused quickThemeLabel removed (L5), and total 4MB wording (N6)

@@ -201,14 +201,14 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
         />
       </button>
 
-      {/* Liquid Glass Theme Popover */}
+      {/* High-Contrast Opaque Theme Popover (Zero Glass-on-Glass) */}
       {open && (
         <div
           id={menuId}
           role="menu"
           aria-label={tr("theme.menuTitle")}
           style={{ boxShadow: "var(--md-shadow-popover)" }}
-          className="md-glass-panel absolute right-0 top-full z-50 mt-2 w-[316px] rounded-[22px] border border-[var(--md-border)] p-3 sm:w-[344px]"
+          className="absolute right-0 top-full z-50 mt-2 w-[316px] rounded-[22px] border border-[var(--md-border)] bg-[var(--md-surface)] p-3 sm:w-[344px]"
         >
           <div className="mb-2 flex items-center justify-between border-b border-[var(--md-border-soft)] pb-2">
             <div className="flex items-center gap-1.5">
