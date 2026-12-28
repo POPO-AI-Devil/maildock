@@ -353,7 +353,7 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(loginSrc).toContain("<ThemePicker");
   });
 
-  it("enforces Plan B Apple Mail minimal topbar, single-row list header, streamlined reader toolbar, and unified popover coordination", () => {
+  it("enforces Plan B Apple Mail minimal topbar, single-row list header, streamlined reader toolbar, and unified portal popover coordination", () => {
     const workspaceSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/MaildockWorkspace.tsx"),
       "utf8"
@@ -364,6 +364,10 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     );
     const readerSrc = fs.readFileSync(
       path.resolve(process.cwd(), "src/components/MessageReaderPane.tsx"),
+      "utf8"
+    );
+    const popoverSrc = fs.readFileSync(
+      path.resolve(process.cwd(), "src/components/AnchoredPopover.tsx"),
       "utf8"
     );
     const iconsSrc = fs.readFileSync(
@@ -383,22 +387,40 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(iconsSrc).toContain("export function MoreHorizontalIcon");
     expect(iconsSrc).toContain("export function FilterIcon");
 
-    // 2. Topbar: no duplicate ONLINE/LOCAL header badge, no compose text "(C)" inside button,
-    //    tablet-only drawer button, single shared popover state, and right-aligned account menu
+    // 2. AnchoredPopover: Portal to document.body at z-40 (above MobileBottomBar z-30),
+    //    solid high-contrast surface (no glass-on-glass), dynamic getBoundingClientRect positioning,
+    //    pointerdown outside click, Escape focus restoration
+    expect(popoverSrc).toContain("createPortal(");
+    expect(popoverSrc).toContain("document.body");
+    expect(popoverSrc).toContain("fixed z-40");
+    expect(popoverSrc).toContain("bg-[var(--md-surface)]");
+    expect(popoverSrc).not.toContain("md-glass-panel");
+    expect(popoverSrc).not.toContain("backdrop-blur");
+    expect(popoverSrc).toContain("getBoundingClientRect()");
+    expect(popoverSrc).toContain("overflow-y-auto");
+    expect(popoverSrc).toContain('"pointerdown"');
+    expect(popoverSrc).not.toContain('"mousedown"');
+    expect(popoverSrc).toContain("triggerRef.current?.focus()");
+
+    // 3. Topbar: no duplicate ONLINE/LOCAL header badge, no compose text "(C)" inside button,
+    //    tablet-only 44x44 drawer button, no glass-on-glass inside header, emoji-safe initial
     const headerMatch = workspaceSrc.match(/<header[\s\S]*?<\/header>/);
     expect(headerMatch).not.toBeNull();
     const headerSrc = headerMatch![0];
     expect(headerSrc).not.toContain('initialAuthMode === "online" ? "ONLINE" : "LOCAL"');
     expect(headerSrc).not.toContain('<span>{tr("workspace.composeBtn")}</span>');
+    expect(headerSrc).not.toContain("md-glass-panel");
+    expect(headerSrc).toContain("<AnchoredPopover");
     expect(headerSrc).toContain('title={tr("workspace.composeBtn")}');
     expect(headerSrc).toContain('aria-label={tr("workspace.composeLabel")}');
+    expect(headerSrc).toContain("min-h-[44px] min-w-[44px]");
     expect(headerSrc).toContain("md:inline-flex lg:hidden");
     expect(headerSrc).toContain('role="menu"');
-    expect(headerSrc).toContain("right-0 top-full");
     expect(headerSrc).toContain('tr("workspace.securityCenter")');
     expect(headerSrc).toContain('tr("workspace.manageAccounts")');
     expect(headerSrc).toContain('tr("workspace.shortcutsLabel")');
     expect(headerSrc).toContain("var(--md-danger-text)");
+    expect(workspaceSrc).toContain("Array.from(userDisplayName)[0]");
 
     // Desktop sidebar no longer duplicates the Settings button (unified in top-right menu & , shortcut)
     const asideMatch = workspaceSrc.match(/<aside[\s\S]*?<\/aside>/);
@@ -407,9 +429,10 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(asideMatch![0]).not.toContain("<kbd");
     expect(mobileDrawerSrc).not.toContain("<kbd");
 
-    // Coordinated single-popover state + Escape / click-outside handling
+    // Coordinated single-popover state + Escape + single-key shortcut suppression while popover open
     expect(workspaceSrc).toContain('"account" | "list-filter" | "reader-more" | null');
     expect(workspaceSrc).toContain("if (activePopover !== null)");
+    expect(workspaceSrc).toMatch(/drawerOpen\s*\|\|\s*activePopover !== null/);
 
     // Preserve Cmd/Ctrl + , and plain , shortcuts in workspace and documentation in ShortcutsModal
     expect(workspaceSrc).toContain(
@@ -418,23 +441,30 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     expect(workspaceSrc).toContain('if (e.key === ",")');
     expect(shortcutsSrc).toContain('keys: [","], labelKey: "shortcuts.item.comma"');
 
-    // 3. MessageListPane: single-row header + FilterIcon popover (menuitemradio + loadOlder) + bottom loadOlder
+    // 4. MessageListPane: single-row header + FilterIcon portal popover (menuitemradio + loadOlder) + bottom loadOlder
     expect(listSrc).toContain("<FilterIcon");
+    expect(listSrc).toContain("<AnchoredPopover");
+    expect(listSrc).not.toContain("md-glass-panel");
     expect(listSrc).toContain('role="menu"');
     expect(listSrc).toContain('role="menuitemradio"');
-    expect(listSrc).toContain("right-0 top-full");
+    expect(listSrc).toContain('tr("list.syncSection")');
     expect(listSrc).toContain('tr("list.activeFilterPrefix")');
     expect(listSrc).toContain('tr("list.clearFilter")');
     // loadOlder appears both in the filter/view popover and in the bottom pagination footer
     expect((listSrc.match(/tr\("list\.loadOlder"\)/g) ?? []).length).toBeGreaterThanOrEqual(2);
 
-    // 4. MessageReaderPane: zero-wrap single-row icon toolbar, no inline E/U/S/# <kbd> tags,
-    //    MoreHorizontalIcon (...) popover with snooze/move/view-mode/export, merged thread toggle
+    // 5. MessageReaderPane: zero-wrap single-row icon toolbar, no inline E/U/S/# <kbd> tags,
+    //    MoreHorizontalIcon (...) dialog popover with accessible group/radiogroup semantics, merged thread toggle
     expect(readerSrc).toContain("<MoreHorizontalIcon");
+    expect(readerSrc).toContain("<AnchoredPopover");
+    expect(readerSrc).not.toContain("md-glass-panel");
     expect(readerSrc).toContain("flex-nowrap items-center justify-between");
-    expect(readerSrc).toContain('role="menu"');
-    expect(readerSrc).toContain('role="menuitemradio"');
-    expect(readerSrc).toContain("right-0 top-full");
+    expect(readerSrc).toContain('role="dialog"');
+    expect(readerSrc).toContain('role="group"');
+    expect(readerSrc).toContain('role="radiogroup"');
+    expect(readerSrc).toContain('role="radio"');
+    expect(readerSrc).toContain('aria-label={tr("reader.snoozeCustom")}');
+    expect(readerSrc).toContain('aria-label={tr("workspace.customFolderPlaceholder")}');
     expect(readerSrc).toContain('tr("reader.safeHtmlMode")');
     expect(readerSrc).toContain('tr("reader.plainTextMode")');
     expect(readerSrc).toContain('tr("reader.exportEmlFull")');
@@ -442,7 +472,7 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
     // No inline single-letter shortcut <kbd>E</kbd>, U, S, # in reader toolbar
     expect(readerSrc).not.toMatch(/<kbd[^>]*>\s*[EUS#]\s*<\/kbd>/);
 
-    // 5. Required Plan B i18n keys are non-empty in both zh-CN and en
+    // 6. Required Plan B i18n keys are non-empty in both zh-CN and en
     const planBKeys = [
       "workspace.composeLabel",
       "workspace.accountMenuAria",
@@ -454,6 +484,7 @@ describe("Multi-Theme System, Preferences Allowlist & i18n", () => {
       "list.filterViewAria",
       "list.filterSection",
       "list.viewSection",
+      "list.syncSection",
       "list.activeFilterPrefix",
       "list.clearFilter",
       "reader.moreActions",

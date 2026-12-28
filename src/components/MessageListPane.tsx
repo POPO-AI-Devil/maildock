@@ -6,6 +6,7 @@ import { getTranslator } from "@/lib/client/i18n";
 import { useMaildockPreferences } from "@/lib/client/preferences";
 import type { Locale } from "@/lib/themes";
 import { AccountBadge } from "./AccountBadge";
+import { AnchoredPopover } from "./AnchoredPopover";
 import {
   ArchiveIcon,
   CalendarIcon,
@@ -119,7 +120,7 @@ export function MessageListPane({
   const allChecked = messages.length > 0 && messages.every((m) => checkedIds.has(m.id));
   const listScrollRef = useRef<HTMLDivElement>(null);
   const loadMoreSentinelRef = useRef<HTMLDivElement>(null);
-  const filterMenuRef = useRef<HTMLDivElement>(null);
+  const filterMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const [internalFilterOpen, setInternalFilterOpen] = useState(false);
 
   const isFilterMenuOpen = filterMenuOpen ?? internalFilterOpen;
@@ -133,29 +134,7 @@ export function MessageListPane({
     },
     [onFilterMenuOpenChange]
   );
-
-  useEffect(() => {
-    if (!isFilterMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (!filterMenuRef.current?.contains(e.target as Node)) {
-        setFilterMenuOpen(false);
-      }
-    };
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
-      if (e.key === "Escape") {
-        e.preventDefault();
-        e.stopPropagation();
-        setFilterMenuOpen(false);
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    window.addEventListener("keydown", onKeyDown, true);
-    return () => {
-      document.removeEventListener("mousedown", onPointerDown);
-      window.removeEventListener("keydown", onKeyDown, true);
-    };
-  }, [isFilterMenuOpen, setFilterMenuOpen]);
+  const closeFilterMenu = useCallback(() => setFilterMenuOpen(false), [setFilterMenuOpen]);
 
   useEffect(() => {
     if (!hasMore || loadingMore || loading || !onLoadMore) return;
@@ -186,7 +165,7 @@ export function MessageListPane({
       } w-full min-w-0 shrink-0 flex-col border-[var(--md-border)] bg-[var(--md-list)] md:w-[300px] md:border-r lg:w-[344px]`}
     >
       {/* Single-Row Minimal List Header (~46px default) + Conditional Active Filter / Batch Bars */}
-      <div className="relative z-20 border-b border-[var(--md-border)] px-3 py-1.5 md:px-3.5 md:py-2">
+      <div className="border-b border-[var(--md-border)] px-3 py-1.5 md:px-3.5 md:py-2">
         <div className="flex min-h-[30px] items-center justify-between gap-2">
           <div className="flex min-w-0 items-center gap-1.5">
             <button
@@ -224,9 +203,10 @@ export function MessageListPane({
               </button>
             )}
 
-            {/* Filter & View Popover Trigger */}
-            <div ref={filterMenuRef} className="relative">
+            {/* Filter & View Popover Trigger (Portaled to document.body at z-40) */}
+            <div className="relative">
               <button
+                ref={filterMenuTriggerRef}
                 type="button"
                 aria-haspopup="menu"
                 aria-expanded={isFilterMenuOpen}
@@ -248,34 +228,72 @@ export function MessageListPane({
                 )}
               </button>
 
-              {isFilterMenuOpen && (
-                <div
-                  role="menu"
-                  aria-label={tr("list.filterViewAria")}
-                  style={{ boxShadow: "var(--md-shadow-popover)" }}
-                  className="md-glass-panel absolute right-0 top-full z-40 mt-1.5 max-h-[calc(100vh-8rem)] w-60 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-[14px] p-1.5"
-                >
-                  {/* Filter Scope */}
-                  <div className="px-2.5 pb-1 pt-1 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
-                    {tr("list.filterSection")}
+              <AnchoredPopover
+                open={isFilterMenuOpen}
+                triggerRef={filterMenuTriggerRef}
+                onClose={closeFilterMenu}
+                role="menu"
+                ariaLabel={tr("list.filterViewAria")}
+                widthClassName="w-60"
+              >
+                {/* Filter Scope */}
+                <div className="px-2.5 pb-1 pt-1 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
+                  {tr("list.filterSection")}
+                </div>
+                <div className="space-y-0.5">
+                  {(
+                    [
+                      { id: "all", label: tr("list.filterAll") },
+                      { id: "unread", label: tr("list.filterUnread") },
+                      { id: "attachments", label: tr("list.filterAttachments") },
+                    ] as const
+                  ).map((item) => {
+                    const selected = quickFilter === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={selected}
+                        onClick={() => {
+                          onChangeQuickFilter(item.id);
+                          setFilterMenuOpen(false);
+                        }}
+                        className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
+                          selected
+                            ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
+                            : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
+                        }`}
+                      >
+                        <span>{item.label}</span>
+                        {selected && <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Group Mode */}
+                <div className="my-1 border-t border-[var(--md-border-soft)] pt-1">
+                  <div className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
+                    {tr("list.viewSection")}
                   </div>
                   <div className="space-y-0.5">
                     {(
                       [
-                        { id: "all", label: tr("list.filterAll") },
-                        { id: "unread", label: tr("list.filterUnread") },
-                        { id: "attachments", label: tr("list.filterAttachments") },
+                        { id: "thread", label: tr("list.modeThread"), icon: LayersIcon },
+                        { id: "message", label: tr("list.modeMessage"), icon: MailIcon },
                       ] as const
-                    ).map((item) => {
-                      const selected = quickFilter === item.id;
+                    ).map((mode) => {
+                      const selected = groupMode === mode.id;
+                      const ModeIcon = mode.icon;
                       return (
                         <button
-                          key={item.id}
+                          key={mode.id}
                           type="button"
                           role="menuitemradio"
                           aria-checked={selected}
                           onClick={() => {
-                            onChangeQuickFilter(item.id);
+                            onChangeGroupMode(mode.id);
                             setFilterMenuOpen(false);
                           }}
                           className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
@@ -284,83 +302,48 @@ export function MessageListPane({
                               : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
                           }`}
                         >
-                          <span>{item.label}</span>
-                          {selected && <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />}
+                          <span className="flex items-center gap-2">
+                            <ModeIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+                            <span>{mode.label}</span>
+                          </span>
+                          {selected && (
+                            <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
+                          )}
                         </button>
                       );
                     })}
                   </div>
-
-                  {/* Group Mode */}
-                  <div className="my-1 border-t border-[var(--md-border-soft)] pt-1">
-                    <div className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
-                      {tr("list.viewSection")}
-                    </div>
-                    <div className="space-y-0.5">
-                      {(
-                        [
-                          { id: "thread", label: tr("list.modeThread"), icon: LayersIcon },
-                          { id: "message", label: tr("list.modeMessage"), icon: MailIcon },
-                        ] as const
-                      ).map((mode) => {
-                        const selected = groupMode === mode.id;
-                        const ModeIcon = mode.icon;
-                        return (
-                          <button
-                            key={mode.id}
-                            type="button"
-                            role="menuitemradio"
-                            aria-checked={selected}
-                            onClick={() => {
-                              onChangeGroupMode(mode.id);
-                              setFilterMenuOpen(false);
-                            }}
-                            className={`flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] transition md:min-h-[30px] ${
-                              selected
-                                ? "bg-[var(--md-selected)] font-medium text-[var(--md-text)]"
-                                : "text-[var(--md-text)] hover:bg-[var(--md-hover)]"
-                            }`}
-                          >
-                            <span className="flex items-center gap-2">
-                              <ModeIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-                              <span>{mode.label}</span>
-                            </span>
-                            {selected && (
-                              <CheckIcon className="h-3.5 w-3.5 text-[var(--md-accent)]" />
-                            )}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Backfill Older History */}
-                  {accountsCount > 0 && onLoadOlder && (
-                    <div className="mt-1 border-t border-[var(--md-border-soft)] pt-1">
-                      <button
-                        type="button"
-                        role="menuitem"
-                        disabled={loadingOlder}
-                        title={tr("list.loadOlderTitle")}
-                        onClick={() => {
-                          setFilterMenuOpen(false);
-                          onLoadOlder();
-                        }}
-                        className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 md:min-h-[30px]"
-                      >
-                        {loadingOlder ? (
-                          <LoaderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
-                        ) : (
-                          <RefreshIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                        )}
-                        <span className="truncate">
-                          {loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}
-                        </span>
-                      </button>
-                    </div>
-                  )}
                 </div>
-              )}
+
+                {/* Backfill Older History */}
+                {accountsCount > 0 && onLoadOlder && (
+                  <div className="mt-1 border-t border-[var(--md-border-soft)] pt-1">
+                    <div className="px-2.5 pb-1 pt-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-3)]">
+                      {tr("list.syncSection")}
+                    </div>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      disabled={loadingOlder}
+                      title={tr("list.loadOlderTitle")}
+                      onClick={() => {
+                        setFilterMenuOpen(false);
+                        onLoadOlder();
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 md:min-h-[30px]"
+                    >
+                      {loadingOlder ? (
+                        <LoaderIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
+                      ) : (
+                        <RefreshIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                      )}
+                      <span className="truncate">
+                        {loadingOlder ? tr("list.loadingOlder") : tr("list.loadOlder")}
+                      </span>
+                    </button>
+                  </div>
+                )}
+              </AnchoredPopover>
             </div>
           </div>
         </div>

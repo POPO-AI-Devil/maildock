@@ -45,6 +45,7 @@ import type { MailProviderPreset } from "@/lib/presets";
 import type { ScheduledSendRecord } from "@/lib/v2-types";
 import { AccountDot } from "./AccountBadge";
 import { AccountWizardModal } from "./AccountWizardModal";
+import { AnchoredPopover } from "./AnchoredPopover";
 import { BrandLogo } from "./BrandLogo";
 import { ComposeModal, type ComposeInitialData } from "./ComposeModal";
 import {
@@ -189,10 +190,13 @@ export function MaildockWorkspace({
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const quickReplyRef = useRef<HTMLTextAreaElement>(null);
-  const accountMenuRef = useRef<HTMLDivElement>(null);
+  const accountMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const oauthHandledRef = useRef(false);
   const paginationCoordinatorRef = useRef(createPaginationRequestCoordinator());
   const accountMenuOpen = activePopover === "account";
+  const closeAccountMenu = useCallback(() => {
+    setActivePopover((prev) => (prev === "account" ? null : prev));
+  }, []);
 
   const showToast = useCallback((text: string, type: "ok" | "err" = "ok") => {
     setToast({ text, type });
@@ -432,17 +436,6 @@ export function MaildockWorkspace({
     };
   }, [buildMessageQueryParams, showToast, tr]);
 
-  useEffect(() => {
-    if (!accountMenuOpen) return;
-    const onPointerDown = (e: MouseEvent) => {
-      if (!accountMenuRef.current?.contains(e.target as Node)) {
-        setActivePopover((prev) => (prev === "account" ? null : prev));
-      }
-    };
-    document.addEventListener("mousedown", onPointerDown);
-    return () => document.removeEventListener("mousedown", onPointerDown);
-  }, [accountMenuOpen]);
-
   const openMessage = useCallback(
     async (msg: ClientMessageSummary, allowRemote = false) => {
       setActivePopover(null);
@@ -575,6 +568,7 @@ export function MaildockWorkspace({
       if (!target) return;
       try {
         if (action.trash) {
+          setActivePopover(null);
           await deleteMessageApi(target.id);
           if (!threadDetail || threadDetail.messages.length <= 1) {
             setDetail(null);
@@ -611,6 +605,7 @@ export function MaildockWorkspace({
         });
 
         if (action.archive) {
+          setActivePopover(null);
           setDetail(null);
           setThreadDetail(null);
           setSelectedId(null);
@@ -898,6 +893,7 @@ export function MaildockWorkspace({
     try {
       await batchMessagesApi(ids, action);
       if (detail && ids.includes(detail.id) && (action === "archive" || action === "moveToTrash")) {
+        setActivePopover(null);
         setDetail(null);
         setThreadDetail(null);
         setSelectedId(null);
@@ -984,7 +980,16 @@ export function MaildockWorkspace({
       }
 
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-      if (!shortcutsEnabled || isTyping || wizardOpen || composeOpen || settingsOpen || drawerOpen) return;
+      if (
+        !shortcutsEnabled ||
+        isTyping ||
+        wizardOpen ||
+        composeOpen ||
+        settingsOpen ||
+        drawerOpen ||
+        activePopover !== null
+      )
+        return;
 
       if (e.key === "?") {
         e.preventDefault();
@@ -1107,7 +1112,7 @@ export function MaildockWorkspace({
   );
 
   const userDisplayName = initialUsername?.trim() || "admin";
-  const userInitial = userDisplayName.slice(0, 1).toUpperCase();
+  const userInitial = Array.from(userDisplayName)[0]?.toUpperCase() ?? "";
 
   const syncSummaryLabel = useMemo(() => {
     if (syncing) return tr("workspace.syncing");
@@ -1163,7 +1168,7 @@ export function MaildockWorkspace({
               setDrawerOpen(true);
             }}
             aria-label={tr("mobile.openMenu")}
-            className="hidden min-h-[36px] min-w-[36px] items-center justify-center rounded-[10px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:inline-flex lg:hidden"
+            className="hidden min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:inline-flex lg:hidden"
           >
             <MenuIcon className="h-4 w-4" />
           </button>
@@ -1254,9 +1259,10 @@ export function MaildockWorkspace({
             <ComposeIcon className="h-4 w-4" />
           </button>
 
-          {/* 3. Minimal Circular Avatar / Workbench Menu Popover */}
-          <div ref={accountMenuRef} className="relative">
+          {/* 3. Minimal Circular Avatar / Workbench Menu Popover (Portaled solid surface, zero glass-on-glass) */}
+          <div className="relative">
             <button
+              ref={accountMenuTriggerRef}
               type="button"
               aria-haspopup="menu"
               aria-expanded={accountMenuOpen}
@@ -1294,144 +1300,144 @@ export function MaildockWorkspace({
               )}
             </button>
 
-            {accountMenuOpen && (
-              <div
-                role="menu"
-                aria-label={tr("workspace.accountMenuAria")}
-                style={{ boxShadow: "var(--md-shadow-popover)" }}
-                className="md-glass-panel absolute right-0 top-full z-40 mt-1.5 max-h-[calc(100vh-5rem)] w-60 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-[14px] p-1.5"
-              >
-                {/* Top Status Header */}
-                <div className="mb-1 border-b border-[var(--md-border-soft)] px-2.5 py-2">
-                  {initialAuthMode === "online" ? (
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <UserIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
-                        <span className="truncate text-[0.8125rem] font-semibold text-[var(--md-text)]">
-                          {userDisplayName}
-                        </span>
-                      </div>
-                      <div
-                        style={{ color: "var(--md-ok-text)" }}
-                        className="inline-flex items-center gap-1 text-[0.6875rem] font-medium"
-                      >
-                        <ShieldCheckIcon className="h-3 w-3 shrink-0" />
-                        <span>{tr("workspace.modeOnlineLabel")}</span>
-                      </div>
-                    </div>
-                  ) : (
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-[0.75rem] font-semibold text-[var(--md-text)]">
-                        {tr("workspace.modeLocalLabel")}
-                      </span>
-                      <span className="rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)]">
-                        LOCAL
+            <AnchoredPopover
+              open={accountMenuOpen}
+              triggerRef={accountMenuTriggerRef}
+              onClose={closeAccountMenu}
+              role="menu"
+              ariaLabel={tr("workspace.accountMenuAria")}
+              widthClassName="w-60"
+            >
+              {/* Top Status Header */}
+              <div className="mb-1 border-b border-[var(--md-border-soft)] px-2.5 py-2">
+                {initialAuthMode === "online" ? (
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <UserIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
+                      <span className="truncate text-[0.8125rem] font-semibold text-[var(--md-text)]">
+                        {userDisplayName}
                       </span>
                     </div>
-                  )}
-                </div>
-
-                {/* Group 1: Settings, Security Center (online), Manage Accounts */}
-                <div className="space-y-0.5">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActivePopover(null);
-                      setSettingsInitialTab("appearance");
-                      setSettingsOpen(true);
-                    }}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
-                  >
-                    <span className="flex items-center gap-2">
-                      <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                      <span>{tr("workspace.settings")}</span>
-                    </span>
-                    <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
-                      ,
-                    </kbd>
-                  </button>
-
-                  {initialAuthMode === "online" && (
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => {
-                        setActivePopover(null);
-                        setSettingsInitialTab("security");
-                        setSettingsOpen(true);
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                    <div
+                      style={{ color: "var(--md-ok-text)" }}
+                      className="inline-flex items-center gap-1 text-[0.6875rem] font-medium"
                     >
-                      <ShieldCheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                      <span>{tr("workspace.securityCenter")}</span>
-                    </button>
-                  )}
-
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActivePopover(null);
-                      setEditingAccount(null);
-                      setWizardOpen(true);
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
-                  >
-                    <MailIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                    <span>{tr("workspace.manageAccounts")}</span>
-                  </button>
-                </div>
-
-                {/* Group 2: Keyboard Shortcuts */}
-                <div className="my-1 border-t border-[var(--md-border-soft)] pt-1">
-                  <button
-                    type="button"
-                    role="menuitem"
-                    onClick={() => {
-                      setActivePopover(null);
-                      setShortcutsOpen(true);
-                    }}
-                    className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
-                  >
-                    <span className="flex items-center gap-2">
-                      <KeyboardIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
-                      <span>{tr("workspace.shortcutsLabel")}</span>
+                      <ShieldCheckIcon className="h-3 w-3 shrink-0" />
+                      <span>{tr("workspace.modeOnlineLabel")}</span>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[0.75rem] font-semibold text-[var(--md-text)]">
+                      {tr("workspace.modeLocalLabel")}
                     </span>
-                    <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-surface)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
-                      ?
-                    </kbd>
-                  </button>
-                </div>
-
-                {/* Group 3: Sign Out (Online only, separated destructive action) */}
-                {initialAuthMode === "online" && (
-                  <div className="mt-1 border-t border-[var(--md-border-soft)] pt-1">
-                    <button
-                      type="button"
-                      role="menuitem"
-                      disabled={loggingOut}
-                      onClick={() => {
-                        if (loggingOut) return;
-                        setActivePopover(null);
-                        setLoggingOut(true);
-                        void logoutApi()
-                          .catch(() => undefined)
-                          .finally(() => {
-                            router.replace("/login");
-                            router.refresh();
-                          });
-                      }}
-                      style={{ color: "var(--md-danger-text)" }}
-                      className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] font-medium transition hover:bg-[var(--md-danger-bg)] disabled:opacity-50 md:min-h-[32px]"
-                    >
-                      <LogOutIcon className="h-3.5 w-3.5 shrink-0" />
-                      <span>{loggingOut ? tr("workspace.loggingOut") : tr("workspace.logout")}</span>
-                    </button>
+                    <span className="rounded-full border border-[var(--md-border)] bg-[var(--md-surface-2)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)]">
+                      LOCAL
+                    </span>
                   </div>
                 )}
               </div>
-            )}
+
+              {/* Group 1: Settings, Security Center (online), Manage Accounts */}
+              <div className="space-y-0.5">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setSettingsInitialTab("appearance");
+                    setSettingsOpen(true);
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                >
+                  <span className="flex items-center gap-2">
+                    <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                    <span>{tr("workspace.settings")}</span>
+                  </span>
+                  <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
+                    ,
+                  </kbd>
+                </button>
+
+                {initialAuthMode === "online" && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setActivePopover(null);
+                      setSettingsInitialTab("security");
+                      setSettingsOpen(true);
+                    }}
+                    className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                  >
+                    <ShieldCheckIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                    <span>{tr("workspace.securityCenter")}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setEditingAccount(null);
+                    setWizardOpen(true);
+                  }}
+                  className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                >
+                  <MailIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                  <span>{tr("workspace.manageAccounts")}</span>
+                </button>
+              </div>
+
+              {/* Group 2: Keyboard Shortcuts */}
+              <div className="my-1 border-t border-[var(--md-border-soft)] pt-1">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setActivePopover(null);
+                    setShortcutsOpen(true);
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-between gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] text-[var(--md-text)] transition hover:bg-[var(--md-hover)] md:min-h-[32px]"
+                >
+                  <span className="flex items-center gap-2">
+                    <KeyboardIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-2)]" />
+                    <span>{tr("workspace.shortcutsLabel")}</span>
+                  </span>
+                  <kbd className="rounded border border-[var(--md-border)] bg-[var(--md-surface-2)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
+                    ?
+                  </kbd>
+                </button>
+              </div>
+
+              {/* Group 3: Sign Out (Online only, separated destructive action) */}
+              {initialAuthMode === "online" && (
+                <div className="mt-1 border-t border-[var(--md-border-soft)] pt-1">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={loggingOut}
+                    onClick={() => {
+                      if (loggingOut) return;
+                      setActivePopover(null);
+                      setLoggingOut(true);
+                      void logoutApi()
+                        .catch(() => undefined)
+                        .finally(() => {
+                          router.replace("/login");
+                          router.refresh();
+                        });
+                    }}
+                    style={{ color: "var(--md-danger-text)" }}
+                    className="flex min-h-[44px] w-full items-center gap-2 rounded-[10px] px-2.5 py-1.5 text-left text-[0.75rem] font-medium transition hover:bg-[var(--md-danger-bg)] disabled:opacity-50 md:min-h-[32px]"
+                  >
+                    <LogOutIcon className="h-3.5 w-3.5 shrink-0" />
+                    <span>{loggingOut ? tr("workspace.loggingOut") : tr("workspace.logout")}</span>
+                  </button>
+                </div>
+              )}
+            </AnchoredPopover>
           </div>
         </div>
       </header>
@@ -1480,6 +1486,7 @@ export function MaildockWorkspace({
                     key={item.id}
                     type="button"
                     onClick={() => {
+                      setActivePopover(null);
                       setActiveCustomFolder(null);
                       setActiveFolder(item.id);
                       if (item.id === "inbox") setActiveAccountId(null);
@@ -1579,7 +1586,10 @@ export function MaildockWorkspace({
                       >
                         <button
                           type="button"
-                          onClick={() => setActiveCustomFolder(folder.name)}
+                          onClick={() => {
+                            setActivePopover(null);
+                            setActiveCustomFolder(folder.name);
+                          }}
                           className="flex min-w-0 flex-1 items-center gap-2 text-left"
                         >
                           <FolderIcon
@@ -1660,7 +1670,10 @@ export function MaildockWorkspace({
                       >
                         <button
                           type="button"
-                          onClick={() => setActiveAccountId(selected ? null : acc.id)}
+                          onClick={() => {
+                            setActivePopover(null);
+                            setActiveAccountId(selected ? null : acc.id);
+                          }}
                           className="flex min-w-0 flex-1 items-center gap-2 text-left"
                           title={acc.lastError || acc.email}
                         >
@@ -1821,13 +1834,18 @@ export function MaildockWorkspace({
               open ? "list-filter" : prev === "list-filter" ? null : prev
             )
           }
-          onClearAccountFilter={() => setActiveAccountId(null)}
+          onClearAccountFilter={() => {
+            setActivePopover(null);
+            setActiveAccountId(null);
+          }}
           onOpenWizard={() => {
+            setActivePopover(null);
             setEditingAccount(null);
             setWizardOpen(true);
           }}
           onChangeQuickFilter={setQuickFilter}
           onChangeGroupMode={(mode) => {
+            setActivePopover(null);
             setGroupMode(mode);
             setDetail(null);
             setThreadDetail(null);
@@ -1872,7 +1890,10 @@ export function MaildockWorkspace({
               open ? "reader-more" : prev === "reader-more" ? null : prev
             )
           }
-          onBackToList={() => setMobilePane("list")}
+          onBackToList={() => {
+            setActivePopover(null);
+            setMobilePane("list");
+          }}
           onNotify={showToast}
           onChangeQuickReply={setQuickReplyText}
           onSendQuickReply={() => void handleSendQuickReply()}
@@ -1899,12 +1920,14 @@ export function MaildockWorkspace({
           inboxUnread={folderCounts.inboxUnread}
           drawerOpen={drawerOpen}
           onSelectInbox={() => {
+            setActivePopover(null);
             setActiveCustomFolder(null);
             setActiveFolder("inbox");
             setActiveAccountId(null);
             setMobilePane("list");
           }}
           onSelectStarred={() => {
+            setActivePopover(null);
             setActiveCustomFolder(null);
             setActiveFolder("starred");
             setMobilePane("list");
@@ -1947,12 +1970,14 @@ export function MaildockWorkspace({
         accounts={accounts}
         isDark={isDark}
         onSelectFolder={(id) => {
+          setActivePopover(null);
           setActiveCustomFolder(null);
           setActiveFolder(id);
           if (id === "inbox") setActiveAccountId(null);
           setMobilePane("list");
         }}
         onSelectAccount={(accountId) => {
+          setActivePopover(null);
           setActiveAccountId(accountId);
           setMobilePane("list");
         }}
