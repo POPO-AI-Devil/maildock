@@ -601,7 +601,7 @@ sequenceDiagram
 
     User->>Iframe: 挂载 src="/api/messages/[id]/body?allowRemote=0"
     Iframe->>BodyAPI: 请求隔离 HTML 文档
-    BodyAPI-->>Iframe: 返回 HTML + 独立响应头 (XFO: SAMEORIGIN · CSP: script-src 'none'; connect-src 'none')
+    BodyAPI-->>Iframe: 返回 HTML + 独立响应头 (XFO: SAMEORIGIN · CSP: script-src 'none', connect-src 'none')
 
     opt 用户主动点击「加载此封图片」
         User->>DetailAPI: GET /api/messages/[id]?allowRemote=1
@@ -644,7 +644,7 @@ sequenceDiagram
             RL-->>Browser: 401 认证失败 (若仅缺 TOTP 返回需验证码提示)
         else 验证成功
             RL->>DB: 写入 sessions (HMAC-SHA256 哈希) 与成功审计日志
-            AuthAPI-->>Browser: 200 OK + Set-Cookie: maildock_session (HttpOnly; SameSite=Lax; Secure; Max-Age=7d)
+            AuthAPI-->>Browser: 200 OK + Set-Cookie: maildock_session (HttpOnly, SameSite=Lax, Secure, Max-Age=7d)
         end
     end
 ```
