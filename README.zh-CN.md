@@ -12,23 +12,23 @@
 [English](README.md) | **简体中文**
 
 <p align="center">
-  <img src="docs/screenshots/desktop-light.png" alt="Maildock v2.1.0 桌面工作台（极简纸感浅色主题）：Apple HIG 三栏布局、单行极简工具栏、可折叠侧栏、20G 轻量存储条与招行账单智能识别卡片" width="100%" />
+  <img src="docs/screenshots/desktop-light.png" alt="Maildock v2.2.0 桌面工作台（晴空浅白 · 柔光液态玻璃岛屿）：悬浮圆角岛屿、漫反射柔光底布、单行极简工具栏、可折叠侧栏与招行账单智能识别卡片" width="100%" />
 </p>
 
 <table>
   <tr>
     <td width="73%" valign="top">
-      <img src="docs/screenshots/desktop-dark.png" alt="Maildock v2.1.0 桌面工作台（护眼石墨深色主题）：WCAG AA 高对比度深色界面与 .ics 日程邀请卡片" width="100%" />
-      <p align="center"><sub><strong>桌面深色（护眼石墨）</strong> — 高对比度深色三栏、.ics 日程卡片与安全沙箱阅读器</sub></p>
+      <img src="docs/screenshots/desktop-dark.png" alt="Maildock v2.2.0 桌面工作台（石墨深空 · 柔光液态玻璃岛屿）：WCAG AA 高对比度深色岛屿层次与 .ics 日程邀请卡片" width="100%" />
+      <p align="center"><sub><strong>桌面深色（石墨深空）</strong> — 深色柔光液态玻璃岛屿、.ics 日程卡片与安全沙箱阅读器</sub></p>
     </td>
     <td width="27%" valign="top">
-      <img src="docs/screenshots/mobile-ios.png" alt="Maildock v2.1.0 移动端视图：iOS 26 悬浮胶囊毛玻璃底栏与单行极简列表头" width="100%" />
-      <p align="center"><sub><strong>移动端安全 PWA</strong> — iOS 26 悬浮胶囊毛玻璃底栏</sub></p>
+      <img src="docs/screenshots/mobile-ios.png" alt="Maildock v2.2.0 移动端视图：Liquid Glass 悬浮胶囊底栏与清晰单行列表头" width="100%" />
+      <p align="center"><sub><strong>移动端安全 PWA</strong> — Liquid Glass 悬浮胶囊底栏</sub></p>
     </td>
   </tr>
 </table>
 
-在一套极简纸感桌面三栏工作台中，统一聚合管理 **网易 163 / 126、Gmail、QQ 邮箱、iCloud、Outlook、腾讯企业邮、阿里企业邮** 及任意标准 **IMAP / SMTP** 邮箱；基于嵌入式 **SQLite + FTS5**（无需外部重型数据库），同时提供 **本地单机免密模式** 与 **公网 HTTPS + 单用户登录与 2FA 保护模式**。
+在一套「柔光液态玻璃岛屿」三栏工作台中，统一聚合管理 **网易 163 / 126、Gmail、QQ 邮箱、iCloud、Outlook、腾讯/阿里企业邮、Fastmail、Proton Mail Bridge、Yahoo、Zoho、Migadu、GMX** 及任意标准 **IMAP / SMTP** 邮箱；基于嵌入式 **SQLite + FTS5**（无需外部重型数据库），同时提供 **本地单机免密模式** 与 **公网 HTTPS + 单用户登录与 2FA 保护模式**。
 
 ---
 
@@ -36,12 +36,12 @@
 
 | 能力域 | 核心特性 |
 | --- | --- |
-| **多邮箱深度适配** | 原生适配 **网易 163 / 126**（自动发送 RFC 2971 `IMAP ID` 防止 `Unsafe Login` 拒绝 `SELECT`、Modified UTF-7 中文文件夹映射、`GBK / GB18030` 邮件头与正文修复）、**Gmail**（`[Gmail]/*` 精确映射、默认跳过 `All Mail` 重复索引、遵循 Gmail 归档语义、向导页直出可选 OAuth2 `XOAUTH2`）、**QQ 邮箱**、**iCloud**、**Outlook**（可选 OAuth2 `XOAUTH2`）、**腾讯/阿里企业邮** 与自定义服务器（支持通过 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS` 显式白名单安全对接内网自建邮局）；7 色防撞色徽章与保存前连接测试。 |
-| **跨账号中文秒搜、真分页与可靠同步** | 基于 SQLite WAL + Drizzle ORM + FTS5（`messages_fts`），采用 **CJK 二元组 + 单字混合分词** 与英文前缀匹配，结合 `bm25` 字段加权排序（主题 > 发件人 > 收件人 > 附件 > 正文）并防御 FTS5 语法注入。支持 `IntersectionObserver` 邮件列表真分页（破除 50 封截断）、`Junk` 垃圾邮件与 `Trash` 回收站完整同步及侧栏视图、批量操作 IMAP 单连接复用、SMTP 发件 `Message-ID` 去重与 `APPEND`、`UIDVALIDITY` 自动重建及后台自动增量同步（`0/1/3/5/10` 分钟）。 |
-| **安全阅读器与防发错写信** | 服务端 `sanitize-html` 清洗 + 独立路由 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` + 严格 CSP（`script-src 'none'; connect-src 'none'; object-src 'none'`）；默认拦截所有远程图片与 CSS `url()` 追踪像素，支持单封按需放行公网图片（持续阻断内网 SSRF 地址）。回复与底部快捷回复栏默认锁定原收件账号防发错邮箱；支持 1.5s 防抖本地草稿与安全附件上传（白名单 + 魔数校验 + 拦截双扩展名，单文件 `≤ 10MB`、单封 `≤ 25MB`、最多 `10` 个）。 |
-| **效率工具链** | `In-Reply-To` / `References` 会话串聚合折叠、常用联系人自动聚合与 Chip 模糊补全、账号独立签名档、剪贴板截图魔数校验粘贴、定时发送队列、稍后提醒（Snooze）、自定义文件夹、本地过滤规则（带 ReDoS 静态检查，新邮件同步自动执行）、安全校验 `List-Unsubscribe` 退订栏、图片/PDF 沙箱预览、内联 `cid:` 图片、`.ics` 日程卡片、`.eml` 导出、非敏感 JSON 备份导出，以及账单/订阅智能解析（支持 JSON/CSV 导出或安全推送至宿主机 `finance-tracker`）。 |
-| **Apple HIG、8 套主题与安全 PWA** | 内置 8 套通过 WCAG ≥ 4.5:1 对比度校准的浅/深色主题（浅色：`paper-light` 极简纸感、`rose-pine-dawn` 晨雾玫瑰纸、`catppuccin-latte` 拿铁粉彩、`arc-frost` 北欧冰雾白；深色：`graphite-dark` 护眼石墨、`catppuccin-mocha` 摩卡丝绒、`tokyo-night` 东京午夜、`everforest-dark` 迷雾森林），无闪烁初始化并与阅读沙箱主题联动。采用 Apple Mail 单行极简顶栏/列表头/阅读工具条、可折叠侧栏、Body-Portaled 实体 Popover、中英双语、3 档密度字号、iOS 26 悬浮胶囊毛玻璃底栏及仅缓存静态外壳的 PWA Service Worker。 |
-| **20GB 存储配额与缓存管控** | 侧栏采用 Apple iCloud 风格轻量单行存储条实时监控 SQLite（含 WAL/SHM）与本地附件缓存占用（默认 `20GB`，可通过 `MAILDOCK_STORAGE_QUOTA_GB` 调节）；超过 `90%` 水位自动按 LRU 淘汰可重拉的 IMAP 附件缓存（绝不删除本地已发送与草稿附件，并拦截符号链接逃逸），支持一键手动清理缓存。 |
+| **多邮箱深度适配与 13 套预设** | 原生适配 **网易 163 / 126**（自动发送 RFC 2971 `IMAP ID` 防止 `Unsafe Login`、Modified UTF-7 中文文件夹映射、`GBK / GB18030` 邮件头与正文修复）、**Gmail**（`[Gmail]/*` 精确映射、默认跳过 `All Mail` 重复索引、向导页直出可选 OAuth2 `XOAUTH2`）、**QQ 邮箱**、**iCloud**、**Outlook**（可选 OAuth2 `XOAUTH2`）、**腾讯/阿里企业邮**、**新增 6 套海外邮箱预设**（**Fastmail、Proton Mail Bridge、Yahoo Mail、Zoho Mail、Migadu、GMX**）与自定义服务器（支持通过 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS` 与 `MAILDOCK_EXTRA_CA_CERT` 安全对接内网自建邮局或本地 Bridge）；支持远端自定义文件夹自动发现、7 色防撞色徽章与保存前连接测试。 |
+| **结构化搜索、虚拟滚动、拖拽归类与可靠同步** | 基于 SQLite WAL + Drizzle ORM + FTS5（`messages_fts`），采用 **CJK 二元组 + 单字混合分词**、权重 `bm25` 排序与 **零 ReDoS O(n) 结构化搜索词法解析**（`from:`、`to:`、`has:attachment`、`is:unread`、`is:starred`、`after:`、`before:`、`in:`）及交互式筛选筹码。邮件列表采用 `@tanstack/react-virtual` 虚拟滚动与真分页，并支持单封/多选 **HTML5 拖拽归类**（收件箱 / 星标 / 归档 / 垃圾邮件 / 回收站 / 自定义文件夹）。支持 `UIDVALIDITY` 校验、安全 IMAP Expunge 远端对账、先 APPEND 后删旧稿的 IMAP 草稿同步、批量单连接复用、SMTP `Message-ID` 去重及后台自动增量同步（`0/1/3/5/10` 分钟）。 |
+| **安全阅读、TipTap 富文本写信与可配置撤回发信** | 服务端 `sanitize-html` 清洗 + 独立路由 `<iframe sandbox="allow-popups allow-popups-to-escape-sandbox">` + 严格 CSP（`script-src 'none'; connect-src 'none'; object-src 'none'`），默认拦截远程追踪图片。升级 **TipTap 富文本 / Markdown 双模式写信**，配合严格服务端 HTML 白名单清洗、魔数校验内联 `cid:` 图片与每账号 HTML 签名档。支持 **可配置 `0 / 30 / 60 / 120s` 撤回发信缓冲期**，同时提供「撤回编辑」（最高恢复 4MB 附件与内联图片）与原子化「立即发出」。回复锁定原收件账号防发错邮箱，支持 1.5s 防抖草稿与安全附件校验（单文件 `≤ 10MB`、单封 `≤ 25MB`、最多 `10` 个）。 |
+| **实时刷新与多渠道加密通知中心** | 提供零 PII `GET /api/events` **SSE 增量事件流**（仅下发事件类型、ID 与计数增量，绝不携带主题、摘要、正文或邮箱地址）、可选轻量 **IMAP IDLE** 唤醒协调器（按账号指数退避）、浏览器隐私桌面通知，以及 **AES-256-GCM 加密的多渠道通知中心**（**Bark、Telegram、ntfy、飞书 Feishu、企业微信 WeCom、通用 Webhook**），支持精细过滤与免打扰时段，出站走独立 HTTPS-only DNS-pinned SSRF 防护守卫。 |
+| **柔光液态玻璃岛屿、6 套 Apple 主题与安全 PWA** | 采用 **Plan 1 柔光液态玻璃岛屿**视觉体系与 **三挡玻璃材质**（`liquid` 柔光液态玻璃 / `mica` 深邃磨砂 / `solid` 极简纯色），精选 **6 套 Apple 风格 WCAG ≥ 4.5:1 主题（4 浅主打 + 2 经典深色）**：浅色 `paper-light` 晴空浅白、`rose-pine-dawn` 暖纸柔光、`arc-frost` 冰川晨雾、`apple-mint` 青提薄荷；深色 `graphite-dark` 石墨深空、`tokyo-night` 午夜靛蓝。支持无闪烁首屏、零破坏旧主题迁移及 `prefers-reduced-transparency` / `prefers-contrast` / `prefers-reduced-motion` 自动降级；搭配单行 Apple Mail 工具栏、可折叠侧栏、中英双语、3 档密度与 Liquid Glass 移动端悬浮胶囊底栏及静态外壳安全 PWA。 |
+| **效率工具链与 20GB 存储配额管控** | 支持会话串聚合、常用联系人 Chip 模糊补全、定时发送、稍后提醒（Snooze）、自定义文件夹、本地过滤规则（ReDoS 静态检查）、安全校验 `List-Unsubscribe` 退订栏、图片/PDF 沙箱预览、`.ics` 日程卡片、`.eml` 导出、非敏感 JSON 备份、账单/订阅智能解析（JSON/CSV 导出或 `finance-tracker` 推送），以及 Apple iCloud 风格 **20GB 存储条**（超过 `90%` 自动 LRU 淘汰可重拉 IMAP 附件缓存）。 |
 
 ---
 
@@ -52,10 +52,10 @@ Maildock 的定位非常聚焦：**运行在你现有邮箱账号之上的「单
 | 对比维度 | **Maildock** | **Roundcube / SnappyMail** *（传统 PHP Webmail）* | **Thunderbird / Foxmail** *（传统桌面客户端）* | **Mailcow / Stalwart / docker-mailserver** *（自建邮局 / MTA）* |
 | --- | --- | --- | --- | --- |
 | **核心定位** | 单用户多邮箱统一聚合 Web 客户端 | 面向多用户的传统 IMAP Webmail 前端 | 本地原生桌面邮件客户端 | 完整邮件服务器（SMTP/IMAP/MTA/反垃圾） |
-| **多邮箱聚合与跨账号搜索** | 原生为多邮箱聚合设计（163/Gmail/QQ/iCloud/Outlook/自定义 IMAP 统一收发）+ SQLite FTS5 跨账号中文混合分词秒搜，无需来回切登录 | 多为单账号会话或手动切换登录，检索主要依赖远端 IMAP `SEARCH` | 本地多账号能力成熟，但索引分散在各自电脑设备中 | 侧重域名邮箱托管，Webmail 通常依赖外挂（如 SOGo / Roundcube） |
+| **多邮箱聚合与跨账号搜索** | 原生覆盖 13 套邮局预设（163/Gmail/QQ/iCloud/Outlook/Fastmail/Proton Bridge/Yahoo/Zoho/Migadu/GMX/自定义 IMAP）+ SQLite FTS5 与结构化搜索筹码秒搜 | 多为单账号会话或手动切换登录，检索主要依赖远端 IMAP `SEARCH` | 本地多账号能力成熟，但索引分散在各自电脑设备中 | 侧重域名邮箱托管，Webmail 通常依赖外挂（如 SOGo / Roundcube） |
 | **跨设备体验** | 自托管 Web + 响应式手机安全 PWA，一套索引集中存放在个人主机/VPS | 浏览器可访问，通常依附于既有邮局栈 | 需在每台电脑单独安装与重复同步邮件 | 服务端常驻，需另配客户端使用 |
 | **运行依赖与运维门槛** | 纯 Node.js 单容器 + 嵌入式 SQLite（零 PHP / MySQL / Redis 依赖）+ 可选 Caddy 2 自动 HTTPS | 依赖 PHP-FPM + Web 服务器（Roundcube 另需数据库） | 本地桌面安装，无服务器依赖 | 多容器或独立邮局运维，需处理 25 端口、rDNS、SPF/DKIM/DMARC 与入垃圾箱问题 |
-| **界面、安全与特色功能** | Apple HIG 排版 + 克制 Liquid Glass 8 套主题、内置账单识别导出、20GB 配额与 LRU 缓存清理、在线版 TOTP 2FA 与设备会话踢出 | 经典工具型界面，插件生态悠久 | 桌面功能完备；其中 Foxmail 为闭源商业软件 | 专注邮件投递、反垃圾与多域管理 |
+| **界面、安全与特色功能** | 柔光液态玻璃岛屿（三挡玻璃 + 6 套 Apple 主题）、TipTap 富文本 + 撤回发信、SSE + 6 渠道加密通知中心、账单识别、20GB 配额与 TOTP 2FA | 经典工具型界面，插件生态悠久 | 桌面功能完备；其中 Foxmail 为闭源商业软件 | 专注邮件投递、反垃圾与多域管理 |
 | **适用场景** | 个人私有化聚合多个既有邮箱，希望跨设备随开随用、秒搜中文邮件并掌握全部数据 | 多用户虚拟主机面板或企业/ISP 共享 Webmail | 重度离线优先、仅在固定电脑收发邮件的桌面用户 | 需要从零自建域名邮箱与独立收发信基础设施的团队或玩家 |
 
 ### 坦诚的定位边界（Maildock 不是什么）
@@ -77,7 +77,7 @@ Maildock 的定位非常聚焦：**运行在你现有邮箱账号之上的「单
 
 ### 方式一：零配置体验内置演示沙箱（`MAILDOCK_DEMO=1`）
 
-无需绑定任何真实邮箱，即可直接体验三栏工作台、中英 FTS5 全文搜索、账单识别、`.ics` 日程卡片与 8 套主题。沙箱模式会自动灌入 3 个防撞色演示账号与 16 封中英模拟邮件，并在 API 层严格拦截发信、同步、测连、建号与外部 OAuth2 请求（统一返回 `403`）：
+无需绑定任何真实邮箱，即可直接体验柔光液态玻璃三栏工作台、中英结构化 FTS5 搜索、账单识别、`.ics` 日程卡片、三挡玻璃材质与 6 套 Apple 主题。沙箱模式会自动灌入 3 个防撞色演示账号与 16 封中英模拟邮件，并在 API 层严格拦截发信、同步、测连、建号、通知渠道写入与外部 OAuth2 请求（统一返回 `403`）：
 
 ```bash
 # 本地开发沙箱试玩
@@ -171,9 +171,10 @@ docker compose --env-file .env.online -f docker-compose.online.yml up -d
 
 | 变量名 | 默认值 | 说明 |
 | --- | --- | --- |
-| `MAILDOCK_IMAGE` | `ghcr.io/popo-ai-devil/maildock:latest` | 覆盖 `docker-compose.yml` / `docker-compose.online.yml` 拉取的镜像版本（例如锁定 `ghcr.io/popo-ai-devil/maildock:v2.1.0`） |
-| `MAILDOCK_DEMO` | `0` | 设为 `1` 或 `true` 开启只读演示沙箱模式（自动灌入 3 个中英模拟账号与 16 封示例邮件，对发信、同步、测连、建号与外部 OAuth2 统一返回 `403`） |
-| `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS` | 未配置 | 逗号分隔的精确主机名或 IPv4/IPv6 字面量白名单（如 `mail.corp.internal,10.0.0.25`），**仅作用于 IMAP/SMTP 邮件连接**以安全对接局域网或企业内网自建邮局；严格拒绝通配符（`*`/`?`）、CIDR（`/`）、混淆 IP 与云元数据地址（`169.254.169.254`），绝不放宽 HTTP Webhook 或远程图片校验 |
+| `MAILDOCK_IMAGE` | `ghcr.io/popo-ai-devil/maildock:latest` | 覆盖 `docker-compose.yml` / `docker-compose.online.yml` 拉取的镜像版本（例如锁定 `ghcr.io/popo-ai-devil/maildock:v2.2.0`） |
+| `MAILDOCK_DEMO` | `0` | 设为 `1` 或 `true` 开启只读演示沙箱模式（自动灌入 3 个中英模拟账号与 16 封示例邮件，对发信、同步、测连、建号、通知渠道变更与外部 OAuth2 统一返回 `403`） |
+| `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS` | 未配置 | 逗号分隔的精确主机名或 IPv4/IPv6 字面量白名单（如 `mail.corp.internal,10.0.0.25` 或 Proton Mail Bridge 所需的 `127.0.0.1`），**仅作用于 IMAP/SMTP 邮件连接**；严格拒绝通配符（`*`/`?`）、CIDR（`/`）、混淆 IP 与云元数据地址（`169.254.169.254`），绝不放宽通知 Webhook 或远程图片校验 |
+| `MAILDOCK_EXTRA_CA_CERT` | 未配置 | 可选 PEM 格式额外根证书文件路径，供 IMAP/SMTP TLS 握手信任自建邮局或 Proton Mail Bridge 自签证书 |
 | `MAILDOCK_STORAGE_QUOTA_GB` | `20` | 存储配额上限（单位 GB，需为正有限数值），超过 `90%` 时自动触发可重拉 IMAP 附件缓存 LRU 淘汰 |
 | `MAILDOCK_FINANCE_TRACKER_URL` | 未配置 | 可选宿主机 `finance-tracker` 导入地址（仅允许 `http://127.0.0.1:<port>/...` 或通过 SSRF 校验的公网 `https://`） |
 | `MAILDOCK_GOOGLE_CLIENT_ID` / `MAILDOCK_GOOGLE_CLIENT_SECRET` | 未配置 | 可选 Gmail OAuth2 客户端凭据（回调地址 `<origin>/api/oauth/gmail/callback`） |
@@ -186,10 +187,10 @@ docker compose --env-file .env.online -f docker-compose.online.yml up -d
 安全模型与漏洞私密上报指引详见 **[SECURITY.md](SECURITY.md)**：
 
 - **Fail-Closed 启动与请求门禁**：`online` 模式下若缺失 `https://` `MAILDOCK_PUBLIC_ORIGIN`、用户名、合法密码/`scrypt` 哈希或密钥路径未隔离，启动直接失败退出（`exit 1`）并拒绝请求（`503`），绝不降级为免登录。
-- **凭据加密与物理密钥隔离**：邮箱授权码与 OAuth2 令牌采用 `AES-256-GCM` + 账号上下文 AAD 加密；启动时通过 `realpathSync` 强制断言 `master.key` / `session.key`（`0600`）绝不位于 `MAILDOCK_DATA_DIR` 内部。
+- **凭据加密与物理密钥隔离**：邮箱授权码、OAuth2 令牌与多渠道通知 Webhook 凭据均采用 `AES-256-GCM` + 独立上下文 AAD 加密；启动时通过 `realpathSync` 强制断言 `master.key` / `session.key`（`0600`）绝不位于 `MAILDOCK_DATA_DIR` 内部。
 - **安全中心、2FA 与会话审计**：单用户 `scrypt` 认证、IP + 账号双桶 `429` 防爆破（15 分钟 5 次失败）、HMAC-SHA256 落库会话（7 天绝对 / 24 小时空闲过期、登出即吊销）、离线生成 SVG 二维码的 RFC 6238 TOTP 两步验证 + 8 组一次性恢复码、在线改密、活跃设备强制踢出与最近 50 条安全审计日志。
-- **正文沙箱与附件纵深防御**：`sanitize-html` + `<iframe sandbox>` + 严格 CSP（`script-src 'none'`）、默认拦截远程追踪图片、附件扩展名白名单 + 双扩展名拦截 + 文件头魔数校验。
-- **SSRF、CSRF 与最小权限容器**：IMAP/SMTP 连接前解析并固定 IP 阻断回环、RFC1918 私网、云元数据（`169.254.169.254`）与混淆 IP；全变更接口校验同源与双提交 HMAC CSRF；过滤规则内置 ReDoS 静态检查；Docker 容器采用非 root 只读文件系统、`cap_drop: [ALL]` 与 `no-new-privileges:true`。
+- **正文沙箱、写信清洗与附件纵深防御**：`sanitize-html` + `<iframe sandbox>` + 严格 CSP（`script-src 'none'`）、默认拦截远程追踪图片、服务端写信 HTML 严格白名单清洗、内联 `cid:` 图片魔数校验、附件扩展名白名单 + 双扩展名拦截 + 文件头魔数校验。
+- **SSRF、零 PII SSE、CSRF 与最小权限容器**：IMAP/SMTP 连接前解析并固定 IP 阻断回环、RFC1918 私网、云元数据（`169.254.169.254`）与混淆 IP；多渠道通知 Webhook 强制独立 HTTPS-only DNS-pinned SSRF 守卫（绝不复用 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS`）；`GET /api/events` 严格零 PII 输出；结构化搜索采用零回溯 O(n) 词法解析防 ReDoS；全变更接口校验同源与双提交 HMAC CSRF；过滤规则内置 ReDoS 静态检查；Docker 容器采用非 root 只读文件系统、`cap_drop: [ALL]` 与 `no-new-privileges:true`。
 
 ---
 
@@ -223,7 +224,8 @@ docker compose --env-file .env.online -f docker-compose.online.yml up -d
 - **本地容器测试**：宿主机若未安装 Docker，无法在本地直接运行容器构建测试，可依托 GitHub Actions CI 中的 Docker 流水线完成验证。
 
 ### 路线图（Roadmap）
-- **v2.1.0（已发布）**：Apple HIG + Liquid Glass 视觉对齐、8 套主题 WCAG ≥ 4.5:1 对比度校准、Apple Mail 单行极简工具栏与可折叠侧栏、邮件列表真分页与 `Junk` 同步、IMAP 批量单连接复用与 SMTP 发件去重、GHCR 多架构镜像、`npm run init:online`、`MAILDOCK_DEMO=1` 沙箱与双端 2x 正式截图。
+- **v2.2.0（已发布）**：Plan 1 柔光液态玻璃岛屿 + 三挡玻璃材质（`liquid`/`mica`/`solid`）+ 6 套 Apple WCAG ≥ 4.5:1 主题（4 浅 2 深）、TipTap 富文本/Markdown 双模写信 + 服务端白名单清洗 + 内联 `cid:` 图片 + HTML 签名 + 可配置 `0/30/60/120s` 撤回发信（撤回编辑 + 立即发出）、零 PII SSE 实时刷新 + 轻量 IMAP IDLE 唤醒 + 6 渠道 AES-256-GCM 加密通知中心、零 ReDoS 结构化搜索筹码 + 虚拟滚动/拖拽归类 + IMAP Expunge/远端文件夹/草稿同步 + 6 套海外邮箱预设。
+- **v2.1.0（已发布）**：Apple HIG + Liquid Glass 视觉对齐、主题 WCAG ≥ 4.5:1 对比度校准、Apple Mail 单行极简工具栏与可折叠侧栏、邮件列表真分页与 `Junk` 同步、IMAP 批量单连接复用与 SMTP 发件去重、GHCR 多架构镜像、`npm run init:online`、`MAILDOCK_DEMO=1` 沙箱与双端 2x 正式截图。
 - **后续方向**：持续优化多账号会话体验、键盘效率流与社区高频反馈的邮局预设（欢迎通过 [Feature Request](https://github.com/POPO-AI-Devil/maildock/issues/new/choose) 提出建议）。
 
 ---

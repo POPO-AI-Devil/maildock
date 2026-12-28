@@ -2,6 +2,33 @@
 
 All notable changes to Maildock are documented in this file.
 
+## [2.2.0] - 2026-12-28
+
+Maildock `v2.2.0` 里程碑正式发布——围绕「柔光液态玻璃岛屿」视觉体系、TipTap 富文本/Markdown 双模写信与可配置撤回发信、零 PII SSE 实时事件流与多渠道加密通知中心、结构化搜索/虚拟滚动/拖拽归类与 6 个海外邮局预设四大核心方向全面升级，并保持对 `v2.1.0` SQLite 数据库的无损幂等迁移（#24–#29）。
+
+### Highlights & New Capabilities
+
+- **Appearance & Liquid Glass：柔光液态玻璃岛屿、三挡玻璃材质与 6 套 Apple 精选主题（#26, #29）**
+  - 落地 Plan 1 柔光液态玻璃岛屿布局（`.md-ambient-shell`、纯 CSS GPU 合成漫反射底布 `AmbientBackdrop`、悬浮圆角顶栏/侧栏/轻磨砂列表岛与高清晰护眼阅读卡）及三挡玻璃材质切换（`liquid` 柔光液态玻璃 / `mica` 深邃磨砂 / `solid` 极简纯色），并经由 `THEME_EARLY_INIT_SCRIPT` 同步初始化实现零闪烁首屏。
+  - 精选重构为 **6 套 Apple 风格主题（4 浅主打 + 2 经典深色）**：`paper-light`（晴空浅白）、`rose-pine-dawn`（暖纸柔光）、`arc-frost`（冰川晨雾）、`apple-mint`（青提薄荷）、`graphite-dark`（石墨深空）、`tokyo-night`（午夜靛蓝）；全线在实色、Liquid Glass 与 Mica 合成极值下均通过 WCAG ≥ 4.5:1 自动化对比度测试。
+  - 提供零破坏旧主题白名单迁移（`light`/`dark`/`catppuccin-latte`/`catppuccin-mocha`/`everforest-dark` 自动无损映射），完整适配 `prefers-reduced-transparency`、`prefers-contrast` 与 `prefers-reduced-motion` 系统辅助功能偏好。
+
+- **Rich Compose & Configurable Undo Send：TipTap 富文本/Markdown 双模写信与可配置撤回发信（#28, #29）**
+  - 写信与回复弹窗升级为 TipTap 富文本 / Markdown 双模式编辑器，后端通过严格 HTML 白名单清洗器（`compose-sanitizer.ts`）过滤不安全标签、事件属性与危险协议，确保出站 HTML 安全纯净。
+  - 支持基于文件头魔数校验的内联 `cid:` 图片嵌入与每账号富文本 HTML 签名档。
+  - 上线可配置撤回发信缓冲期（`0 / 30 / 60 / 120s`，默认 `30s`，持久化于 `/api/settings/preferences`）：缓冲倒计时条同时提供「撤回编辑 / Undo & Edit」（支持恢复总计最高 4MB 附件与内联图片回到编辑器）与原子化「立即发出 / Send Now」。
+
+- **Realtime Refresh & Multi-Channel Notification Hub：零 PII SSE 实时刷新、轻量 IMAP IDLE 与多渠道加密通知中心（#27, #29）**
+  - 新增 `GET /api/events` SSE 增量事件流（仅传输 `type` / `accountId` / `messageId` / `delta` / `ts`，严格零邮件主题、摘要、正文与地址等 PII 泄露，并内置并发连接上限保护），实时驱动收件箱与未读角标刷新。
+  - 新增可选轻量 IMAP IDLE 唤醒协调器（按账号指数退避，Demo 与测试模式下严格禁用）及浏览器隐私桌面通知（不泄露敏感正文）。
+  - 上线多渠道加密通知中心（支持 **Bark、Telegram、ntfy、飞书 Feishu、企业微信 WeCom、通用 Webhook**），渠道凭据采用 `AES-256-GCM` + AAD 加密落库、对外仅返回脱敏摘要；出站投递强制走独立 HTTPS-only DNS-pinned SSRF 防护守卫（绝不复用 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS`），支持按账号/文件夹/关键词/免打扰时段精细过滤。
+
+- **Power Inbox & Overseas Providers：零 ReDoS 结构化搜索、虚拟滚动、拖拽归类、IMAP 一致性与 6 个海外预设（#24, #25, #29）**
+  - 引入零回溯 O(n) 词法解析器（免疫 ReDoS）支持结构化搜索语法（`from:`、`to:`、`has:attachment`、`is:unread`、`is:starred`、`after:`、`before:`、`in:`）与顶部交互式筛选筹码（Search Chips）。
+  - 邮件列表升级为 `@tanstack/react-virtual` 虚拟滚动渲染，并支持单封/多选 HTML5 拖拽归类至收件箱、星标、归档、垃圾邮件、回收站与自定义文件夹。
+  - 强化 IMAP 一致性与远端同步：实现安全的 IMAP Expunge 远端删信对账、远端自定义文件夹自动发现，以及「先 APPEND 后清理旧稿」的安全 IMAP Drafts 同步策略。
+  - 新增 **6 个海外常用邮箱预设**：**Fastmail、Proton Mail Bridge**（配合 `MAILDOCK_ALLOWED_PRIVATE_MAIL_HOSTS=127.0.0.1` 与可选 `MAILDOCK_EXTRA_CA_CERT`）、**Yahoo Mail、Zoho Mail、Migadu、GMX**。
+
 ## [2.1.0] - 2026-12-28
 
 Maildock `v2.1.0` 里程碑正式发布——全面完成 Apple HIG 与克制 Liquid Glass 视觉体验跃升、Apple Mail 单行极简信息密度重构与可折叠侧栏、邮件列表真分页与 `Junk` 垃圾邮件同步、IMAP 批量单连接复用与 SMTP 发件去重、GHCR 多架构 Docker 自动发布流水线、一键 `.env.online` 初始化、内置 `MAILDOCK_DEMO=1` 只读沙箱试玩模式，以及全套双语开源社区文档与真机 2x 截图展示。
