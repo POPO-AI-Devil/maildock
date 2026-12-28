@@ -109,9 +109,9 @@ export function StorageSettingsPanel() {
   const alertLevel = stats?.alertLevel ?? "normal";
   const barColor =
     alertLevel === "critical"
-      ? "var(--md-danger-solid)"
+      ? "var(--md-danger-fill)"
       : alertLevel === "warning"
-        ? "#f59e0b"
+        ? "#d97706"
         : "var(--md-accent)";
   const alertBadgeStyle =
     alertLevel === "critical"
@@ -177,26 +177,26 @@ export function StorageSettingsPanel() {
       )}
 
       {/* Storage Quota Card */}
-      <div className="space-y-3">
-        <div className="flex items-start justify-between gap-2">
+      <div className="space-y-2.5">
+        <div className="flex items-start justify-between gap-2 px-1">
           <div>
-            <h3 className="text-[14px] font-semibold text-[var(--md-text)]">
+            <h3 className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
               {tr("storage.quotaHeading")}
             </h3>
-            <p className="mt-0.5 text-[12px] text-[var(--md-text-2)]">
+            <p className="mt-0.5 text-[0.75rem] text-[var(--md-text-2)]">
               {tr("storage.quotaDesc")}
             </p>
           </div>
           <span
             style={alertBadgeStyle}
-            className="shrink-0 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold tabular-nums"
+            className="shrink-0 rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-semibold tabular-nums"
           >
             {alertLabel} · {ratioPct}%
           </span>
         </div>
 
-        <div className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
-          <div className="flex items-center justify-between text-[13px]">
+        <div className="md-inset-group p-4 space-y-3">
+          <div className="flex items-center justify-between text-[0.8125rem]">
             <span className="flex items-center gap-2 font-semibold text-[var(--md-text)]">
               <HardDriveIcon className="h-4 w-4 text-[var(--md-accent)]" />
               <span className="tabular-nums">
@@ -204,7 +204,7 @@ export function StorageSettingsPanel() {
                 {stats?.quotaGb ?? 20} GB
               </span>
             </span>
-            <span className="tabular-nums text-[12px] text-[var(--md-text-3)]">
+            <span className="tabular-nums text-[0.75rem] text-[var(--md-text-3)]">
               {tr("storage.lruThresholdLabel")}:{" "}
               {stats ? formatStorageBytes(stats.lruThresholdBytes) : "--"}
             </span>
@@ -221,35 +221,35 @@ export function StorageSettingsPanel() {
           </div>
 
           <div className="grid grid-cols-2 gap-2.5 pt-1 sm:grid-cols-4">
-            <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
-              <div className="text-[11px] text-[var(--md-text-3)]">
+            <div className="rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-bg)] px-3 py-2">
+              <div className="text-[0.6875rem] text-[var(--md-text-3)]">
                 {tr("storage.dbSizeLabel")}
               </div>
-              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-[var(--md-text)]">
+              <div className="mt-0.5 text-[0.8125rem] font-semibold tabular-nums text-[var(--md-text)]">
                 {stats ? formatStorageBytes(stats.dbBytes) : "0 B"}
               </div>
             </div>
-            <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
-              <div className="text-[11px] text-[var(--md-text-3)]">
+            <div className="rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-bg)] px-3 py-2">
+              <div className="text-[0.6875rem] text-[var(--md-text-3)]">
                 {tr("storage.purgeableLabel")}
               </div>
-              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-[var(--md-text)]">
+              <div className="mt-0.5 text-[0.8125rem] font-semibold tabular-nums text-[var(--md-text)]">
                 {stats ? formatStorageBytes(stats.purgeableCacheBytes) : "0 B"}
               </div>
             </div>
-            <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
-              <div className="text-[11px] text-[var(--md-text-3)]">
+            <div className="rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-bg)] px-3 py-2">
+              <div className="text-[0.6875rem] text-[var(--md-text-3)]">
                 {tr("storage.localRetainedLabel")}
               </div>
-              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-[var(--md-text)]">
+              <div className="mt-0.5 text-[0.8125rem] font-semibold tabular-nums text-[var(--md-text)]">
                 {stats ? formatStorageBytes(stats.localRetainedBytes) : "0 B"}
               </div>
             </div>
-            <div className="rounded-lg border border-[var(--md-border-soft)] bg-[var(--md-surface)] px-3 py-2">
-              <div className="text-[11px] text-[var(--md-text-3)]">
+            <div className="rounded-[10px] border border-[var(--md-border-soft)] bg-[var(--md-bg)] px-3 py-2">
+              <div className="text-[0.6875rem] text-[var(--md-text-3)]">
                 {tr("storage.messagesCountLabel")}
               </div>
-              <div className="mt-0.5 text-[13px] font-semibold tabular-nums text-[var(--md-text)]">
+              <div className="mt-0.5 text-[0.8125rem] font-semibold tabular-nums text-[var(--md-text)]">
                 {stats?.totalMessages ?? 0}
               </div>
             </div>
@@ -258,16 +258,14 @@ export function StorageSettingsPanel() {
       </div>
 
       {/* Per-Account Breakdown */}
-      <div className="space-y-2.5 border-t border-[var(--md-border-soft)] pt-5">
-        <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
-          {tr("storage.accountBreakdownHeading")}
-        </h3>
+      <div>
+        <div className="md-inset-section-title">{tr("storage.accountBreakdownHeading")}</div>
         {!stats || stats.accounts.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-[var(--md-border)] p-4 text-[12px] text-[var(--md-text-3)]">
+          <div className="md-inset-group p-4 text-[0.75rem] text-[var(--md-text-3)]">
             {tr("storage.noAccounts")}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="md-inset-group">
             {stats.accounts.map((acc) => {
               const totalAccountPool = stats.accounts.reduce((s, a) => s + a.totalBytes, 0);
               const pct =
@@ -275,28 +273,25 @@ export function StorageSettingsPanel() {
                   ? Math.round((acc.totalBytes / totalAccountPool) * 1000) / 10
                   : 0;
               return (
-                <div
-                  key={acc.accountId}
-                  className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] px-3.5 py-2.5"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[12.5px]">
+                <div key={acc.accountId} className="md-inset-row flex-col items-stretch gap-1.5">
+                  <div className="flex items-center justify-between gap-2 text-[0.78125rem]">
                     <div className="min-w-0 truncate font-medium text-[var(--md-text)]">
                       {acc.displayName || acc.email}
-                      <span className="ml-1.5 text-[11px] text-[var(--md-text-3)]">
+                      <span className="ml-1.5 text-[0.6875rem] text-[var(--md-text-3)]">
                         ({acc.email})
                       </span>
                     </div>
-                    <div className="shrink-0 tabular-nums text-[12px] text-[var(--md-text-2)]">
+                    <div className="shrink-0 tabular-nums text-[0.75rem] text-[var(--md-text-2)]">
                       {formatStorageBytes(acc.totalBytes)} · {pct}%
                     </div>
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--md-surface-2)]">
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-[var(--md-surface-2)]">
                     <div
                       className="h-full rounded-full bg-[var(--md-accent)]"
                       style={{ width: `${Math.max(acc.totalBytes > 0 ? 3 : 0, pct)}%` }}
                     />
                   </div>
-                  <div className="mt-1 flex items-center gap-3 tabular-nums text-[11px] text-[var(--md-text-3)]">
+                  <div className="flex items-center gap-3 tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                     <span>
                       {acc.messageCount} {tr("list.countUnit")}
                     </span>
@@ -312,74 +307,74 @@ export function StorageSettingsPanel() {
       </div>
 
       {/* One-Click Cache Purge */}
-      <div className="space-y-2.5 border-t border-[var(--md-border-soft)] pt-5">
-        <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
-          {tr("storage.purgeHeading")}
-        </h3>
-        <div
-          style={{
-            borderColor: "var(--md-ok-border)",
-            backgroundColor: "var(--md-ok-bg)",
-          }}
-          className="flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-[11.5px] text-[var(--md-text-2)]"
-        >
-          <ShieldCheckIcon
-            className="mt-0.5 h-4 w-4 shrink-0"
-            style={{ color: "var(--md-ok-icon)" }}
-          />
-          <span>{tr("storage.purgeDesc")}</span>
-        </div>
-
-        <div className="flex flex-wrap gap-2.5">
-          <button
-            type="button"
-            disabled={purgingScope !== null}
-            onClick={() => void handlePurge("non_inline")}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50"
+      <div>
+        <div className="md-inset-section-title">{tr("storage.purgeHeading")}</div>
+        <div className="md-inset-group p-3.5 space-y-3">
+          <div
+            style={{
+              borderColor: "var(--md-ok-border)",
+              backgroundColor: "var(--md-ok-bg)",
+            }}
+            className="flex items-start gap-2 rounded-[10px] border px-3 py-2 text-[0.75rem] text-[var(--md-text-2)]"
           >
-            {purgingScope === "non_inline" ? (
-              <LoaderIcon className="h-3.5 w-3.5" />
-            ) : (
-              <TrashIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
-            )}
-            <span>
-              {purgingScope === "non_inline"
-                ? tr("storage.purging")
-                : tr("storage.purgeNonInline")}
-            </span>
-          </button>
+            <ShieldCheckIcon
+              className="mt-0.5 h-4 w-4 shrink-0"
+              style={{ color: "var(--md-ok-icon)" }}
+            />
+            <span>{tr("storage.purgeDesc")}</span>
+          </div>
 
-          <button
-            type="button"
-            disabled={purgingScope !== null}
-            onClick={() => void handlePurge("all")}
-            style={{ color: "var(--md-danger-text)" }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-3.5 py-2 text-[12.5px] font-medium transition hover:bg-[var(--md-danger-bg)] disabled:opacity-50"
-          >
-            {purgingScope === "all" ? (
-              <LoaderIcon className="h-3.5 w-3.5" />
-            ) : (
-              <TrashIcon className="h-3.5 w-3.5" />
-            )}
-            <span>
-              {purgingScope === "all" ? tr("storage.purging") : tr("storage.purgeAll")}
-            </span>
-          </button>
+          <div className="flex flex-wrap gap-2.5">
+            <button
+              type="button"
+              disabled={purgingScope !== null}
+              onClick={() => void handlePurge("non_inline")}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-3.5 py-2 text-[0.78125rem] font-medium text-[var(--md-text)] transition hover:bg-[var(--md-hover)] disabled:opacity-50 md:min-h-[34px]"
+            >
+              {purgingScope === "non_inline" ? (
+                <LoaderIcon className="h-3.5 w-3.5" />
+              ) : (
+                <TrashIcon className="h-3.5 w-3.5 text-[var(--md-text-2)]" />
+              )}
+              <span>
+                {purgingScope === "non_inline"
+                  ? tr("storage.purging")
+                  : tr("storage.purgeNonInline")}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              disabled={purgingScope !== null}
+              onClick={() => void handlePurge("all")}
+              style={{ color: "var(--md-danger-text)" }}
+              className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-3.5 py-2 text-[0.78125rem] font-medium transition hover:bg-[var(--md-danger-bg)] disabled:opacity-50 md:min-h-[34px]"
+            >
+              {purgingScope === "all" ? (
+                <LoaderIcon className="h-3.5 w-3.5" />
+              ) : (
+                <TrashIcon className="h-3.5 w-3.5" />
+              )}
+              <span>
+                {purgingScope === "all" ? tr("storage.purging") : tr("storage.purgeAll")}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
 
       {/* Background Auto-Sync Interval */}
-      <div className="space-y-3 border-t border-[var(--md-border-soft)] pt-5">
-        <div className="flex items-start justify-between gap-2">
+      <div>
+        <div className="mb-1.5 flex items-start justify-between gap-2 px-1">
           <div>
-            <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
+            <h3 className="text-[0.8125rem] font-semibold text-[var(--md-text)]">
               {tr("storage.syncHeading")}
             </h3>
-            <p className="mt-0.5 text-[12px] text-[var(--md-text-2)]">
+            <p className="mt-0.5 text-[0.75rem] text-[var(--md-text-2)]">
               {tr("storage.syncDesc")}
             </p>
           </div>
-          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-0.5 text-[11px] font-medium text-[var(--md-text-2)]">
+          <span className="inline-flex shrink-0 items-center gap-1 rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-2)]">
             <ClockIcon className="h-3 w-3 text-[var(--md-accent)]" />
             <span>
               {syncStatus?.enabled ? tr("storage.syncRunning") : tr("storage.syncPaused")}
@@ -387,7 +382,7 @@ export function StorageSettingsPanel() {
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="md-inset-group">
           {SYNC_INTERVAL_OPTIONS.map((opt) => {
             const active = syncStatus?.syncIntervalMinutes === opt.value;
             return (
@@ -397,10 +392,10 @@ export function StorageSettingsPanel() {
                 disabled={updatingSync}
                 onClick={() => void handleChangeSyncInterval(opt.value)}
                 aria-pressed={active}
-                className={`flex items-center justify-between rounded-xl border px-3.5 py-2.5 text-left text-[12.5px] transition ${
+                className={`md-inset-row w-full text-left text-[0.78125rem] transition ${
                   active
-                    ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] font-semibold text-[var(--md-text)]"
-                    : "border-[var(--md-border)] bg-[var(--md-bg)] text-[var(--md-text-2)] hover:bg-[var(--md-hover)]"
+                    ? "bg-[var(--md-selected)]/65 font-semibold text-[var(--md-text)]"
+                    : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)]/65"
                 }`}
               >
                 <span>{tr(`storage.syncInterval${opt.key}` as const)}</span>
@@ -413,7 +408,7 @@ export function StorageSettingsPanel() {
         </div>
 
         {syncStatus && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-[var(--md-text-3)] tabular-nums">
+          <div className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-1 px-3.5 text-[0.6875rem] text-[var(--md-text-3)] tabular-nums">
             <span>
               {tr("storage.syncLastRun")} {formatTime(syncStatus.lastRunAt)}
             </span>

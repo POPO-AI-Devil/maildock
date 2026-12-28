@@ -344,14 +344,14 @@ export function SecurityCenterPanel({
       )}
 
       {/* 1. Security Status Overview */}
-      <section className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
+      <section className="md-inset-group p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <ShieldCheckIcon
               className="h-4 w-4 shrink-0"
               style={{ color: "var(--md-ok-icon)" }}
             />
-            <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
+            <h3 className="text-[0.84375rem] font-semibold text-[var(--md-text)]">
               {isOnline ? tr("security.statusOnlineHeading") : tr("security.statusLocalHeading")}
             </h3>
           </div>
@@ -366,7 +366,7 @@ export function SecurityCenterPanel({
                     }
                   : undefined
               }
-              className="rounded-full border border-[var(--md-border)] px-2.5 py-0.5 text-[10.5px] font-semibold text-[var(--md-text-2)]"
+              className="rounded-full border border-[var(--md-border)] px-2.5 py-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-2)]"
             >
               {isOnline ? tr("security.badgeOnline") : tr("security.badgeLocal")}
             </span>
@@ -375,7 +375,7 @@ export function SecurityCenterPanel({
               onClick={() => void loadAll()}
               aria-label={tr("security.refreshBtn")}
               title={tr("security.refreshBtn")}
-              className="rounded-lg p-1 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+              className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px] md:min-w-[28px]"
             >
               <RefreshIcon className="h-3.5 w-3.5" />
             </button>
@@ -429,18 +429,19 @@ export function SecurityCenterPanel({
       {isOnline && (
         <>
           {/* 2. Web Password Change */}
-          <section className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
+          <section className="md-inset-group p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 <LockIcon className="h-4 w-4 text-[var(--md-accent)]" />
-                <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
+                <h3 className="text-[0.84375rem] font-semibold text-[var(--md-text)]">
                   {tr("security.passwordHeading")}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setShowPasswords((v) => !v)}
-                className="inline-flex items-center gap-1 text-[11.5px] text-[var(--md-text-3)] hover:text-[var(--md-text)]"
+                aria-label={showPasswords ? tr("login.hidePassword") : tr("login.showPassword")}
+                className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[28px] md:min-w-[28px]"
               >
                 {showPasswords ? (
                   <EyeOffIcon className="h-3.5 w-3.5" />
@@ -539,7 +540,7 @@ export function SecurityCenterPanel({
           </section>
 
           {/* 3. Two-Factor Authentication (TOTP) */}
-          <section className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
+          <section className="md-inset-group p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
                 {securityStatus?.totpEnabled ? (
@@ -571,7 +572,7 @@ export function SecurityCenterPanel({
                         color: "var(--md-warn-text)",
                       }
                 }
-                className="rounded-full border px-2.5 py-0.5 text-[10.5px] font-semibold"
+                className="rounded-full border px-2.5 py-0.5 text-[0.6875rem] font-semibold"
               >
                 {securityStatus?.totpEnabled ? tr("common.enabled") : tr("common.disabled")}
               </span>
@@ -822,10 +823,10 @@ export function SecurityCenterPanel({
                         type="submit"
                         disabled={totpBusy || !disablePassword || !disableCode.trim()}
                         style={{
-                          backgroundColor: "var(--md-danger-solid)",
+                          backgroundColor: "var(--md-danger-fill)",
                           color: "#ffffff",
                         }}
-                        className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-[12px] font-medium disabled:opacity-50"
+                        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] px-3.5 py-1.5 text-[0.75rem] font-medium disabled:opacity-50 md:min-h-[32px]"
                       >
                         {totpBusy && <LoaderIcon className="h-3.5 w-3.5" />}
                         <span>
@@ -842,7 +843,7 @@ export function SecurityCenterPanel({
           </section>
 
           {/* 4. Active Sessions & Devices */}
-          <section className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
+          <section className="md-inset-group p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
                 {tr("security.sessionsHeading")}
@@ -908,7 +909,7 @@ export function SecurityCenterPanel({
                               backgroundColor: "var(--md-ok-bg)",
                               color: "var(--md-ok-text)",
                             }}
-                            className="shrink-0 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
+                            className="shrink-0 rounded-full border px-2 py-0.5 text-[0.6875rem] font-semibold"
                           >
                             {tr("security.sessionsCurrentBadge")}
                           </span>
@@ -944,7 +945,7 @@ export function SecurityCenterPanel({
           </section>
 
           {/* 5. Recent Login & Security Audit Logs */}
-          <section className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
+          <section className="md-inset-group p-4 space-y-3">
             <h3 className="text-[13.5px] font-semibold text-[var(--md-text)]">
               {tr("security.auditHeading")}
             </h3>
@@ -994,7 +995,7 @@ export function SecurityCenterPanel({
       )}
 
       {/* 6. Optional Gmail / Outlook OAuth2 Integration (Shown in both online and local modes) */}
-      <section className="rounded-xl border border-[var(--md-border)] bg-[var(--md-bg)] p-4 space-y-3">
+      <section className="md-inset-group p-4 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <MailIcon className="h-4 w-4 text-[var(--md-accent)]" />
@@ -1036,7 +1037,7 @@ export function SecurityCenterPanel({
                           }
                         : undefined
                     }
-                    className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-semibold text-[var(--md-text-3)]"
+                    className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[0.6875rem] font-semibold text-[var(--md-text-3)]"
                   >
                     {p.configured
                       ? tr("security.oauthConfiguredBadge")
@@ -1070,7 +1071,7 @@ export function SecurityCenterPanel({
                     <div className="font-medium text-[var(--md-text)]">
                       {tr("security.oauthEnvVarsLabel")}
                     </div>
-                    <code className="block whitespace-pre-line rounded bg-[var(--md-bg)] px-2 py-1 font-mono text-[10.5px]">
+                    <code className="block whitespace-pre-line rounded-[8px] bg-[var(--md-bg)] px-2 py-1 font-mono text-[0.6875rem]">
                       {`${p.envVars.clientId}\n${p.envVars.clientSecret}`}
                     </code>
                     <div className="flex items-center justify-between gap-1 pt-0.5">
@@ -1082,17 +1083,17 @@ export function SecurityCenterPanel({
                         onClick={() =>
                           void copyText(p.callbackUrl, () => setCopiedCallback(p.provider))
                         }
-                        className="text-[10.5px] text-[var(--md-accent)] hover:underline"
+                        className="text-[0.6875rem] text-[var(--md-accent)] hover:underline"
                       >
                         {copiedCallback === p.provider
                           ? tr("security.recoveryCopied")
                           : tr("security.oauthCopyCallback")}
                       </button>
                     </div>
-                    <code className="block break-all rounded bg-[var(--md-bg)] px-2 py-1 font-mono text-[10.5px]">
+                    <code className="block break-all rounded-[8px] bg-[var(--md-bg)] px-2 py-1 font-mono text-[0.6875rem]">
                       {p.callbackUrl}
                     </code>
-                    <ol className="list-decimal space-y-1 pl-4 text-[10.5px] text-[var(--md-text-3)]">
+                    <ol className="list-decimal space-y-1 pl-4 text-[0.6875rem] text-[var(--md-text-3)]">
                       {p.guideSteps.map((step) => (
                         <li key={step}>{step}</li>
                       ))}

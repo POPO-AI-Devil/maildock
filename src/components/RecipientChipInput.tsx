@@ -178,7 +178,12 @@ export const RecipientChipInput = forwardRef<RecipientChipInputHandle, Recipient
         return;
       }
       if (e.key === "Escape") {
-        setSuggestions([]);
+        if (e.nativeEvent.isComposing) return;
+        if (suggestions.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          setSuggestions([]);
+        }
         return;
       }
 
@@ -268,9 +273,9 @@ export const RecipientChipInput = forwardRef<RecipientChipInputHandle, Recipient
                       onChange(values.filter((v) => v !== addr));
                     }}
                     aria-label={`${tr("compose.chipRemove")} ${addr}`}
-                    className="rounded-full p-0.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-danger-text)]"
+                    className="md-hit-target inline-flex h-5 w-5 items-center justify-center rounded-full text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-danger-text)]"
                   >
-                    <CloseIcon className="h-2.5 w-2.5" />
+                    <CloseIcon className="h-3 w-3" />
                   </button>
                 )}
               </span>
@@ -300,7 +305,7 @@ export const RecipientChipInput = forwardRef<RecipientChipInputHandle, Recipient
             }}
             onKeyDown={handleKeyDown}
             onPaste={handlePaste}
-            className="min-w-[140px] flex-1 bg-transparent py-0.5 text-[13px] text-[var(--md-text)] outline-none placeholder:text-[var(--md-text-3)]"
+            className="min-w-[140px] flex-1 bg-transparent py-0.5 text-[13px] text-[var(--md-text)] outline-none focus-visible:outline-none placeholder:text-[var(--md-text-3)]"
           />
         </div>
 
@@ -349,7 +354,7 @@ export const RecipientChipInput = forwardRef<RecipientChipInputHandle, Recipient
                       )}
                     </div>
                   </div>
-                  <span className="shrink-0 tabular-nums text-[10.5px] text-[var(--md-text-3)]">
+                  <span className="shrink-0 tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                     {contact.hitCount} {tr("compose.chipHitsSuffix")}
                   </span>
                 </button>

@@ -254,7 +254,7 @@ function AccountWizardContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       onClick={onClose}
     >
       <div
@@ -262,20 +262,20 @@ function AccountWizardContent({
         aria-modal="true"
         aria-labelledby="wizard-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
+        className="md-glass-panel flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3.5">
           <div className="flex items-center gap-3">
-            <h2 id="wizard-modal-title" className="text-[15px] font-semibold tracking-apple">
+            <h2 id="wizard-modal-title" className="text-[0.9375rem] font-semibold tracking-apple">
               {editingId ? tr("wizard.titleEdit") : tr("wizard.titleNew")}
             </h2>
             {editingId && (
               <button
                 type="button"
                 onClick={resetForCreate}
-                className="inline-flex items-center gap-1 rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-0.5 text-[12px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)]"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-bg)] px-2.5 py-0.5 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] md:min-h-[28px]"
               >
                 <PlusIcon className="h-3 w-3" />
                 <span>{tr("wizard.switchToCreate")}</span>
@@ -285,7 +285,7 @@ function AccountWizardContent({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[32px] md:min-w-[32px]"
             aria-label={tr("common.close")}
           >
             <CloseIcon className="h-4 w-4" />
@@ -325,7 +325,7 @@ function AccountWizardContent({
                         disabled={busy !== null}
                         title={tr("wizard.testConn")}
                         aria-label={tr("wizard.testConn")}
-                        className="rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-accent)]"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-accent)] md:min-h-[28px] md:min-w-[28px]"
                       >
                         <RefreshIcon className="h-3.5 w-3.5" />
                       </button>
@@ -335,7 +335,7 @@ function AccountWizardContent({
                         disabled={busy !== null}
                         title={tr("wizard.deleteAccount")}
                         aria-label={tr("wizard.deleteAccount")}
-                        className="rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)]"
+                        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-danger-bg)] hover:text-[var(--md-danger-text)] md:min-h-[28px] md:min-w-[28px]"
                       >
                         <TrashIcon className="h-3.5 w-3.5" />
                       </button>
@@ -430,12 +430,12 @@ function AccountWizardContent({
                         ? tr("wizard.secretPlaceholderEdit")
                         : tr("wizard.secretPlaceholderNew")
                     }
-                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 pr-9 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)]"
+                    className="w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-bg)] px-3 py-2 pr-11 text-[13px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:pr-10"
                   />
                   <button
                     type="button"
                     onClick={() => setShowSecret((v) => !v)}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                    className="absolute right-1 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:right-1.5 md:min-h-[30px] md:min-w-[30px]"
                     aria-label={showSecret ? tr("wizard.hideSecret") : tr("wizard.showSecret")}
                   >
                     {showSecret ? (
@@ -646,7 +646,7 @@ function AccountWizardContent({
                 <ol className="space-y-2.5 text-[12px] leading-relaxed">
                   {(activePreset?.authSteps ?? []).map((step, index) => (
                     <li key={step} className="flex items-start gap-2">
-                      <span className="mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full bg-[var(--md-primary)] text-[10px] font-bold tabular-nums text-[var(--md-primary-fg)]">
+                      <span className="mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-[var(--md-primary)] text-[0.6875rem] font-bold tabular-nums text-[var(--md-primary-fg)]">
                         {index + 1}
                       </span>
                       <span className="text-[var(--md-text)]">{step}</span>

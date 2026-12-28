@@ -45,9 +45,9 @@ export function StorageMeterCard({
 
   const barColor =
     alertLevel === "critical"
-      ? "var(--md-danger-solid)"
+      ? "var(--md-danger-fill)"
       : alertLevel === "warning"
-        ? "#f59e0b"
+        ? "#d97706"
         : "var(--md-accent)";
 
   const alertLabel =
@@ -78,7 +78,7 @@ export function StorageMeterCard({
                   ? "var(--md-warn-text)"
                   : "var(--md-text-3)",
           }}
-          className="shrink-0 whitespace-nowrap tabular-nums text-[10px] font-semibold"
+          className="shrink-0 whitespace-nowrap tabular-nums text-[0.6875rem] font-semibold"
         >
           {stats ? `${ratioPct}% · ${alertLabel}` : "..."}
         </span>
@@ -94,7 +94,7 @@ export function StorageMeterCard({
         />
       </div>
 
-      <div className="mt-1 flex items-center justify-between tabular-nums text-[10.5px] text-[var(--md-text-3)]">
+      <div className="mt-1 flex items-center justify-between tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
         <span>
           {tr("storage.usedPrefix")}{" "}
           <strong className="font-medium text-[var(--md-text-2)]">

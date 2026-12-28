@@ -149,6 +149,20 @@ function ComposeModalContent({
     toDatetimeLocalValue(Date.now() + 60 * 60 * 1000)
   );
 
+  useEffect(() => {
+    if (!schedulePickerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setSchedulePickerOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [schedulePickerOpen]);
+
   const [draftStatus, setDraftStatus] = useState<string | null>(null);
   const [pastedNotice, setPastedNotice] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -425,7 +439,7 @@ function ComposeModalContent({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 p-4"
       onClick={onClose}
     >
       <div
@@ -433,7 +447,7 @@ function ComposeModalContent({
         aria-modal="true"
         aria-labelledby="compose-modal-title"
         style={{ boxShadow: "var(--md-shadow-modal)" }}
-        className="md-glass-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[var(--md-border)]"
+        className="md-glass-panel flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-[22px] border border-[var(--md-border)]"
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
           if ((e.metaKey || e.ctrlKey) && e.key === "Enter") {
@@ -445,11 +459,11 @@ function ComposeModalContent({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-5 py-3">
           <div className="flex min-w-0 items-center gap-3">
-            <h2 id="compose-modal-title" className="shrink-0 text-[15px] font-semibold tracking-apple">
+            <h2 id="compose-modal-title" className="shrink-0 text-[0.9375rem] font-semibold tracking-apple">
               {titleText}
             </h2>
             {draftStatus && (
-              <span className="truncate tabular-nums text-[11px] text-[var(--md-text-3)]">
+              <span className="truncate tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                 · {draftStatus}
               </span>
             )}
@@ -457,7 +471,7 @@ function ComposeModalContent({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[32px] md:min-w-[32px]"
             aria-label={tr("common.close")}
           >
             <CloseIcon className="h-4 w-4" />
@@ -659,7 +673,7 @@ function ComposeModalContent({
                     <button
                       type="button"
                       onClick={() => setFiles(files.filter((_, i) => i !== idx))}
-                      className="text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)]"
+                      className="md-hit-target inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:bg-[var(--md-danger-bg)] hover:text-[var(--md-danger-text)]"
                       aria-label={tr("common.delete")}
                     >
                       <TrashIcon className="h-3.5 w-3.5" />
@@ -704,8 +718,10 @@ function ComposeModalContent({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              aria-haspopup="dialog"
+              aria-expanded={schedulePickerOpen}
               onClick={() => setSchedulePickerOpen((v) => !v)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[12px] font-medium transition ${
+              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border px-2.5 py-1.5 text-[0.75rem] font-medium transition md:min-h-[32px] ${
                 scheduledAtMs
                   ? "border-[var(--md-selected-bar)] bg-[var(--md-selected)] text-[var(--md-text)]"
                   : "border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] hover:bg-[var(--md-hover)]"

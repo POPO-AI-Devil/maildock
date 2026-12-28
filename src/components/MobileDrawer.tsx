@@ -71,12 +71,15 @@ export function MobileDrawer({
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         onClose();
       }
     };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [open, onClose]);
 
   if (!open) return null;
@@ -88,12 +91,12 @@ export function MobileDrawer({
       aria-modal="true"
       aria-label={tr("mobile.openMenu")}
     >
-      {/* Frosted glass backdrop */}
+      {/* Translucent backdrop scrim (no blur to avoid glass-on-glass) */}
       <button
         type="button"
         onClick={onClose}
         aria-label={tr("mobile.closeMenu")}
-        className="fixed inset-0 bg-black/35 backdrop-blur-md transition-opacity"
+        className="fixed inset-0 bg-black/45 transition-opacity"
       />
 
       {/* Slide-out drawer panel */}
@@ -103,7 +106,7 @@ export function MobileDrawer({
           paddingBottom: "env(safe-area-inset-bottom)",
           boxShadow: "var(--md-shadow-modal)",
         }}
-        className="md-glass-panel relative z-10 flex h-full w-[288px] max-w-[85vw] flex-col justify-between border-r border-[var(--md-border)] bg-[var(--md-sidebar)]"
+        className="md-glass-sidebar relative z-10 flex h-full w-[288px] max-w-[85vw] flex-col justify-between border-r border-[var(--md-border)]"
       >
         {/* Header */}
         <div className="flex items-center justify-between border-b border-[var(--md-border)] px-3.5 py-3">
@@ -112,7 +115,7 @@ export function MobileDrawer({
             <span className="truncate text-[15px] font-semibold tracking-apple text-[var(--md-text)]">
               Maildock
             </span>
-            <span className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)]">
+            <span className="rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)]">
               {authMode === "online" ? "ONLINE" : "LOCAL"}
             </span>
           </div>
@@ -120,7 +123,7 @@ export function MobileDrawer({
             type="button"
             onClick={onClose}
             aria-label={tr("mobile.closeMenu")}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
           >
             <CloseIcon className="h-4 w-4" />
           </button>
@@ -183,7 +186,7 @@ export function MobileDrawer({
                   onClose();
                   onOpenWizard(null);
                 }}
-                className="inline-flex min-h-[40px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
+                className="inline-flex min-h-[44px] items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
               >
                 <PlusIcon className="h-3.5 w-3.5" />
                 <span>{tr("common.add")}</span>
@@ -237,7 +240,7 @@ export function MobileDrawer({
                           onSelectAccount(selected ? null : acc.id);
                           onClose();
                         }}
-                        className="flex min-h-[40px] min-w-0 flex-1 items-center gap-2.5 text-left"
+                        className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
                       >
                         <AccountDot colorKey={acc.badgeColor} isDark={isDark} size={9} />
                         <span className="truncate">{acc.displayName || acc.email}</span>
@@ -253,7 +256,7 @@ export function MobileDrawer({
                           type="button"
                           onClick={() => onSyncAccount(acc.id)}
                           aria-label={tr("workspace.syncThisAccount")}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-accent)]"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-accent)]"
                         >
                           <RefreshIcon className="h-3.5 w-3.5" />
                         </button>
@@ -264,7 +267,7 @@ export function MobileDrawer({
                             onOpenWizard(acc);
                           }}
                           aria-label={tr("workspace.accountSettings")}
-                          className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+                          className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-lg text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
                         >
                           <SettingsIcon className="h-3.5 w-3.5" />
                         </button>
@@ -301,7 +304,7 @@ export function MobileDrawer({
                 type="button"
                 disabled={loggingOut}
                 onClick={onLogout}
-                className="inline-flex min-h-[40px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium transition hover:bg-[var(--md-danger-bg)] disabled:opacity-50"
+                className="inline-flex min-h-[44px] shrink-0 items-center gap-1 rounded-lg px-2.5 text-[12px] font-medium transition hover:bg-[var(--md-danger-bg)] disabled:opacity-50"
                 style={{ color: "var(--md-danger-text)" }}
               >
                 <LogOutIcon className="h-3.5 w-3.5" />

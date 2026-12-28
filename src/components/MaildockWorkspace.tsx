@@ -830,17 +830,47 @@ export function MaildockWorkspace({
         target?.isContentEditable;
 
       if (e.key === "Escape") {
-        if (e.isComposing) return;
-        if (settingsOpen) setSettingsOpen(false);
-        else if (shortcutsOpen) setShortcutsOpen(false);
-        else if (composeOpen) setComposeOpen(false);
-        else if (wizardOpen) setWizardOpen(false);
-        else if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        if (e.isComposing || e.metaKey || e.ctrlKey || e.altKey) return;
+        if (settingsOpen) {
+          e.preventDefault();
+          setSettingsOpen(false);
+        } else if (shortcutsOpen) {
+          e.preventDefault();
+          setShortcutsOpen(false);
+        } else if (composeOpen) {
+          e.preventDefault();
+          setComposeOpen(false);
+        } else if (wizardOpen) {
+          e.preventDefault();
+          setWizardOpen(false);
+        } else if (drawerOpen) {
+          e.preventDefault();
+          setDrawerOpen(false);
+        } else if (creatingFolder) {
+          e.preventDefault();
+          setCreatingFolder(false);
+        } else if (showScheduledList) {
+          e.preventDefault();
+          setShowScheduledList(false);
+        } else if (document.activeElement instanceof HTMLElement) {
+          document.activeElement.blur();
+        }
+        return;
+      }
+
+      // Support macOS/Apple standard Cmd/Ctrl + , to open Settings
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.isComposing && e.key === ",") {
+        if (!wizardOpen && !composeOpen) {
+          e.preventDefault();
+          if (drawerOpen) setDrawerOpen(false);
+          setSettingsInitialTab("appearance");
+          setSettingsOpen(true);
+        }
         return;
       }
 
       if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
-      if (!shortcutsEnabled || isTyping || wizardOpen || composeOpen || settingsOpen) return;
+      if (!shortcutsEnabled || isTyping || wizardOpen || composeOpen || settingsOpen || drawerOpen) return;
 
       if (e.key === "?") {
         e.preventDefault();
@@ -923,7 +953,9 @@ export function MaildockWorkspace({
   }, [
     accounts,
     composeOpen,
+    creatingFolder,
     detail,
+    drawerOpen,
     handleDetailAction,
     messages,
     openComposeNew,
@@ -932,6 +964,7 @@ export function MaildockWorkspace({
     settingsOpen,
     shortcutsEnabled,
     shortcutsOpen,
+    showScheduledList,
     wizardOpen,
   ]);
 
@@ -989,10 +1022,10 @@ export function MaildockWorkspace({
 
   return (
     <div className="flex h-screen supports-[height:100dvh]:h-dvh flex-col overflow-hidden bg-[var(--md-bg)] text-[var(--md-text)]">
-      {/* Top Bar (Apple Liquid Glass) */}
+      {/* Top Bar (Apple Regular Liquid Glass) */}
       <header
         style={{ paddingTop: "env(safe-area-inset-top)" }}
-        className="md-glass-bar z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[var(--md-border)] px-3 py-2 md:h-13 md:flex-nowrap md:gap-4 md:px-4 md:py-0"
+        className="md-glass-bar z-30 flex shrink-0 flex-wrap items-center justify-between gap-2 px-3 py-2 md:min-h-[52px] md:flex-nowrap md:gap-4 md:px-4 md:py-1.5"
       >
         {/* Brand + Mobile/Tablet Drawer Trigger */}
         <div className="flex shrink-0 items-center gap-2">
@@ -1000,13 +1033,13 @@ export function MaildockWorkspace({
             type="button"
             onClick={() => setDrawerOpen(true)}
             aria-label={tr("mobile.openMenu")}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] lg:hidden"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:min-h-[36px] md:min-w-[36px] lg:hidden"
           >
             <MenuIcon className="h-4 w-4" />
           </button>
           <BrandLogo size="sm" />
-          <span className="text-[15px] font-semibold tracking-apple">Maildock</span>
-          <span className="hidden rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[10px] font-medium text-[var(--md-text-3)] sm:inline-block">
+          <span className="text-[0.9375rem] font-semibold tracking-apple">Maildock</span>
+          <span className="hidden rounded-full border border-[var(--md-border)] px-2 py-0.5 text-[0.6875rem] font-medium text-[var(--md-text-3)] sm:inline-block">
             {initialAuthMode === "online" ? "ONLINE" : "LOCAL"}
           </span>
         </div>
@@ -1024,19 +1057,19 @@ export function MaildockWorkspace({
             value={searchInput}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder={tr("workspace.searchPlaceholder")}
-            className="min-h-[40px] w-full rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-14 text-[12.5px] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-0"
+            className="min-h-[44px] w-full rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] py-1.5 pl-9 pr-12 text-[0.8125rem] text-[var(--md-text)] outline-none transition focus:border-[var(--md-accent)] md:min-h-[34px]"
           />
           {searchInput ? (
             <button
               type="button"
               onClick={() => setSearchInput("")}
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-text)]"
+              className="absolute right-0.5 top-1/2 inline-flex min-h-[44px] min-w-[44px] -translate-y-1/2 items-center justify-center rounded-[10px] text-[var(--md-text-3)] transition hover:text-[var(--md-text)] md:right-1 md:min-h-[28px] md:min-w-[28px]"
               aria-label={tr("workspace.clearSearch")}
             >
               <CloseIcon className="h-3.5 w-3.5" />
             </button>
           ) : (
-            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--md-border)] px-1.5 py-0.2 font-mono text-[10px] text-[var(--md-text-3)] md:inline-block">
+            <kbd className="pointer-events-none absolute right-2.5 top-1/2 hidden -translate-y-1/2 rounded border border-[var(--md-border)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)] md:inline-block">
               /
             </kbd>
           )}
@@ -1048,7 +1081,7 @@ export function MaildockWorkspace({
             type="button"
             onClick={() => void handleSyncAll()}
             aria-label={syncSummaryLabel}
-            className="inline-flex min-h-[40px] min-w-[40px] items-center justify-center gap-1.5 rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:h-8 md:min-h-0 md:min-w-0 md:px-3"
+            className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center gap-1.5 rounded-full border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[0.75rem] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] active:scale-[0.97] md:h-8 md:min-h-0 md:min-w-0 md:px-3"
           >
             <RefreshIcon
               className={`h-3.5 w-3.5 ${syncing ? "animate-spin text-[var(--md-accent)]" : ""}`}
@@ -1125,8 +1158,8 @@ export function MaildockWorkspace({
 
       {/* Main 3-Pane Workbench (Desktop >= 1024px) / 2-Pane + Drawer (Tablet 768~1023px) / 1-Pane Switcher (Mobile < 768px) */}
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        {/* Left Navigation Sidebar (~212px, desktop >= 1024px) */}
-        <aside className="hidden w-[212px] shrink-0 flex-col justify-between border-r border-[var(--md-border)] bg-[var(--md-sidebar)] p-2.5 lg:flex">
+        {/* Left Navigation Sidebar (~212px, desktop >= 1024px, Regular Liquid Glass) */}
+        <aside className="md-glass-sidebar hidden w-[212px] shrink-0 flex-col justify-between p-2.5 lg:flex">
           <div className="space-y-4 overflow-y-auto">
             {/* Views */}
             <nav className="space-y-0.5">
@@ -1189,9 +1222,9 @@ export function MaildockWorkspace({
                   onClick={() => setCreatingFolder((v) => !v)}
                   title={tr("workspace.newCustomFolder")}
                   aria-label={tr("workspace.newCustomFolder")}
-                  className="inline-flex items-center gap-0.5 rounded-md px-1 py-0.5 text-[11px] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
+                  className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center gap-0.5 rounded-md text-[0.6875rem] font-medium text-[var(--md-accent)] transition hover:bg-[var(--md-selected)]"
                 >
-                  <PlusIcon className="h-3 w-3" />
+                  <PlusIcon className="h-3.5 w-3.5" />
                 </button>
               </div>
 
@@ -1259,9 +1292,13 @@ export function MaildockWorkspace({
                             type="button"
                             onClick={() => void handleDeleteSidebarFolder(folder.name)}
                             aria-label={tr("common.delete")}
-                            className="hidden rounded p-0.5 text-[var(--md-text-3)] hover:text-[var(--md-danger-text)] group-hover:inline-flex"
+                            className={`md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:text-[var(--md-danger-text)] ${
+                              active
+                                ? "opacity-100"
+                                : "opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                            }`}
                           >
-                            <TrashIcon className="h-3 w-3" />
+                            <TrashIcon className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -1335,9 +1372,13 @@ export function MaildockWorkspace({
                             onClick={() => void handleSyncSingleAccount(acc.id)}
                             title={tr("workspace.syncThisAccount")}
                             aria-label={tr("workspace.syncThisAccount")}
-                            className="hidden rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-accent)] group-hover:inline-flex"
+                            className={`md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:text-[var(--md-accent)] ${
+                              selected
+                                ? "opacity-100"
+                                : "opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                            }`}
                           >
-                            <RefreshIcon className="h-3 w-3" />
+                            <RefreshIcon className="h-3.5 w-3.5" />
                           </button>
                           <button
                             type="button"
@@ -1347,9 +1388,13 @@ export function MaildockWorkspace({
                             }}
                             title={tr("workspace.accountSettings")}
                             aria-label={tr("workspace.accountSettings")}
-                            className="hidden rounded p-0.5 text-[var(--md-text-3)] transition hover:text-[var(--md-text)] group-hover:inline-flex"
+                            className={`md-touch-visible inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] transition hover:text-[var(--md-text)] ${
+                              selected
+                                ? "opacity-100"
+                                : "opacity-55 group-hover:opacity-100 group-focus-within:opacity-100 focus-visible:opacity-100"
+                            }`}
                           >
-                            <SettingsIcon className="h-3 w-3" />
+                            <SettingsIcon className="h-3.5 w-3.5" />
                           </button>
                         </div>
                       </div>
@@ -1387,7 +1432,7 @@ export function MaildockWorkspace({
                           <div className="truncate font-medium text-[var(--md-text)]">
                             {item.payload.subject || tr("workspace.untitledSubject")}
                           </div>
-                          <div className="tabular-nums text-[10px] text-[var(--md-text-3)]">
+                          <div className="tabular-nums text-[0.6875rem] text-[var(--md-text-3)]">
                             {new Date(item.sendAt).toLocaleString(
                               locale === "en" ? "en-US" : "zh-CN",
                               {
@@ -1409,9 +1454,9 @@ export function MaildockWorkspace({
                             });
                           }}
                           aria-label={tr("common.cancel")}
-                          className="rounded p-0.5 text-[var(--md-text-3)] hover:text-[var(--md-danger-text)]"
+                          className="inline-flex min-h-[28px] min-w-[28px] items-center justify-center rounded-md text-[var(--md-text-3)] hover:text-[var(--md-danger-text)]"
                         >
-                          <CloseIcon className="h-3 w-3" />
+                          <CloseIcon className="h-3.5 w-3.5" />
                         </button>
                       </div>
                     ))}
@@ -1443,12 +1488,12 @@ export function MaildockWorkspace({
                 <SettingsIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-text-3)]" />
                 <span>{tr("workspace.settings")}</span>
               </span>
-              <kbd className="rounded border border-[var(--md-border)] px-1 py-0.2 font-mono text-[10px] text-[var(--md-text-3)]">
+              <kbd className="rounded border border-[var(--md-border)] px-1.5 py-0.5 font-mono text-[0.6875rem] leading-none text-[var(--md-text-3)]">
                 ,
               </kbd>
             </button>
 
-            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[10.5px] text-[var(--md-text-3)]">
+            <div className="flex items-center gap-1.5 rounded-xl border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 py-2 text-[0.6875rem] text-[var(--md-text-3)]">
               <LockIcon
                 className="h-3.5 w-3.5 shrink-0"
                 style={{ color: "var(--md-ok-icon)" }}
@@ -1619,7 +1664,7 @@ export function MaildockWorkspace({
             toast.type === "err"
               ? {
                   borderColor: "var(--md-danger-border)",
-                  backgroundColor: "var(--md-danger-solid)",
+                  backgroundColor: "var(--md-danger-fill)",
                   color: "#ffffff",
                   boxShadow: "var(--md-shadow-popover)",
                 }
@@ -1630,7 +1675,7 @@ export function MaildockWorkspace({
                   boxShadow: "var(--md-shadow-popover)",
                 }
           }
-          className="fixed bottom-[calc(4.5rem+env(safe-area-inset-bottom))] left-4 right-4 z-50 rounded-xl border px-4 py-2.5 text-[12.5px] font-medium md:left-auto md:bottom-5 md:right-5"
+          className="fixed bottom-[calc(5.25rem+env(safe-area-inset-bottom))] left-4 right-4 z-50 rounded-[14px] border px-4 py-2.5 text-[0.78125rem] font-medium md:left-auto md:bottom-5 md:right-5"
         >
           {toast.text}
         </div>

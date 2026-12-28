@@ -35,6 +35,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.isComposing) return;
       if (e.key === "Escape") {
         e.preventDefault();
         e.stopPropagation();
@@ -76,7 +77,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
 
   const renderGroup = (label: string, items: ThemeDefinition[], baseOffset: number) => (
     <div role="group" aria-label={label} className="space-y-1">
-      <div className="px-2 pt-1 text-[10.5px] font-semibold uppercase tracking-wider text-[var(--md-text-3)]">
+      <div className="px-2 pt-1 text-[0.6875rem] font-semibold uppercase tracking-wider text-[var(--md-text-3)]">
         {label}
       </div>
       <div className="space-y-0.5">
@@ -97,7 +98,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
               aria-checked={active}
               onClick={() => handleSelectTheme(item.id)}
               onKeyDown={(e) => handleMenuKeyDown(e, flatIdx)}
-              className={`flex w-full items-center justify-between gap-3 rounded-xl px-2.5 py-2 text-left transition ${
+              className={`flex w-full items-center justify-between gap-3 rounded-[10px] px-2.5 py-2 text-left transition ${
                 active
                   ? "bg-[var(--md-selected)] text-[var(--md-text)]"
                   : "text-[var(--md-text-2)] hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
@@ -144,7 +145,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
         onClick={toggleDayNight}
         title={isDark ? tr("theme.quickToggleToLight") : tr("theme.quickToggleToDark")}
         aria-label={tr("theme.quickDayNightAria")}
-        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+        className="inline-flex min-h-[44px] min-w-[44px] items-center justify-center rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:h-8 md:min-h-0 md:w-8 md:min-w-0"
       >
         {isDark ? <SunIcon className="h-4 w-4" /> : <MoonIcon className="h-4 w-4" />}
       </button>
@@ -158,7 +159,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
         aria-controls={open ? menuId : undefined}
         aria-label={tr("theme.pickerAria")}
         onClick={() => setOpen((prev) => !prev)}
-        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[12px] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)]"
+        className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[10px] border border-[var(--md-border)] bg-[var(--md-surface)] px-2.5 text-[0.75rem] font-medium text-[var(--md-text-2)] transition hover:bg-[var(--md-hover)] hover:text-[var(--md-text)] md:h-8 md:min-h-0"
       >
         <PaletteIcon className="h-3.5 w-3.5 shrink-0 text-[var(--md-accent)]" />
         <span className="hidden items-center gap-0.5 sm:inline-flex" aria-hidden="true">
@@ -190,7 +191,7 @@ export function ThemePicker({ compact = false }: { compact?: boolean }) {
           role="menu"
           aria-label={tr("theme.menuTitle")}
           style={{ boxShadow: "var(--md-shadow-popover)" }}
-          className="md-glass-panel absolute right-0 top-full z-50 mt-2 w-[312px] rounded-2xl border border-[var(--md-border)] p-3 sm:w-[340px]"
+          className="md-glass-panel absolute right-0 top-full z-50 mt-2 w-[312px] rounded-[22px] border border-[var(--md-border)] p-3 sm:w-[340px]"
         >
           <div className="mb-2 flex items-center justify-between border-b border-[var(--md-border-soft)] pb-2">
             <div className="flex items-center gap-1.5">
